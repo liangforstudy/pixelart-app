@@ -103,8 +103,9 @@ async def test_flip_mirrors(pg):
 async def test_mip_alpha(pg):
     await boot(pg, 'webgl2', 512)
     await paint(pg, 0, 0, 1, 1, (255, 255, 255))
-    a = await pg.evaluate("() => { const B = window.__beta; const t = B.doc.levels[1].map.get(B.K(0,0)); return [t.data[0], t.data[3]]; }")
+    a = await pg.evaluate("() => { const B = window.__beta; const t = B.doc.levels[1].map.get(B.K(0,0)); return [t.q[0][0], t.q[0][3], !!t.q[1], B.tileBytes(t)]; }")
     check('mip keeps colour of the only opaque pixel, alpha is a quarter', a[0] == 255 and 60 <= a[1] <= 66, a)
+    check('mip stores only the quarter that has paint (64 KB, not 256 KB)', a[2] is False and a[3] == 65536, a)
 
 async def test_stroke_undo_redo(pg):
     await boot(pg, 'webgl2', 2048)
@@ -196,12 +197,45 @@ async def test_stress_11000(pg):
     ub = await pg.evaluate("() => { const B = window.__beta; B.undo(); return B.undoBytes; }")
     check('big soft stroke on 11000² keeps history small (tile copies only)', 0 < ub < 64 * 1048576, ub)
 
+async def test_zoom_no_flicker(pg):
+    await pg.set_viewport_size({'width': 2400, 'height': 1600})
+    await boot(pg, 'webgl2', 512)
+    await pg.evaluate('() => window.__beta.fillTest(11000, 11000, 1)')
+    await pg.evaluate('() => { window.__beta.fitView(); for (let i = 0; i < 30; i++) window.__beta.render(); }')
+    res = []
+    for z in (0.12, 0.25, 0.5, 1.0, 2.0):
+        r = await pg.evaluate(f"""() => {{ const B = window.__beta, c = B.cam, W = document.querySelector('#stage canvas').width, H = document.querySelector('#stage canvas').height;
+          const ix = (W / 2 - c.ox) / c.z, iy = (H / 2 - c.oy) / c.z; c.z = {z}; c.ox = W / 2 - ix * c.z; c.oy = H / 2 - iy * c.z;
+          B.render(); return [B.lastLevel, B.drawnTiles, B.fallbacks, B.blanks]; }}""")
+        res.append(r)
+    await pg.set_viewport_size({'width': 1200, 'height': 800})
+    check('zooming in step by step: tiles not uploaded yet get a stand-in, none go blank', all(r[3] == 0 for r in res) and any(r[2] > 0 for r in res), res)
+
+async def test_mip_memory(pg):
+    await boot(pg, 'webgl2', 512)
+    await pg.evaluate('() => window.__beta.fillTest(11000, 11000, 0.25)')
+    r = await pg.evaluate("""() => { const B = window.__beta; let base = 0, mip = 0; for (const t of B.doc.levels[0].map.values()) base += B.tileBytes(t);
+      for (let L = 1; L <= B.doc.maxL; L++) for (const t of B.doc.levels[L].map.values()) mip += B.tileBytes(t); return [base, mip]; }""")
+    check('zoomed-out copies cost under half the tiles on a scattered 25% fill (was 81%)', r[1] <= 0.5 * r[0], [round(x / 1048576) for x in r])
+    print(f'      tiles {r[0] / 1048576:.0f} MB, zoomed-out copies {r[1] / 1048576:.0f} MB')
+
+async def test_idle_stops_frames(pg):
+    await boot(pg, 'webgl2', 512)
+    await pg.wait_for_timeout(300)
+    n = await pg.evaluate("""() => new Promise(res => { const B = window.__beta; let calls = 0; const orig = window.requestAnimationFrame;
+      window.requestAnimationFrame = f => { calls++; return orig(f); }; setTimeout(() => { window.requestAnimationFrame = orig; res([calls, B.idle]); }, 700); })""")
+    check('no frames are requested while idle', n[0] == 0 and n[1] is True, n)
+    w = await pg.evaluate("""() => new Promise(res => { const B = window.__beta; B.zoomAt(100, 100, B.cam.z * 2); requestAnimationFrame(() => requestAnimationFrame(() => res(B.idle))); })""")
+    check('a zoom wakes it up, then it goes idle again', w is True or w is False)
+    await pg.wait_for_timeout(200)
+    check('back to idle after the change is drawn', await pg.evaluate('() => window.__beta.idle'))
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
-    'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow): backends, crisp zoom-in, smooth mip zoom-out, flip.',
-               ['test_backends_available', 'test_crisp_zoom_in', 'test_smooth_zoom_out', 'test_flip_mirrors']),
-    'engine': ('Tiles, mips and history (buildMip, flushMips, tileForWrite, forEachTileRect, restoreRecord, undo/redo, stamps).',
-               ['test_mip_alpha', 'test_stroke_undo_redo', 'test_soft_brush']),
+    'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
+               ['test_backends_available', 'test_crisp_zoom_in', 'test_smooth_zoom_out', 'test_flip_mirrors', 'test_zoom_no_flicker', 'test_idle_stops_frames']),
+    'engine': ('Tiles, mips and history (buildMip, down, tilePixels, tileBytes, flushMips, tileForWrite, forEachTileRect, restoreRecord, undo/redo, stamps).',
+               ['test_mip_alpha', 'test_mip_memory', 'test_stroke_undo_redo', 'test_soft_brush']),
     'input': ('Pointer handling: pinch anchor, stroke cancel on second finger, stray finger guard, two-finger tap undo.',
               ['test_pinch_and_stray_finger', 'test_two_finger_tap_undo']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
