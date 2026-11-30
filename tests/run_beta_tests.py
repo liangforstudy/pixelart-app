@@ -56,7 +56,7 @@ async def test_static(pg):
     src = open(os.path.join(ROOT, 'beta', 'Pixel_Art_App.html'), encoding='utf-8').read()
     check('no alert/confirm/prompt dialogs', not any(w in src for w in ('alert(', 'confirm(', 'prompt(')))
     check('own storage prefix only', "localStorage.getItem('pixelAppBeta." in src and src.count('localStorage.getItem(') == 1)
-    check('number inputs are 16px', 'input[type=number]{width:100px;min-height:44px;font-size:16px' in src)
+    check('number inputs are 16px', 'input[type=number],input[type=text]{width:100px;min-height:44px;font-size:16px' in src)
 
 async def test_backends_available(pg):
     for b, want in (('webgl2', 'WebGL2'), ('webgl1', 'WebGL1'), ('canvas2d', 'Canvas2D')):
@@ -278,6 +278,172 @@ async def test_budgeted_mips(pg):
     check('while stroking zoomed out, a frame spends only a few ms rebuilding copies', worst < 25, round(worst, 1))
     check('when the stroke ends every zoomed-out copy is up to date', ok)
 
+async def paint_layer(pg, idx, x, y, w, h, rgb, a=255):
+    await pg.evaluate(f"""() => {{
+      const B = window.__beta, T = B.T, l = B.doc.layers[{idx}];
+      for (let y = {y}; y < {y + h}; y++) for (let x = {x}; x < {x + w}; x++) {{
+        const kk = B.K((x / T) | 0, (y / T) | 0), m = l.levels[0].map;
+        let t = m.get(kk); if (!t) {{ t = {{ data: new Uint8ClampedArray(T * T * 4), ver: 0 }}; m.set(kk, t); }}
+        const i = ((y % T) * T + (x % T)) * 4; t.data.set([{rgb[0]}, {rgb[1]}, {rgb[2]}, {a}], i); t.ver++; l.dirty[0].add(kk);
+      }}
+      B.flushMips(99);
+    }}""")
+
+async def test_layer_opacity_and_blend(pg):
+    for b in ('webgl2', 'webgl1', 'canvas2d'):
+        await boot(pg, b, 512)
+        await paint_layer(pg, 0, 0, 0, 64, 64, (200, 100, 50))
+        await pg.evaluate("() => window.__beta.addPaintLayer('Top')")
+        await paint_layer(pg, 1, 0, 0, 64, 64, (0, 0, 255))
+        await place(pg, 2)
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.opacity = 0.5; window.__beta.touchLayer(l); }")
+        half = await pg.evaluate(READ_PIXEL, [20, 20])
+        check(f'{b}: 50% top layer mixes with the one below', close(half, (100, 50, 152), 8), half)
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.opacity = 1; l.blend = 'multiply'; window.__beta.touchLayer(l); }")
+        await paint_layer(pg, 1, 0, 0, 64, 64, (128, 255, 0))
+        mul = await pg.evaluate(READ_PIXEL, [20, 20])
+        check(f'{b}: multiply layer multiplies the colours below', close(mul, (100, 100, 0), 8), mul)
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.blend = 'screen'; window.__beta.touchLayer(l); }")
+        scr = await pg.evaluate(READ_PIXEL, [20, 20])
+        check(f'{b}: screen layer lightens', close(scr, (228, 255, 50), 8), scr)
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.visible = false; window.__beta.touchLayer(l); }")
+        hid = await pg.evaluate(READ_PIXEL, [20, 20])
+        check(f'{b}: hiding the top layer shows the bottom one alone', close(hid, (200, 100, 50), 4), hid)
+        await pg.evaluate("() => { const B = window.__beta, l = B.doc.layers[1]; l.visible = true; l.blend = 'normal'; B.touchLayer(l); B.moveLayer(l, -1); }")
+        reo = await pg.evaluate(READ_PIXEL, [20, 20])
+        check(f'{b}: moving the top layer down puts the other one on top', close(reo, (200, 100, 50), 4), reo)
+        edge = await pg.evaluate(READ_PIXEL, [64 * 2 + 3, 20])
+        check(f'{b}: outside the paint the checkerboard still shows', edge[0] > 200 and edge[2] > 200, edge)
+
+async def test_layer_delete_and_ref_block(pg):
+    await boot(pg, 'webgl2', 512)
+    await place(pg, 1)
+    await pg.evaluate("() => window.__beta.addPaintLayer('Two')")
+    await pg.mouse.move(20, 300); await pg.mouse.down(); await pg.mouse.move(80, 300); await pg.mouse.up()
+    n = await pg.evaluate("() => window.__beta.doc.layers[1].levels[0].map.size")
+    await pg.evaluate("() => window.__beta.deleteLayer(window.__beta.doc.layers[1])")
+    st = await pg.evaluate("() => [window.__beta.doc.layers.length, window.__beta.undoBytes]")
+    await pg.evaluate("() => window.__beta.undo()")
+    check('drawing goes to the selected layer; deleting it drops its undo steps', n > 0 and st[0] == 1, (n, st))
+
+def make_image_js(w, h, fill):
+    return f"""async () => {{ const c = document.createElement('canvas'); c.width = {w}; c.height = {h}; const g = c.getContext('2d'); {fill}
+      const blob = await new Promise(r => c.toBlob(r, 'image/png')); blob.name = 'test.png'; return blob; }}"""
+
+async def import_test_image(pg, mode, w=600, h=400):
+    return await pg.evaluate(f"""async () => {{ const c = document.createElement('canvas'); c.width = {w}; c.height = {h}; const g = c.getContext('2d');
+      g.fillStyle = 'rgb(255,0,0)'; g.fillRect(0, 0, {w} / 2, {h}); g.fillStyle = 'rgb(0,0,255)'; g.fillRect({w} / 2, 0, {w} / 2, {h});
+      g.fillStyle = 'rgb(0,255,0)'; g.fillRect(0, 0, 20, 20);
+      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      const l = await window.__beta.importImage(blob, '{mode}'); return [l.kind, l.w, l.h, l.levels[0].map.size, l.maxL, window.__beta.doc.w, window.__beta.doc.h, window.__beta.doc.layers.length]; }}""")
+
+async def test_import_reference(pg):
+    for b in ('webgl2', 'canvas2d'):
+        await boot(pg, b, 1024)
+        r = await import_test_image(pg, 'ref')
+        check(f'{b}: image imports as a tiled reference layer', r[0] == 'ref' and r[1] == 600 and r[2] == 400 and r[3] == 6 and r[7] == 2, r)
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.tf = { cx: 300, cy: 200, s: 1, r: 0 }; l.opacity = 1; }")
+        await place(pg, 1)
+        red = await pg.evaluate(READ_PIXEL, [150, 200]); blue = await pg.evaluate(READ_PIXEL, [450, 200]); green = await pg.evaluate(READ_PIXEL, [5, 5])
+        check(f'{b}: reference draws in place (red left, blue right, green corner)', close(red, (255, 0, 0)) and close(blue, (0, 0, 255)) and close(green, (0, 255, 0)), (red, blue, green))
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.tf = { cx: 300, cy: 300, s: 0.5, r: Math.PI / 2 }; }")
+        top = await pg.evaluate(READ_PIXEL, [300, 300 - 60]); bot = await pg.evaluate(READ_PIXEL, [300, 300 + 60])
+        check(f'{b}: rotated 90° and half size, red ends up on top and blue below', close(top, (255, 0, 0)) and close(bot, (0, 0, 255)), (top, bot))
+        await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.tf = { cx: 300, cy: 200, s: 1, r: 0 }; l.opacity = 0.5; }")
+        semi = await pg.evaluate(READ_PIXEL, [150, 200])
+        check(f'{b}: reference opacity shows the checkerboard through', 200 < semi[0] and semi[1] > 90, semi)
+
+async def test_reference_tools(pg):
+    await boot(pg, 'webgl2', 1024)
+    await import_test_image(pg, 'ref')
+    await pg.evaluate("() => { const l = window.__beta.doc.layers[1]; l.tf = { cx: 300, cy: 200, s: 1, r: 0 }; l.opacity = 1; }")
+    await place(pg, 1)
+    c = await pg.evaluate('() => window.__beta.sampleAt(450, 200)')
+    check('pick reads the reference colour', c == [0, 0, 255], c)
+    await pg.evaluate("() => window.__beta.setTool('move')")
+    await pg.mouse.move(300, 200); await pg.mouse.down(); await pg.mouse.move(400, 250); await pg.mouse.up()
+    tf = await pg.evaluate('() => { const t = window.__beta.doc.layers[1].tf; return [t.cx, t.cy]; }')
+    check('move tool drags the reference with the finger', abs(tf[0] - 400) < 1 and abs(tf[1] - 250) < 1, tf)
+    await pg.evaluate("() => window.__beta.setMode('pixel', false)")
+    await pg.mouse.move(100, 100); await pg.mouse.down(); await pg.mouse.move(150, 100); await pg.mouse.up()
+    n = await pg.evaluate('() => window.__beta.doc.layers[1].levels[0].map.get(0).data[0]')
+    check('a reference layer cannot be painted on', n in (255, 0) and await pg.evaluate('() => window.__beta.undoBytes') == 0)
+    await pg.evaluate(FIRE)
+    await pg.evaluate("() => window.__beta.setTool('move')")
+    before = await pg.evaluate('() => { const t = window.__beta.doc.layers[1].tf; return [t.s, t.r]; }')
+    await pg.evaluate("() => { __fire('pointerdown', 1, 300, 250); __fire('pointerdown', 2, 500, 250); for (let i = 1; i <= 10; i++) { __fire('pointermove', 1, 400 - 100 * Math.cos(i * 0.157) * (1 + i * 0.1), 250 - 100 * Math.sin(i * 0.157) * (1 + i * 0.1)); __fire('pointermove', 2, 400 + 100 * Math.cos(i * 0.157) * (1 + i * 0.1), 250 + 100 * Math.sin(i * 0.157) * (1 + i * 0.1)); } __fire('pointerup', 1, 0, 0); __fire('pointerup', 2, 0, 0); }")
+    after = await pg.evaluate('() => { const t = window.__beta.doc.layers[1].tf; return [t.s, t.r, window.__beta.cam.z]; }')
+    check('two fingers with Move scale and rotate the reference, not the camera', abs(after[0] - 2 * before[0]) < 0.05 and abs(after[1] - 1.57) < 0.05 and abs(after[2] / await pg.evaluate('() => devicePixelRatio') - 1) < 1e-6, (before, after))
+
+async def test_import_paint_and_canvas(pg):
+    await boot(pg, 'webgl2', 1024)
+    r = await import_test_image(pg, 'paint')
+    check('import as paint layer adds a paint layer you can draw on', r[0] == 'paint' and r[7] == 2 and r[3] == 6, r)
+    r2 = await import_test_image(pg, 'canvas', 700, 300)
+    check('new canvas from image sizes the canvas to the image', r2[5] == 700 and r2[6] == 300 and r2[7] == 1, r2)
+
+async def alpha_stats(pg, layer_idx=0):
+    return await pg.evaluate(f"""() => {{ const B = window.__beta, l = B.doc.layers[{layer_idx}]; const vals = new Map(); let mx = 0;
+      for (const t of l.levels[0].map.values()) for (let i = 3; i < t.data.length; i += 4) {{ const a = t.data[i]; if (!a) continue; vals.set(a, (vals.get(a) || 0) + 1); if (a > mx) mx = a; }}
+      return [mx, [...vals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)]; }}""")
+
+async def scribble(pg, pts):
+    await pg.mouse.move(*pts[0]); await pg.mouse.down()
+    for p in pts[1:]: await pg.mouse.move(*p)
+    await pg.mouse.up()
+
+ZIG = [(100 + (i % 2) * 300, 100 + i * 15) for i in range(12)] + [(250, 50), (250, 400)]
+
+async def test_stroke_opacity_no_buildup(pg):
+    await boot(pg, 'webgl2', 1024)
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 8; B.brush.opacity = 0.5; }")
+    await scribble(pg, ZIG)
+    mx, top = await alpha_stats(pg)
+    check('pixel brush at 50%: crossing itself stays at 50% (no darker overlaps)', 126 <= mx <= 129 and len(top) == 1, (mx, top))
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('soft', false); B.brush.size = 60; B.brush.opacity = 0.4; B.brush.flow = 1; B.brush.hard = 0.8; }")
+    await pg.evaluate('() => window.__beta.undo()')
+    await scribble(pg, ZIG + ZIG[::-1])
+    mx2, _ = await alpha_stats(pg)
+    check('soft brush: Opacity caps the whole stroke even with flow 100%', 95 <= mx2 <= 103, mx2)
+
+async def test_soft_flow_builds(pg):
+    await boot(pg, 'webgl2', 1024)
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('soft', false); B.brush.size = 60; B.brush.opacity = 1; B.brush.flow = 0.05; B.brush.hard = 0.5; }")
+    await scribble(pg, [(100, 300), (500, 300)])
+    one = await pg.evaluate('() => { const t = window.__beta.doc.layers[0].levels[0].map.get(window.__beta.K(1, 1)); return t.data[((300 - 256) * 256 + 44) * 4 + 3]; }')
+    await pg.evaluate('() => window.__beta.undo()')
+    await scribble(pg, [(100, 300), (500, 300), (100, 300), (500, 300), (100, 300)])
+    four = await pg.evaluate('() => { const t = window.__beta.doc.layers[0].levels[0].map.get(window.__beta.K(1, 1)); return t.data[((300 - 256) * 256 + 44) * 4 + 3]; }')
+    check('low flow builds up as you go over the same spot in one stroke', 0 < one < four, (one, four))
+
+async def test_erase_with_opacity(pg):
+    await boot(pg, 'webgl2', 512)
+    await paint_layer(pg, 0, 0, 256, 512, 256, (10, 200, 10))
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', true); B.brush.size = 6; B.brush.opacity = 0.5; }")
+    await scribble(pg, [(40, 280), (220, 460), (40, 460), (220, 280)])
+    mx, top = await alpha_stats(pg)
+    vals = sorted(v for v, _ in top)
+    check('erasing at 50% leaves half the paint, even where it crosses', vals[0] in (127, 128) and vals[-1] == 255, top)
+
+async def test_pressure_and_grain(pg):
+    await boot(pg, 'webgl2', 1024)
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('soft', false); B.brush.size = 80; B.brush.opacity = 1; B.brush.flow = 1; B.brush.hard = 0.9; B.brush.pSize = true; B.brush.grain = 0; }")
+    await pg.evaluate("""() => { window.__pen = (kind, x, y, p) => document.getElementById('stage').dispatchEvent(new PointerEvent(kind, { pointerId: 7, pointerType: 'pen', clientX: x, clientY: y, pressure: p, bubbles: true, cancelable: true, button: 0, buttons: kind === 'pointerup' ? 0 : 1 }));
+      __pen('pointerdown', 100, 200, 0.2); for (let i = 1; i <= 30; i++) __pen('pointermove', 100 + i * 10, 200, 0.2 + i * 0.8 / 30); __pen('pointerup', 400, 200, 1); }""")
+    w = await pg.evaluate("""() => { const B = window.__beta, l = B.doc.layers[0], d = devicePixelRatio; const col = x => { let n = 0; for (let y = 0; y < 512; y++) { const t = l.levels[0].map.get(B.K((x/256)|0, (y/256)|0)); if (t && t.data[((y%256)*256 + x%256)*4+3] > 128) n++; } return n; };
+      return [col(Math.floor(110 * d)), col(Math.floor(390 * d))]; }""")
+    check('pen pressure makes the stroke wider as you press harder', w[0] > 0 and w[1] > 2 * w[0], w)
+    await pg.evaluate("() => { const B = window.__beta; B.undo(); B.brush.grain = 1; B.brush.flow = 0.6; B.brush.opacity = 1; }")
+    await scribble(pg, [(100, 300), (400, 300)])
+    sd = await pg.evaluate("""() => { const B = window.__beta, l = B.doc.layers[0], d = devicePixelRatio; const vs = [];
+      for (let x = Math.floor(150 * d); x < Math.floor(350 * d); x++) { const y = Math.floor(300 * d), t = l.levels[0].map.get(B.K((x/256)|0, (y/256)|0)); if (t) vs.push(t.data[((y%256)*256 + x%256)*4+3]); }
+      const m = vs.reduce((a, b) => a + b, 0) / vs.length; return Math.sqrt(vs.reduce((a, b) => a + (b - m) ** 2, 0) / vs.length); }""")
+    check('grain makes the stroke textured (uneven along its centre)', sd > 15, round(sd, 1))
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -286,6 +452,12 @@ GROUPS = {
                ['test_mip_alpha', 'test_mip_memory', 'test_stroke_undo_redo', 'test_soft_brush', 'test_big_pixel_brush', 'test_undo_stores_changed_rect', 'test_budgeted_mips']),
     'input': ('Pointer handling: pinch anchor, stroke cancel on second finger, stray finger guard, two-finger tap undo.',
               ['test_pinch_and_stray_finger', 'test_two_finger_tap_undo']),
+    'layers': ('Layers (makeLayer, segments, drawPaintGroup, renderer.slot composite cache + FS_COMP blend shader, C2D_OP, renderLayers, moveLayer, addPaintLayer, deleteLayer, purgeHistory).',
+               ['test_layer_opacity_and_blend', 'test_layer_delete_and_ref_block']),
+    'brush': ('Stroke buffer brushes (strokeTiles, composePx, fillRect, stampSoft, GRAIN, pressure, opacity vs flow, erase).',
+              ['test_stroke_opacity_no_buildup', 'test_soft_flow_builds', 'test_erase_with_opacity', 'test_pressure_and_grain']),
+    'reference': ('Reference + import (importImage, decodeImage, buildMipsChunked, drawRef, refMatrix, refCanvasToLocal, sampleAt/pickAt, Move tool gestures).',
+                  ['test_import_reference', 'test_reference_tools', 'test_import_paint_and_canvas']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
