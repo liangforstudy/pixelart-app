@@ -11,6 +11,7 @@
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 #stage{position:fixed;inset:0;touch-action:none}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+#overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:none}
 .glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 #top{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px;z-index:5}
 button,select{min-width:44px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:var(--text);font-size:15px;font-family:inherit}
@@ -41,6 +42,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 </head>
 <body>
 <div id="stage"></div>
+<canvas id="overlay"></canvas>
 
 <div id="top" class="glass">
   <button id="bPixel" class="on">Pixel</button>
@@ -69,12 +71,14 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
         <option value="webgl1">Force WebGL1</option>
         <option value="canvas2d">Force Canvas2D</option>
       </select>
+      <button id="bTiles">Show tiles</button>
       <select id="sampling">
         <option value="auto">Sampling: Auto</option>
         <option value="pixel">Sampling: Pixel</option>
         <option value="smooth">Sampling: Smooth</option>
       </select>
     </div>
+    <p class="note" id="tileKey" style="display:none">Tile view: every square is one stored 256×256 tile at the zoom level in use (L0 = full size, each level up is half size). Green = drawn from the GPU, blue = just sent to the GPU this frame, orange = stand-in from another level while it loads, red = changed by the stroke in progress. Empty areas have no tile and use no memory. Pixel lines appear at 400% and up.</p>
     <div class="sect">Soft brush</div>
     <div class="row"><span class="lbl">Flow</span><input type="range" id="flow" min="2" max="100" value="35"><span class="lbl">Hard</span><input type="range" id="hard" min="0" max="95" value="40"></div>
     <div class="sect">Canvas</div>
@@ -106,7 +110,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 3';
+const BUILD = 'tiled-engine beta 4';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const $ = id => document.getElementById(id);
 const store = {
@@ -616,6 +620,38 @@ function resize() {
   W = nw; H = nh; kick();
 }
 
+const tileMarks = [];
+let showTiles = store.get('showTiles', false);
+function drawOverlay(L, S, ss, tx0, ty0, tx1, ty1) {
+  const ov = $('overlay');
+  if (!showTiles) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
+  ov.style.display = 'block';
+  if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
+  const g = ov.getContext('2d');
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
+  if (cam.flip) g.setTransform(-1, 0, 0, 1, W, 0);
+  const fills = ['rgba(48,209,88,0.3)', 'rgba(10,132,255,0.45)', 'rgba(255,159,10,0.45)'];
+  for (const [x, y, s2, kind, live] of tileMarks) { g.fillStyle = live ? 'rgba(255,69,58,0.3)' : fills[kind]; g.fillRect(Math.round(x), Math.round(y), Math.round(x + s2) - Math.round(x), Math.round(y + s2) - Math.round(y)); }
+  const z = cam.z;
+  if (z >= 4 * dpr) {
+    g.fillStyle = 'rgba(128,128,128,0.5)';
+    const ix0 = Math.max(0, Math.floor(-cam.ox / z)), ix1 = Math.min(doc.w, Math.ceil((W - cam.ox) / z)), iy0 = Math.max(0, Math.floor(-cam.oy / z)), iy1 = Math.min(doc.h, Math.ceil((H - cam.oy) / z));
+    for (let x = ix0; x <= ix1; x++) g.fillRect(Math.round(cam.ox + x * z), Math.round(cam.oy + iy0 * z), 1, Math.round((iy1 - iy0) * z));
+    for (let y = iy0; y <= iy1; y++) g.fillRect(Math.round(cam.ox + ix0 * z), Math.round(cam.oy + y * z), Math.round((ix1 - ix0) * z), 1);
+  }
+  const th = Math.max(2, Math.round(2 * dpr)), lv = doc.levels[L];
+  g.fillStyle = 'rgba(20,20,22,0.85)';
+  const top = cam.oy + ty0 * ss, bot = cam.oy + Math.min(lv.th, ty1 + 1) * ss, left = cam.ox + tx0 * ss, right = cam.ox + Math.min(lv.tw, tx1 + 1) * ss;
+  const cx0 = Math.max(0, left), cx1 = Math.min(W, right), cy0 = Math.max(0, top), cy1 = Math.min(H, bot);
+  for (let tx = tx0; tx <= Math.min(lv.tw, tx1 + 1); tx++) { const x = Math.round(cam.ox + Math.min(doc.w, tx * S) * z); g.fillRect(x - (th >> 1), cy0, th, cy1 - cy0); }
+  for (let ty = ty0; ty <= Math.min(lv.th, ty1 + 1); ty++) { const y = Math.round(cam.oy + Math.min(doc.h, ty * S) * z); g.fillRect(cx0, y - (th >> 1), cx1 - cx0, th); }
+  if (ss >= 50 * dpr) {
+    g.font = 'bold ' + (11 * dpr) + 'px ui-monospace,Menlo,monospace'; g.fillStyle = 'rgba(20,20,22,0.9)';
+    for (const [x, y] of tileMarks) { const tx = Math.round((x - cam.ox) / ss), ty = Math.round((y - cam.oy) / ss);
+      if (cam.flip) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillText('L' + L + ' ' + tx + ',' + ty, W - x - ss + 4 * dpr, y + 14 * dpr); g.restore(); }
+      else g.fillText('L' + L + ' ' + tx + ',' + ty, x + 4 * dpr, y + 14 * dpr); }
+  }
+}
 let needsRender = true, fallbacks = 0, blanks = 0, drawnTiles = 0, lastLevel = 0, renderMs = 0;
 function render() {
   needsRender = false;
@@ -629,14 +665,16 @@ function render() {
   const tx0 = Math.max(0, Math.floor(ixa / S)), ty0 = Math.max(0, Math.floor(iya / S));
   const tx1 = Math.min(lv.tw - 1, Math.floor(ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(iyb / S));
   let n = 0;
-  fallbacks = 0; blanks = 0;
+  fallbacks = 0; blanks = 0; tileMarks.length = 0;
   if (L > 0 && (doc.dirty[0].size || doc.dirty[L - 1].size)) flushMips(L, stroke.active ? 4 : 0);
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const kk = K(tx, ty), t = lv.map.get(kk);
     if (!t) continue;
     const x = cam.ox + tx * ss, y = cam.oy + ty * ss;
-    if (renderer.tile(L, kk, t, x, y, ss, near)) { n++; continue; }
+    const up0 = renderer.stats().uploads;
+    if (renderer.tile(L, kk, t, x, y, ss, near)) { n++; if (showTiles) tileMarks.push([x, y, ss, renderer.stats().uploads > up0 ? 1 : 0, L === 0 && rec && rec.tiles.has(kk) ? 1 : 0]); continue; }
     fallbacks++;
+    if (showTiles) tileMarks.push([x, y, ss, 2, 0]);
     let done = false;
     for (let j = 1; L + j <= doc.maxL && !done; j++) {
       const m = (1 << j) - 1, us = 1 / (1 << j);
@@ -649,6 +687,7 @@ function render() {
     if (!done) blanks++;
   }
   renderer.end();
+  drawOverlay(L, S, ss, tx0, ty0, tx1, ty1);
   drawnTiles = n; renderMs = performance.now() - t0;
 }
 
@@ -803,6 +842,8 @@ $('hard').value = Math.round(brush.hard * 100); $('hard').oninput = e => { brush
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 $('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView;
 $('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); };
+$('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
+$('bTiles').onclick = () => { showTiles = !showTiles; store.set('showTiles', showTiles); $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none'; kick(); };
 $('backend').value = backendPref;
 $('backend').onchange = e => { backendPref = e.target.value; store.set('backend', backendPref); setupRenderer(); };
 $('sampling').value = sampling;
