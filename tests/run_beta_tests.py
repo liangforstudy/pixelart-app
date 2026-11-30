@@ -188,6 +188,9 @@ async def test_stress_11000(pg):
     await place(pg, 1, -5000, -5000)
     zoom_in = await pg.evaluate("""() => { const B = window.__beta; for (let i = 0; i < 8; i++) B.render(); const t = performance.now(); for (let i = 0; i < 20; i++) B.render(); return [(performance.now() - t) / 20, B.lastLevel, B.drawnTiles]; }""")
     check('100% view in the middle draws only visible tiles', zoom_in[1] == 0 and zoom_in[2] <= 40, zoom_in)
+    rot = await pg.evaluate("""() => { const B = window.__beta; B.cam.r = Math.PI / 4; for (let i = 0; i < 8; i++) B.render(); const t = performance.now(); for (let i = 0; i < 20; i++) B.render(); const r = [(performance.now() - t) / 20, B.drawnTiles, B.blanks]; B.cam.r = 0; return r; }""")
+    check('rotated 45° at 100% draws only the tiles the tilted screen touches', rot[1] <= 70 and rot[2] == 0, rot)
+    print(f'      rotated 45° at 100%: {rot[0]:.2f} ms, {rot[1]} tiles')
     print(f'      render ms per frame: zoomed out {zoom_out[0]:.2f}, 100% {zoom_in[0]:.2f}')
     await pg.evaluate("() => window.__beta.setMode('soft', false)")
     await pg.evaluate("() => window.__beta.brush.size = 120")
@@ -444,14 +447,52 @@ async def test_pressure_and_grain(pg):
       const m = vs.reduce((a, b) => a + b, 0) / vs.length; return Math.sqrt(vs.reduce((a, b) => a + (b - m) ** 2, 0) / vs.length); }""")
     check('grain makes the stroke textured (uneven along its centre)', sd > 15, round(sd, 1))
 
+async def test_rotated_view(pg):
+    for b in ('webgl2', 'canvas2d'):
+        await boot(pg, b, 256)
+        await paint(pg, 0, 0, 4, 4, (0, 200, 0))
+        await pg.evaluate("() => { const c = window.__beta.cam; c.z = 4; c.r = Math.PI / 2; c.ox = 400; c.oy = 300; c.flip = false; }")
+        inside = await pg.evaluate(READ_PIXEL, [392, 308])
+        outside = await pg.evaluate(READ_PIXEL, [408, 308])
+        check(f'{b}: 90° view puts image +x along screen +y (green where expected)', close(inside, (0, 200, 0), 10), inside)
+        check(f'{b}: and nothing on the other side of the canvas edge', outside[1] < 60, outside)
+        rt = await pg.evaluate("() => { const B = window.__beta, c = B.cam; c.r = 0.7; const [x, y] = B.toImage(123, 456); const m = [Math.cos(c.r) * c.z, -Math.sin(c.r) * c.z, c.ox, Math.sin(c.r) * c.z, Math.cos(c.r) * c.z, c.oy]; return [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]]; }")
+        check(f'{b}: screen → image → screen round-trips at 40°', abs(rt[0] - 123) < 1e-6 and abs(rt[1] - 456) < 1e-6, rt)
+
+async def test_pinch_rotate_and_reset(pg):
+    await boot(pg, 'webgl2', 4096)
+    await pg.evaluate(FIRE)
+    await place(pg, 1, 0, 0)
+    before = await pg.evaluate("() => window.__beta.toImage(400 * devicePixelRatio, 300 * devicePixelRatio)")
+    await pg.evaluate("() => { __fire('pointerdown', 1, 300, 300); __fire('pointerdown', 2, 500, 300); for (let i = 1; i <= 10; i++) { const a = i * Math.PI / 40; __fire('pointermove', 1, 400 - 100 * Math.cos(a), 300 - 100 * Math.sin(a)); __fire('pointermove', 2, 400 + 100 * Math.cos(a), 300 + 100 * Math.sin(a)); } }")
+    r = await pg.evaluate('() => [window.__beta.cam.r, window.__beta.cam.z / devicePixelRatio]')
+    after = await pg.evaluate("() => window.__beta.toImage(400 * devicePixelRatio, 300 * devicePixelRatio)")
+    check('twisting two fingers rotates the view 45° without zooming', abs(r[0] - 0.785) < 0.02 and abs(r[1] - 1) < 0.01, r)
+    check('the point between the fingers stays put while rotating', abs(before[0] - after[0]) < 0.5 and abs(before[1] - after[1]) < 0.5, (before, after))
+    shown = await pg.evaluate("() => [getComputedStyle(document.getElementById('bRot')).display, document.getElementById('bRot').textContent]")
+    check('a Rotation button appears with the angle', shown[0] != 'none' and '45' in shown[1], shown)
+    await pg.evaluate("() => { __fire('pointerup', 1, 0, 0); __fire('pointerup', 2, 0, 0); }")
+    centre = await pg.evaluate("() => window.__beta.toImage(document.querySelector('#stage canvas').width / 2, document.querySelector('#stage canvas').height / 2)")
+    await pg.evaluate('() => window.__beta.resetRotation()')
+    c2 = await pg.evaluate("() => [window.__beta.cam.r, ...window.__beta.toImage(document.querySelector('#stage canvas').width / 2, document.querySelector('#stage canvas').height / 2)]")
+    check('reset rotation goes back to 0° around the screen centre', c2[0] == 0 and abs(c2[1] - centre[0]) < 0.5 and abs(c2[2] - centre[1]) < 0.5, (centre, c2))
+    await pg.evaluate("() => { __fire('pointerdown', 1, 300, 300); __fire('pointerdown', 2, 500, 300); for (let i = 1; i <= 6; i++) { const a = i * 0.005; __fire('pointermove', 1, 400 - 100 * Math.cos(a), 300 - 100 * Math.sin(a)); __fire('pointermove', 2, 400 + 100 * Math.cos(a), 300 + 100 * Math.sin(a)); } __fire('pointerup', 1, 0, 0); __fire('pointerup', 2, 0, 0); }")
+    snap = await pg.evaluate('() => window.__beta.cam.r')
+    check('a small accidental twist (under 4°) snaps back to exactly 0°', snap == 0, snap)
+    await place(pg, 1, 0, 0)
+    await pg.evaluate("() => { window.__beta.cam.r = 0.5; window.__beta.setMode('pixel', false); window.__beta.brush.size = 1; }")
+    await pg.mouse.move(300, 300); await pg.mouse.down(); await pg.mouse.move(301, 300); await pg.mouse.up()
+    hit = await pg.evaluate("() => { const B = window.__beta, [x, y] = B.toImage(300 * devicePixelRatio, 300 * devicePixelRatio), xi = Math.floor(x), yi = Math.floor(y), t = B.doc.layers[0].levels[0].map.get(B.K((xi/256)|0, (yi/256)|0)); return t ? t.data[((yi%256)*256 + xi%256)*4+3] : -1; }")
+    check('drawing on a rotated view lands under the finger', hit == 255, hit)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
-               ['test_backends_available', 'test_crisp_zoom_in', 'test_smooth_zoom_out', 'test_flip_mirrors', 'test_zoom_no_flicker', 'test_idle_stops_frames']),
+               ['test_backends_available', 'test_crisp_zoom_in', 'test_smooth_zoom_out', 'test_flip_mirrors', 'test_zoom_no_flicker', 'test_idle_stops_frames', 'test_rotated_view']),
     'engine': ('Tiles, mips and history (buildMip, down, tilePixels, tileBytes, flushMips, tileForWrite, forEachTileRect, fillRect, stampPixelEdge, compact/cut/paste, restoreRecord, undo/redo, stamps).',
                ['test_mip_alpha', 'test_mip_memory', 'test_stroke_undo_redo', 'test_soft_brush', 'test_big_pixel_brush', 'test_undo_stores_changed_rect', 'test_budgeted_mips']),
-    'input': ('Pointer handling: pinch anchor, stroke cancel on second finger, stray finger guard, two-finger tap undo.',
-              ['test_pinch_and_stray_finger', 'test_two_finger_tap_undo']),
+    'input': ('Pointer handling (startPinch/updatePinch rotation + snap, anchorTo, resetRotation, syncRot): pinch anchor, stroke cancel on second finger, stray finger guard, two-finger tap undo.',
+              ['test_pinch_and_stray_finger', 'test_two_finger_tap_undo', 'test_pinch_rotate_and_reset']),
     'layers': ('Layers (makeLayer, segments, drawPaintGroup, renderer.slot composite cache + FS_COMP blend shader, C2D_OP, renderLayers, moveLayer, addPaintLayer, deleteLayer, purgeHistory).',
                ['test_layer_opacity_and_blend', 'test_layer_delete_and_ref_block']),
     'brush': ('Stroke buffer brushes (strokeTiles, composePx, fillRect, stampSoft, GRAIN, pressure, opacity vs flow, erase).',
