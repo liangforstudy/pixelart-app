@@ -70,7 +70,8 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
 #orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
-#orbitBar{position:fixed;left:8px;right:calc(var(--side,0px) + 8px);bottom:150px;z-index:12;display:none;gap:8px;align-items:center;justify-content:space-between;padding:6px 6px 6px 14px}
+#orbitBar{position:fixed;left:8px;right:calc(var(--side,0px) + 8px);bottom:150px;z-index:12;display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 6px 6px 14px}
+#orbitBar .note{flex:1 1 160px}
 #orbitBar.show{display:flex}
 .lsub{color:var(--sub);font-size:12px;margin:8px 0 2px}
 </style>
@@ -81,7 +82,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 <input type="file" id="file" accept="image/*" style="display:none">
 <input type="file" id="file3d" style="display:none">
 <div id="orbitPad"></div>
-<div id="orbitBar" class="glass"><span class="note">Orbiting the 3D view · drag an orb to move a light</span><button id="orbitDone" class="on">Done</button></div>
+<div id="orbitBar" class="glass"><span class="note">Drag to orbit · two fingers pan/zoom · drag a glowing orb to move its light</span><button id="orbitLight">+ Light</button><button id="orbitReset">Reset view</button><button id="orbitDone" class="on">Done</button></div>
 
 <div id="top" class="glass">
   <button id="bPixel" class="on">Pixel</button>
@@ -97,6 +98,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   <button id="bFlip">Flip</button>
   <button id="bFit">Fit</button>
   <button id="bRot" style="display:none">Rotation 0°</button>
+  <button id="b3d" style="display:none">Orbit 3D</button>
   <button id="bLayers">Layers</button>
 </div>
 
@@ -170,8 +172,13 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     </div>
     <div id="confirm" class="inline"><span class="note" id="confirmText"></span><button id="confirmYes" class="bad">Yes, replace</button><button id="confirmNo">Cancel</button></div>
     <div class="sect">History</div>
-    <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="512" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
-    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, orbited with Edit 3D view.</p>
+    <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="2048" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
+    <div class="sect">Memory probe</div>
+    <div class="row"><button id="bProbe">Start probe</button><button id="bProbeStop">Stop and free</button></div>
+    <div class="row"><span class="lbl">Hold at</span><input type="number" id="probeHold" value="0" min="0" max="16384" step="64" inputmode="numeric"><span class="lbl">MB (0 = keep growing until the page dies)</span></div>
+    <p class="note" id="probeOut"></p>
+    <p class="note">The probe fills memory with real undo-sized blocks (32 MB every quarter second) and writes how far it got after every step, so if iOS kills the page the result is shown here when it reloads. Run it once with Hold at 0 to find the crash point. Then set Hold at to about half of that, start again, switch to other apps for a minute and come back: it tells you whether the page survived being in the background with that much held.</p>
+    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, turned with Orbit 3D (top bar button when a 3D layer is selected).</p>
     <p class="note" id="buildInfo"></p>
   </div>
 </div>
@@ -181,7 +188,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 7.3';
+const BUILD = 'tiled-engine beta 7.4';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -1249,6 +1256,12 @@ window.addEventListener('resize', () => { applySide(); if ($('layers').classList
 
 function toggleFlip() { cam.flip = !cam.flip; $('bFlip').classList.toggle('on', cam.flip); kick(); }
 
+function sync3DButton() {
+  const b = $('b3d'), l = doc.active, on = !!(l && l.kind === '3d');
+  b.style.display = on || edit3D ? '' : 'none';
+  b.textContent = edit3D ? 'Done 3D' : 'Orbit 3D';
+  b.classList.toggle('on', !!edit3D);
+}
 function syncToolButtons() {
   $('bPixel').classList.toggle('on', tool === 'draw' && brush.mode === 'pixel' && !brush.erase);
   $('bSoft').classList.toggle('on', tool === 'draw' && brush.mode === 'soft' && !brush.erase);
@@ -1348,7 +1361,7 @@ function layerThumb(l, size) {
 function selectLayer(l) {
   doc.activeId = l.id;
   if (l.kind === 'ref' && tool === 'draw') toast('Reference selected: use Move to place it, Pick to sample it');
-  if (l.kind === '3d' && tool === 'draw') toast('3D layer selected: Edit 3D view to orbit, Move to place it');
+  if (l.kind === '3d' && tool === 'draw') toast('3D layer selected: tap Orbit 3D to turn the model and move its lights');
   renderLayers();
 }
 function renderStrip(list) {
@@ -1364,6 +1377,7 @@ function renderStrip(list) {
   }
 }
 function renderLayers() {
+  sync3DButton();
   const list = $('layerList');
   if (!$('layers').classList.contains('show')) return;
   placeLayersPanel();
@@ -1880,7 +1894,8 @@ function drop3DBackend() {
 function makeLight3D(s3, type, color, intensity, pos) {
   const { THREE } = T3;
   const L = { type, color, intensity, obj: null, orb: null };
-  const orb = new THREE.Mesh(new THREE.SphereGeometry(s3.radius * 0.07, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(s3.radius * 0.09, 20, 14), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
+  orb.renderOrder = 999;
   orb.position.copy(pos); orb.visible = !!(edit3D && edit3D.l.s3 === s3); orb.userData.light = L;
   L.orb = orb; s3.scene.add(orb);
   buildLightObj(s3, L);
@@ -1936,8 +1951,8 @@ function setup3D(l, gltf) {
   const s3 = { scene, model, camera, center: center.clone(), target: center.clone(), radius, hemi, lights: [], map: 'off', mapMethod: 'main', mixer: new THREE.AnimationMixer(model), clips: gltf.animations || [], clip: 0, action: null, playing: false, loop: true, look: 'sharp', rt: null, entry: null, dirty: true, lastT: 0, tw: 0, th: 0 };
   l.s3 = s3;
   resetCamera3D(l);
-  makeLight3D(s3, 'sun', '#fff4e0', 2.2, center.clone().add(new THREE.Vector3(-radius * 2, radius * 3, radius * 2)));
-  makeLight3D(s3, 'point', '#9fc4ff', 1.2, center.clone().add(new THREE.Vector3(radius * 2.2, radius * 0.6, -radius * 1.6)));
+  makeLight3D(s3, 'sun', '#fff4e0', 2.2, center.clone().add(new THREE.Vector3(-radius * 0.9, radius * 0.95, radius * 0.6)));
+  makeLight3D(s3, 'point', '#9fc4ff', 1.2, center.clone().add(new THREE.Vector3(radius * 1.0, radius * 0.2, radius * 0.5)));
   if (s3.clips.length) selectClip3D(l, 0);
 }
 function resetCamera3D(l) {
@@ -2079,7 +2094,7 @@ function enter3DEdit(l) {
   controls.enableDamping = false; controls.target.copy(l.s3.target); controls.update();
   controls.addEventListener('change', () => { l.s3.dirty = true; kick(); });
   edit3D = { l, controls };
-  l.s3.dirty = true; kick(); renderLayers();
+  l.s3.dirty = true; kick(); renderLayers(); sync3DButton();
 }
 function exit3DEdit() {
   if (!edit3D) return;
@@ -2088,22 +2103,33 @@ function exit3DEdit() {
   controls.dispose();
   edit3D = null; orbDrag = null;
   $('orbitPad').style.display = 'none'; $('orbitBar').classList.remove('show');
-  kick(); renderLayers();
+  kick(); renderLayers(); sync3DButton();
 }
 function ndcFromEvent(l, e) {
   const [sx, sy] = clientToDevice(e), [cx, cy] = toImage(sx, sy), [lx, ly] = refCanvasToLocal(l, cx, cy);
   return [lx / l.w * 2 - 1, 1 - ly / l.h * 2];
 }
+function orbScreen(l, L) {
+  const v = L.orb.position.clone().project(l.s3.camera);
+  if (v.z > 1 || v.z < -1) return null;
+  const lx = (v.x + 1) / 2 * l.w, ly = (1 - v.y) / 2 * l.h, m = refMatrix(l);
+  return [fx(m[0] * lx + m[1] * ly + m[2]), m[3] * lx + m[4] * ly + m[5]];
+}
+function orbAt(l, e) {
+  const [sx, sy] = clientToDevice(e);
+  let best = null, bd = 36 * dpr;
+  for (const L of l.s3.lights) { const p = orbScreen(l, L); if (!p) continue; const d = Math.hypot(p[0] - sx, p[1] - sy); if (d < bd) { bd = d; best = L; } }
+  return best;
+}
 const padEl = $('orbitPad');
 padEl.addEventListener('pointerdown', e => {
   if (!edit3D) return;
-  const { THREE } = T3, l = edit3D.l, s3 = l.s3, [nx, ny] = ndcFromEvent(l, e);
-  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(nx, ny), s3.camera);
-  const hits = ray.intersectObjects(s3.lights.map(L => L.orb), false);
-  if (!hits.length) return;
+  const { THREE } = T3, l = edit3D.l, s3 = l.s3;
+  const L = orbAt(l, e);
+  if (!L) return;
   e.stopImmediatePropagation(); e.preventDefault();
   try { padEl.setPointerCapture(e.pointerId); } catch (_) {}
-  const L = hits[0].object.userData.light, n = new THREE.Vector3(); s3.camera.getWorldDirection(n);
+  const n = new THREE.Vector3(); s3.camera.getWorldDirection(n);
   orbDrag = { id: e.pointerId, L, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, L.orb.position.clone()) };
 }, true);
 padEl.addEventListener('pointermove', e => {
@@ -2119,6 +2145,17 @@ padEl.addEventListener('pointerup', endOrb, true);
 padEl.addEventListener('pointercancel', endOrb, true);
 padEl.addEventListener('contextmenu', e => e.preventDefault());
 $('orbitDone').onclick = () => exit3DEdit();
+$('orbitReset').onclick = () => { if (edit3D) resetCamera3D(edit3D.l); };
+$('orbitLight').onclick = () => { if (edit3D) { addLight3D(edit3D.l); renderLayers(); } };
+$('b3d').onclick = () => { if (edit3D) exit3DEdit(); else if (doc.active && doc.active.kind === '3d') enter3DEdit(doc.active); };
+function addLight3D(l) {
+  const { THREE } = T3, s3 = l.s3, d = new THREE.Vector3(), cam3 = s3.camera;
+  cam3.getWorldDirection(d);
+  const right = new THREE.Vector3().crossVectors(d, cam3.up).normalize(), a = (s3.lights.length * 1.3) % (Math.PI * 2);
+  const p = s3.target.clone().addScaledVector(right, Math.cos(a) * s3.radius * 0.9).addScaledVector(cam3.up, Math.sin(a) * s3.radius * 0.7 + s3.radius * 0.3).addScaledVector(d, -s3.radius * 0.5);
+  makeLight3D(s3, 'point', '#ffffff', 1.5, p);
+  s3.dirty = true; kick();
+}
 
 async function bake3D(l) {
   const s3 = l.s3; if (!s3) return null;
@@ -2169,7 +2206,7 @@ function controls3D(l) {
   const look = el('select', { on: { change: e => set3DLook(l, e.target.value) } }, [['sharp', 'Look: Sharp'], ['pixel', 'Look: Pixel']].map(([v, t]) => el('option', { value: v, textContent: t })));
   look.value = s3.look;
   rows.push(el('div', { cls: 'row' }, [
-    el('button', { textContent: editing ? 'Done' : 'Edit 3D view', cls: editing ? 'on' : '', on: { click: () => editing ? exit3DEdit() : enter3DEdit(l) } }),
+    el('button', { textContent: editing ? 'Done 3D' : 'Orbit 3D', cls: editing ? 'on' : '', on: { click: () => editing ? exit3DEdit() : enter3DEdit(l) } }),
     look,
     el('button', { textContent: 'Reset camera', on: { click: () => resetCamera3D(l) } }),
     el('button', { textContent: 'Bake to paint layer', on: { click: () => bake3D(l) } })
@@ -2204,7 +2241,7 @@ function controls3D(l) {
     const lut = layerLut(l);
     rows.push(el('p', { cls: 'note', textContent: lut && !lut.ready ? 'Building the colour table… ' + Math.round(lut.progress * 100) + '% (the view snaps once it’s ready)' : 'Every frame is snapped to the ' + (s3.map === 'stair' ? '183 staircase map colours (dark, normal and light shade of each)' : '61 flat map colours (normal shade only)') + ' while you orbit, light or play it. The live view uses a fast colour table (a few near-tie colours can pick the neighbouring shade); Bake matches every colour exactly like the main app. Change the main app’s Customise › Mapart colour matching and this follows it.' }));
   }
-  rows.push(el('div', { cls: 'lsub', textContent: 'Lights' + (editing ? ' (drag the orbs in the view)' : ' (Edit 3D view shows draggable orbs)') }));
+  rows.push(el('div', { cls: 'lsub', textContent: 'Lights' + (editing ? ' (drag the orbs in the view)' : ' (tap Orbit 3D, then drag the glowing orbs)') }));
   const amb = el('input', { type: 'range', min: 0, max: 300, value: Math.round(s3.hemi.intensity * 100), on: { input: e => { s3.hemi.intensity = e.target.value / 100; s3.dirty = true; kick(); } } });
   const ambC = el('input', { type: 'color', value: '#' + s3.hemi.color.getHexString(), on: { input: e => { s3.hemi.color.set(e.target.value); s3.dirty = true; kick(); } } });
   rows.push(el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Sky' }), ambC, amb]));
@@ -2216,11 +2253,7 @@ function controls3D(l) {
     const del = el('button', { textContent: 'Remove', cls: 'bad', on: { click: () => { s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); s3.scene.remove(L.orb); L.orb.geometry.dispose(); L.orb.material.dispose(); s3.lights.splice(i, 1); s3.dirty = true; kick(); renderLayers(); } } });
     rows.push(el('div', { cls: 'row' }, [type, col, inten, del]));
   });
-  rows.push(el('div', { cls: 'row' }, [el('button', { textContent: '+ Light', on: { click: () => {
-    const { THREE } = T3, a = Math.random() * Math.PI * 2, r = s3.radius * 2.5;
-    makeLight3D(s3, 'point', '#ffffff', 1.5, s3.target.clone().add(new THREE.Vector3(Math.cos(a) * r, s3.radius * 1.5, Math.sin(a) * r)));
-    s3.dirty = true; kick(); renderLayers();
-  } } })]));
+  rows.push(el('div', { cls: 'row' }, [el('button', { textContent: '+ Light', on: { click: () => { addLight3D(l); renderLayers(); } } })]));
   return rows;
 }
 $('bImport3d').onclick = () => $('file3d').click();
@@ -2260,10 +2293,73 @@ async function demo3D() {
   return l;
 }
 
+const probe = { blocks: [], mb: 0, timer: 0, running: false };
+function probeOtherMB() {
+  let b = undoBytes;
+  for (const l of doc.layers) for (const lv of l.levels) for (const t of lv.map.values()) b += tileBytes(t);
+  return Math.round(b / 1048576);
+}
+function probeSave(state) { store.set('probe', { state, mb: probe.mb, other: probeOtherMB(), t: Date.now(), build: BUILD }); }
+function probeTime(t) { try { return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+function probeShow(now) {
+  const last = store.get('probeLast', null), parts = [];
+  if (now) parts.push(now);
+  if (last) parts.push('Last result (' + probeTime(last.t) + '): ' + last.how + ' at ' + last.mb + ' MB held by the probe, plus ' + last.other + ' MB of canvas and undo.' + (last.crashed ? ' Suggested undo budget: about ' + Math.max(64, Math.floor((last.mb + last.other) * 0.4 / 16) * 16) + ' MB.' : ''));
+  $('probeOut').textContent = parts.join(' ') || 'No probe run yet.';
+}
+function probeStep() {
+  if (!probe.running) return;
+  const blk = new Uint8ClampedArray(32 * 1048576);
+  new Uint32Array(blk.buffer).fill(0x5a5a0000 + probe.blocks.length);
+  probe.blocks.push(blk); probe.mb += 32;
+  probeSave('running');
+  const hold = Math.max(0, +$('probeHold').value || 0);
+  if (hold && probe.mb >= hold) {
+    probe.running = false; probeSave('holding');
+    probeShow('Holding ' + probe.mb + ' MB. Now switch to other apps for a minute, then come back here.');
+    return;
+  }
+  probeShow('Growing… ' + probe.mb + ' MB held.');
+  probe.timer = setTimeout(probeStep, 250);
+}
+function probeStart() {
+  if (probe.running) return;
+  probe.running = true; probeShow('Starting…'); probeStep();
+}
+function probeStop() {
+  const had = probe.mb;
+  clearTimeout(probe.timer); probe.running = false; probe.blocks = []; probe.mb = 0;
+  if (had) store.set('probeLast', { how: 'Stopped by you, still alive', mb: had, other: probeOtherMB(), t: Date.now(), crashed: false });
+  store.set('probe', { state: 'idle' });
+  probeShow(had ? 'Freed ' + had + ' MB.' : '');
+}
+(() => {
+  const prev = store.get('probe', null);
+  if (prev && prev.state === 'left') {
+    store.set('probeLast', { how: 'You reloaded or left the page while it was holding memory (not a crash)', mb: prev.mb, other: prev.other || 0, t: prev.t, crashed: false });
+    store.set('probe', { state: 'idle' });
+  } else if (prev && (prev.state === 'running' || prev.state === 'holding' || prev.state === 'background')) {
+    const how = prev.state === 'background' ? 'The page was reloaded after you switched apps while holding memory' : prev.state === 'holding' ? 'The page died while holding memory' : 'The page died while the probe was growing';
+    store.set('probeLast', { how, mb: prev.mb, other: prev.other || 0, t: prev.t, crashed: true });
+    store.set('probe', { state: 'idle' });
+  }
+})();
+document.addEventListener('visibilitychange', () => {
+  if (!probe.mb) return;
+  if (document.visibilityState === 'hidden') { if (!probeLeaving) probeSave('background'); }
+  else { probeSave(probe.running ? 'running' : 'holding'); if (!probe.running) { store.set('probeLast', { how: 'Survived switching apps', mb: probe.mb, other: probeOtherMB(), t: Date.now(), crashed: false }); probeShow('Back and still alive, holding ' + probe.mb + ' MB.'); } }
+});
+let probeLeaving = false;
+window.addEventListener('pagehide', () => { probeLeaving = true; if (probe.mb) probeSave('left'); });
+window.addEventListener('beforeunload', () => { probeLeaving = true; if (probe.mb) probeSave('left'); });
+$('bProbe').onclick = probeStart;
+$('bProbeStop').onclick = probeStop;
+probeShow('');
+
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
