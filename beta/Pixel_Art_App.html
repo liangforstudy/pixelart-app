@@ -1,0 +1,786 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Pixel Art App · Tiled Engine Beta</title>
+<style>
+:root{--bg:#1c1c1e;--panel:rgba(36,36,38,.9);--line:#3a3a3c;--text:#f2f2f7;--sub:#aeaeb2;--accent:#0a84ff;--warn:#ff9f0a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#stage{position:fixed;inset:0;touch-action:none}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
+.glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+#top{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px;z-index:5}
+button,select{min-width:44px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:var(--text);font-size:15px;font-family:inherit}
+button:active{filter:brightness(1.3)}
+button.on{background:var(--accent);border-color:var(--accent)}
+select{font-size:16px}
+input[type=number]{width:100px;min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:var(--text);padding:0 8px}
+input[type=range]{height:44px;min-width:110px;flex:1;accent-color:var(--accent);touch-action:pan-x}
+input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:#2c2c2e;padding:4px}
+.lbl{color:var(--sub);font-size:13px;min-width:44px}
+#drawer{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:10;display:flex;flex-direction:column;max-height:60vh;overflow:hidden}
+#drawerHead{display:flex;gap:8px;align-items:center;padding:6px}
+#hud{flex:1;min-width:0;font:11px/1.35 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:var(--sub)}
+#drawerBody{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px;border-top:1px solid var(--line)}
+#drawer.closed #drawerBody{display:none}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.sect{color:var(--sub);font-size:12px;text-transform:uppercase;letter-spacing:.06em;margin-top:12px}
+.note{color:var(--sub);font-size:13px;line-height:1.4}
+#confirm{display:none;gap:6px;align-items:center;flex-wrap:wrap}
+#confirm.show{display:flex}
+#busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:30}
+#busy.show{display:flex}
+#busyBox{padding:18px 22px;min-width:240px;text-align:center}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);padding:10px 14px;z-index:40;display:none;max-width:90vw;font-size:14px}
+#toast.show{display:block}
+#toast.err{border-color:#ff453a}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="top" class="glass">
+  <button id="bPixel" class="on">Pixel</button>
+  <button id="bSoft">Soft</button>
+  <button id="bErase">Erase</button>
+  <input type="color" id="color" value="#2b6cff">
+  <span class="lbl" id="sizeLbl">4px</span>
+  <input type="range" id="size" min="1" max="400" value="4">
+  <button id="bUndo">Undo</button>
+  <button id="bRedo">Redo</button>
+  <button id="bFlip">Flip</button>
+  <button id="bFit">Fit</button>
+</div>
+
+<div id="drawer" class="glass closed">
+  <div id="drawerHead">
+    <button id="bDrawer">Debug</button>
+    <div id="hud"></div>
+  </div>
+  <div id="drawerBody">
+    <div class="sect">Renderer</div>
+    <div class="row">
+      <select id="backend">
+        <option value="auto">Auto (WebGL2 → WebGL1 → Canvas2D)</option>
+        <option value="webgl2">Force WebGL2</option>
+        <option value="webgl1">Force WebGL1</option>
+        <option value="canvas2d">Force Canvas2D</option>
+      </select>
+      <select id="sampling">
+        <option value="auto">Sampling: Auto</option>
+        <option value="pixel">Sampling: Pixel</option>
+        <option value="smooth">Sampling: Smooth</option>
+      </select>
+    </div>
+    <div class="sect">Soft brush</div>
+    <div class="row"><span class="lbl">Flow</span><input type="range" id="flow" min="2" max="100" value="35"><span class="lbl">Hard</span><input type="range" id="hard" min="0" max="95" value="40"></div>
+    <div class="sect">Canvas</div>
+    <div class="row">
+      <input type="number" id="cw" min="1" max="20000" value="11000" inputmode="numeric">
+      <span class="lbl">×</span>
+      <input type="number" id="ch" min="1" max="20000" value="11000" inputmode="numeric">
+      <button id="bNew">New blank</button>
+    </div>
+    <div class="row">
+      <select id="coverage">
+        <option value="0.1">Paint 10% of tiles</option>
+        <option value="0.25" selected>Paint 25% of tiles</option>
+        <option value="0.5">Paint 50% of tiles</option>
+        <option value="1">Paint 100% (heavy, may crash a phone)</option>
+      </select>
+      <button id="bFill">Fill test canvas</button>
+    </div>
+    <div id="confirm"><span class="note" id="confirmText"></span><button id="confirmYes">Yes, replace</button><button id="confirmNo">Cancel</button></div>
+    <div class="sect">History</div>
+    <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="512" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
+    <p class="note">Stage 1 test build of the tiled engine. It has its own storage keys and never touches projects in the main app. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches.</p>
+    <p class="note" id="buildInfo"></p>
+  </div>
+</div>
+
+<div id="busy"><div id="busyBox" class="glass"><div id="busyText">Working…</div></div></div>
+<div id="toast" class="glass"></div>
+
+<script>
+'use strict';
+const BUILD = 'tiled-engine beta 1';
+const T = 256, TB = T * T * 4, HALF = T >> 1;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('pixelAppBeta.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('pixelAppBeta.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+const K = (tx, ty) => ty * 65536 + tx;
+const KX = k => k % 65536, KY = k => Math.floor(k / 65536);
+
+let toastTimer = 0;
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = 'glass show' + (err ? ' err' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = 'glass'; }, err ? 6000 : 2200);
+}
+window.addEventListener('error', e => toast('Error: ' + (e.message || e), true));
+window.addEventListener('unhandledrejection', e => toast('Error: ' + (e.reason && e.reason.message || e.reason), true));
+
+const doc = { w: 0, h: 0, maxL: 0, levels: [], dirty: [] };
+
+function newDoc(w, h) {
+  doc.w = w; doc.h = h; doc.levels = []; doc.dirty = [];
+  let L = 0;
+  while (true) {
+    const s = T << L, tw = Math.ceil(w / s), th = Math.ceil(h / s);
+    doc.levels.push({ map: new Map(), tw, th });
+    doc.dirty.push(new Set());
+    if (tw <= 1 && th <= 1) break;
+    L++;
+  }
+  doc.maxL = L;
+  undoStack = []; redoStack = []; undoBytes = 0;
+  if (renderer) renderer.clearCache();
+  fitView();
+}
+
+function buildMip(L, tx, ty) {
+  const lv = doc.levels[L], src = doc.levels[L - 1].map, kk = K(tx, ty);
+  const c = [src.get(K(2 * tx, 2 * ty)), src.get(K(2 * tx + 1, 2 * ty)), src.get(K(2 * tx, 2 * ty + 1)), src.get(K(2 * tx + 1, 2 * ty + 1))];
+  if (!c[0] && !c[1] && !c[2] && !c[3]) { lv.map.delete(kk); return; }
+  let t = lv.map.get(kk);
+  if (!t) { t = { data: new Uint8ClampedArray(TB), ver: 0 }; lv.map.set(kk, t); }
+  const d = t.data, row = T * 4;
+  for (let q = 0; q < 4; q++) {
+    const ox = (q & 1) * HALF, oy = (q >> 1) * HALF, ch = c[q];
+    if (!ch) {
+      for (let y = 0; y < HALF; y++) d.fill(0, ((oy + y) * T + ox) * 4, ((oy + y) * T + ox + HALF) * 4);
+      continue;
+    }
+    const s = ch.data;
+    for (let y = 0; y < HALF; y++) {
+      let si = y * 2 * row, di = ((oy + y) * T + ox) * 4;
+      for (let x = 0; x < HALF; x++, si += 8, di += 4) {
+        const s2 = si + row;
+        const a0 = s[si + 3], a1 = s[si + 7], a2 = s[s2 + 3], a3 = s[s2 + 7], A = a0 + a1 + a2 + a3;
+        if (A === 0) { d[di] = 0; d[di + 1] = 0; d[di + 2] = 0; d[di + 3] = 0; continue; }
+        d[di] = (s[si] * a0 + s[si + 4] * a1 + s[s2] * a2 + s[s2 + 4] * a3) / A;
+        d[di + 1] = (s[si + 1] * a0 + s[si + 5] * a1 + s[s2 + 1] * a2 + s[s2 + 5] * a3) / A;
+        d[di + 2] = (s[si + 2] * a0 + s[si + 6] * a1 + s[s2 + 2] * a2 + s[s2 + 6] * a3) / A;
+        d[di + 3] = (A + 2) >> 2;
+      }
+    }
+  }
+  t.ver++;
+}
+
+function flushMips(upto) {
+  upto = Math.min(upto, doc.maxL);
+  for (let L = 1; L <= upto; L++) {
+    const below = doc.dirty[L - 1];
+    if (!below.size) continue;
+    const parents = new Set();
+    for (const k of below) parents.add(K(KX(k) >> 1, KY(k) >> 1));
+    below.clear();
+    for (const p of parents) { buildMip(L, KX(p), KY(p)); doc.dirty[L].add(p); }
+  }
+  if (upto === doc.maxL) doc.dirty[doc.maxL].clear();
+  needsRender = true;
+}
+
+let undoStack = [], redoStack = [], undoBytes = 0, rec = null;
+let undoBudget = store.get('undoBudgetMB', 192) * 1048576;
+
+function tileForWrite(tx, ty) {
+  const m = doc.levels[0].map, kk = K(tx, ty);
+  let t = m.get(kk);
+  if (rec && !rec.tiles.has(kk)) { rec.tiles.set(kk, t ? t.data.slice() : null); if (t) rec.bytes += TB; }
+  if (!t) { t = { data: new Uint8ClampedArray(TB), ver: 0 }; m.set(kk, t); }
+  doc.dirty[0].add(kk);
+  return t;
+}
+
+function forEachTileRect(x0, y0, x1, y1, fn) {
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(doc.w, x1); y1 = Math.min(doc.h, y1);
+  if (x1 <= x0 || y1 <= y0) return;
+  const tx0 = (x0 / T) | 0, ty0 = (y0 / T) | 0, tx1 = ((x1 - 1) / T) | 0, ty1 = ((y1 - 1) / T) | 0;
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const bx = tx * T, by = ty * T;
+    const t = tileForWrite(tx, ty);
+    fn(t.data, Math.max(x0, bx) - bx, Math.max(y0, by) - by, Math.min(x1, bx + T) - bx, Math.min(y1, by + T) - by, bx, by);
+    t.ver++;
+  }
+  needsRender = true;
+}
+
+const brush = { mode: store.get('mode', 'pixel'), size: store.get('size', 4), color: store.get('color', '#2b6cff'), flow: store.get('flow', 35) / 100, hard: store.get('hard', 40) / 100, erase: false };
+let rgb = hexRgb(brush.color);
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+
+function stampPixel(ix, iy) {
+  const n = Math.max(1, Math.round(brush.size)), x0 = ix - ((n - 1) >> 1), y0 = iy - ((n - 1) >> 1);
+  const r = rgb[0], g = rgb[1], b = rgb[2], er = brush.erase;
+  forEachTileRect(x0, y0, x0 + n, y0 + n, (d, lx0, ly0, lx1, ly1) => {
+    for (let y = ly0; y < ly1; y++) {
+      let i = (y * T + lx0) * 4;
+      for (let x = lx0; x < lx1; x++, i += 4) {
+        if (er) { d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0; }
+        else { d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; }
+      }
+    }
+  });
+}
+
+function stampSoft(cx, cy, rad) {
+  if (rad < 0.5) rad = 0.5;
+  const hard = brush.hard, flow = brush.flow, er = brush.erase, r = rgb[0], g = rgb[1], b = rgb[2];
+  const inv = 1 / rad, soft = 1 / Math.max(0.0001, 1 - hard);
+  forEachTileRect(Math.floor(cx - rad), Math.floor(cy - rad), Math.ceil(cx + rad), Math.ceil(cy + rad), (d, lx0, ly0, lx1, ly1, bx, by) => {
+    for (let y = ly0; y < ly1; y++) {
+      const dy = (by + y + 0.5 - cy) * inv, dy2 = dy * dy;
+      let i = (y * T + lx0) * 4;
+      for (let x = lx0; x < lx1; x++, i += 4) {
+        const dx = (bx + x + 0.5 - cx) * inv, dist2 = dx * dx + dy2;
+        if (dist2 >= 1) continue;
+        const dist = Math.sqrt(dist2);
+        let f = dist <= hard ? 1 : (1 - dist) * soft;
+        f = f * f * (3 - 2 * f);
+        const a = f * flow;
+        const dA = d[i + 3] / 255;
+        if (er) { d[i + 3] = dA * (1 - a) * 255; continue; }
+        const oA = a + dA * (1 - a);
+        if (oA <= 0) continue;
+        const k1 = a / oA, k2 = dA * (1 - a) / oA;
+        d[i] = r * k1 + d[i] * k2; d[i + 1] = g * k1 + d[i + 1] * k2; d[i + 2] = b * k1 + d[i + 2] * k2; d[i + 3] = oA * 255;
+      }
+    }
+  });
+}
+
+const stroke = { active: false, id: -1, type: '', start: 0, lx: 0, ly: 0, lp: 1, carry: 0, lastPix: null };
+
+function strokeBegin(e, ix, iy, p) {
+  stroke.active = true; stroke.id = e.pointerId; stroke.type = e.pointerType; stroke.start = performance.now();
+  rec = { tiles: new Map(), bytes: 0 };
+  stroke.lx = ix; stroke.ly = iy; stroke.lp = p; stroke.carry = 0; stroke.lastPix = null;
+  dab(ix, iy, p, true);
+}
+function dab(ix, iy, p, first) {
+  if (brush.mode === 'pixel') {
+    const px = Math.floor(ix), py = Math.floor(iy);
+    if (first || !stroke.lastPix) { stampPixel(px, py); stroke.lastPix = [px, py]; return; }
+    let [x0, y0] = stroke.lastPix;
+    const dx = Math.abs(px - x0), dy = -Math.abs(py - y0), sx = x0 < px ? 1 : -1, sy = y0 < py ? 1 : -1;
+    let err = dx + dy;
+    while (x0 !== px || y0 !== py) {
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+      stampPixel(x0, y0);
+    }
+    stroke.lastPix = [px, py];
+    return;
+  }
+  const R = brush.size / 2;
+  if (first) { stampSoft(ix, iy, R * p); return; }
+  const dx = ix - stroke.lx, dy = iy - stroke.ly, len = Math.hypot(dx, dy);
+  const spacing = Math.max(0.5, R * 0.18);
+  let t = spacing - stroke.carry;
+  while (t <= len) {
+    const u = len ? t / len : 0;
+    stampSoft(stroke.lx + dx * u, stroke.ly + dy * u, R * (stroke.lp + (p - stroke.lp) * u));
+    t += spacing;
+  }
+  stroke.carry = len - (t - spacing);
+  stroke.lx = ix; stroke.ly = iy; stroke.lp = p;
+}
+function strokeMove(ix, iy, p) {
+  dab(ix, iy, p, false);
+}
+function strokeEnd() {
+  if (!stroke.active) return;
+  stroke.active = false;
+  if (rec && rec.tiles.size) pushUndo(rec);
+  rec = null;
+  flushMips(doc.maxL);
+}
+function strokeCancel() {
+  if (!stroke.active) return;
+  stroke.active = false;
+  if (rec) restoreRecord(rec);
+  rec = null;
+  flushMips(doc.maxL);
+}
+function restoreRecord(r) {
+  const m = doc.levels[0].map, back = { tiles: new Map(), bytes: 0 };
+  for (const [kk, before] of r.tiles) {
+    const cur = m.get(kk);
+    back.tiles.set(kk, cur ? cur.data.slice() : null); if (cur) back.bytes += TB;
+    if (before) { if (cur) { cur.data.set(before); cur.ver++; } else m.set(kk, { data: before.slice(), ver: 1 }); }
+    else m.delete(kk);
+    doc.dirty[0].add(kk);
+  }
+  return back;
+}
+function pushUndo(r) {
+  undoStack.push(r); undoBytes += r.bytes;
+  for (const x of redoStack) undoBytes -= x.bytes;
+  redoStack = [];
+  while (undoStack.length > 1 && undoBytes > undoBudget) undoBytes -= undoStack.shift().bytes;
+}
+function undo() {
+  if (stroke.active) return;
+  const r = undoStack.pop(); if (!r) return;
+  undoBytes -= r.bytes;
+  const back = restoreRecord(r); redoStack.push(back); undoBytes += back.bytes;
+  flushMips(doc.maxL);
+}
+function redo() {
+  if (stroke.active) return;
+  const r = redoStack.pop(); if (!r) return;
+  undoBytes -= r.bytes;
+  const back = restoreRecord(r); undoStack.push(back); undoBytes += back.bytes;
+  flushMips(doc.maxL);
+}
+
+const cam = { z: 1, ox: 0, oy: 0, flip: false };
+let W = 1, H = 1, dpr = 1;
+const fx = x => cam.flip ? W - x : x;
+const toImage = (sx, sy) => [(fx(sx) - cam.ox) / cam.z, (sy - cam.oy) / cam.z];
+function clientToDevice(e) { return [e.clientX * dpr, e.clientY * dpr]; }
+function zoomLimits() { const fit = Math.min(W / doc.w, H / doc.h); return [Math.min(fit * 0.25, 0.01), 64 * dpr]; }
+function fitView() {
+  const z = Math.min(W / doc.w, H / doc.h) * 0.9;
+  cam.z = z; cam.ox = (W - doc.w * z) / 2; cam.oy = (H - doc.h * z) / 2; needsRender = true;
+}
+function zoomAt(sx, sy, nz) {
+  const [lo, hi] = zoomLimits(); nz = Math.min(hi, Math.max(lo, nz));
+  const [ix, iy] = toImage(sx, sy);
+  cam.z = nz; cam.ox = fx(sx) - ix * nz; cam.oy = sy - iy * nz; needsRender = true;
+}
+
+function chooseLevel() {
+  if (cam.z >= 1) return 0;
+  return Math.min(doc.maxL, Math.max(0, Math.floor(Math.log2(1 / cam.z))));
+}
+let sampling = store.get('sampling', 'auto');
+function nearestNow() { return sampling === 'pixel' || (sampling === 'auto' && cam.z >= 1); }
+
+const VS = 'attribute vec2 p;uniform vec4 uR;uniform vec2 uS;uniform float uF;varying vec2 v;void main(){vec2 s=uR.xy+p*uR.zw;if(uF>0.5)s.x=uS.x-s.x;v=p;gl_Position=vec4(s.x/uS.x*2.0-1.0,1.0-s.y/uS.y*2.0,0.0,1.0);}';
+const FS_TILE = 'precision mediump float;uniform sampler2D t;varying vec2 v;void main(){gl_FragColor=texture2D(t,v);}';
+const FS_BG = 'precision mediump float;uniform float uC;void main(){vec2 c=floor(gl_FragCoord.xy/uC);float k=mod(c.x+c.y,2.0);gl_FragColor=vec4(vec3(mix(0.86,1.0,k)),1.0);}';
+
+function makeGL(kind, canvas) {
+  const opts = { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+  const gl = kind === 'webgl2' ? canvas.getContext('webgl2', opts) : (canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts));
+  if (!gl) return null;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = fs => {
+    const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return { p, uR: gl.getUniformLocation(p, 'uR'), uS: gl.getUniformLocation(p, 'uS'), uF: gl.getUniformLocation(p, 'uF'), uC: gl.getUniformLocation(p, 'uC') };
+  };
+  let pTile, pBg, cache, lost = false;
+  const MAXTEX = 320, UPLOADS_PER_FRAME = 24;
+  function init() {
+    pTile = prog(FS_TILE); pBg = prog(FS_BG); cache = new Map();
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  init();
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; toast('GPU context lost, waiting to restore…', true); });
+  canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); needsRender = true; toast('GPU context restored'); });
+  let frameNo = 0, uploads = 0, cur;
+  return {
+    name: kind === 'webgl2' ? 'WebGL2' : 'WebGL1',
+    stats() { return { tex: cache ? cache.size : 0, uploads }; },
+    clearCache() { if (!cache) return; for (const v of cache.values()) gl.deleteTexture(v.tex); cache.clear(); },
+    begin() {
+      if (lost) return false;
+      frameNo++; uploads = 0;
+      gl.viewport(0, 0, W, H); gl.clearColor(0.11, 0.11, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      return true;
+    },
+    bg(x, y, w, h) {
+      gl.disable(gl.BLEND); gl.useProgram(pBg.p);
+      gl.uniform4f(pBg.uR, x, y, w, h); gl.uniform2f(pBg.uS, W, H); gl.uniform1f(pBg.uF, cam.flip ? 1 : 0); gl.uniform1f(pBg.uC, 8 * dpr);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.enable(gl.BLEND); gl.useProgram(pTile.p); gl.uniform2f(pTile.uS, W, H); gl.uniform1f(pTile.uF, cam.flip ? 1 : 0);
+      cur = null;
+    },
+    tile(L, kk, t, x, y, s, nearest) {
+      const id = L * 4294967296 + kk;
+      let e = cache.get(id), need = !e || e.ver !== t.ver;
+      if (need && uploads >= UPLOADS_PER_FRAME) { needsRender = true; if (!e) return false; need = false; }
+      if (!e) {
+        if (cache.size >= MAXTEX) {
+          let oldK = null, oldF = Infinity;
+          for (const [k2, v] of cache) if (v.f < oldF) { oldF = v.f; oldK = k2; }
+          if (oldK !== null && oldF < frameNo) { const v = cache.get(oldK); cache.delete(oldK); e = v; }
+        }
+        if (!e) { e = { tex: gl.createTexture(), ver: -1, f: 0, alloc: false }; }
+        cache.set(id, e);
+        e.ver = -1; need = true;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      if (need) {
+        const view = new Uint8Array(t.data.buffer, t.data.byteOffset, TB);
+        if (!e.alloc) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, T, T, 0, gl.RGBA, gl.UNSIGNED_BYTE, view);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          e.alloc = true;
+        } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, T, T, gl.RGBA, gl.UNSIGNED_BYTE, view);
+        e.ver = t.ver; uploads++;
+      }
+      e.f = frameNo;
+      const f = nearest ? gl.NEAREST : gl.LINEAR;
+      if (e.filt !== f) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); e.filt = f; }
+      gl.uniform4f(pTile.uR, x, y, s, s);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return true;
+    },
+    end() {}
+  };
+}
+
+function makeC2D(canvas) {
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return null;
+  let cache = new Map(), frameNo = 0, uploads = 0, pattern = null, patDpr = 0;
+  const MAXC = 320, UPLOADS_PER_FRAME = 16;
+  function pat() {
+    if (pattern && patDpr === dpr) return pattern;
+    const c = Math.max(1, Math.round(8 * dpr)), cv = document.createElement('canvas'); cv.width = cv.height = c * 2;
+    const g = cv.getContext('2d'); g.fillStyle = '#dbdbdb'; g.fillRect(0, 0, c * 2, c * 2); g.fillStyle = '#fff'; g.fillRect(0, 0, c, c); g.fillRect(c, c, c, c);
+    pattern = ctx.createPattern(cv, 'repeat'); patDpr = dpr; return pattern;
+  }
+  return {
+    name: 'Canvas2D',
+    stats() { return { tex: cache.size, uploads }; },
+    clearCache() { cache.clear(); },
+    begin() {
+      frameNo++; uploads = 0;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#1c1c1f'; ctx.fillRect(0, 0, W, H);
+      if (cam.flip) ctx.setTransform(-1, 0, 0, 1, W, 0);
+      return true;
+    },
+    bg(x, y, w, h) { ctx.fillStyle = pat(); ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y)); },
+    tile(L, kk, t, x, y, s, nearest) {
+      const id = L * 4294967296 + kk;
+      let e = cache.get(id), need = !e || e.ver !== t.ver;
+      if (need && uploads >= UPLOADS_PER_FRAME) { needsRender = true; if (!e) return false; need = false; }
+      if (!e) {
+        if (cache.size >= MAXC) {
+          let oldK = null, oldF = Infinity;
+          for (const [k2, v] of cache) if (v.f < oldF) { oldF = v.f; oldK = k2; }
+          if (oldK !== null && oldF < frameNo) { e = cache.get(oldK); cache.delete(oldK); }
+        }
+        if (!e) { const cv = document.createElement('canvas'); cv.width = cv.height = T; e = { cv, g: cv.getContext('2d'), ver: -1, f: 0 }; }
+        cache.set(id, e); e.ver = -1; need = true;
+      }
+      if (need) { e.g.putImageData(new ImageData(t.data, T, T), 0, 0); e.ver = t.ver; uploads++; }
+      e.f = frameNo;
+      ctx.imageSmoothingEnabled = !nearest;
+      const x0 = Math.round(x), y0 = Math.round(y);
+      ctx.drawImage(e.cv, x0, y0, Math.round(x + s) - x0, Math.round(y + s) - y0);
+      return true;
+    },
+    end() {}
+  };
+}
+
+let renderer = null, backendPref = store.get('backend', 'auto');
+function setupRenderer() {
+  const stage = $('stage');
+  stage.innerHTML = '';
+  const order = backendPref === 'auto' ? ['webgl2', 'webgl1', 'canvas2d'] : [backendPref];
+  renderer = null;
+  for (const kind of order) {
+    const cv = document.createElement('canvas');
+    stage.appendChild(cv);
+    try { renderer = kind === 'canvas2d' ? makeC2D(cv) : makeGL(kind, cv); } catch (e) { renderer = null; toast(kind + ' failed: ' + e.message, true); }
+    if (renderer) break;
+    stage.removeChild(cv);
+  }
+  if (!renderer && backendPref !== 'auto') {
+    toast(backendPref + ' is not available here, using Auto', true);
+    backendPref = 'auto'; $('backend').value = 'auto'; return setupRenderer();
+  }
+  resize();
+}
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  const cv = $('stage').firstChild;
+  const nw = Math.max(1, Math.round(innerWidth * dpr)), nh = Math.max(1, Math.round(innerHeight * dpr));
+  if (cv) { cv.width = nw; cv.height = nh; }
+  if (W > 1 && H > 1) { cam.ox += (nw - W) / 2; cam.oy += (nh - H) / 2; }
+  W = nw; H = nh; needsRender = true;
+}
+
+let needsRender = true, drawnTiles = 0, lastLevel = 0, renderMs = 0;
+function render() {
+  needsRender = false;
+  if (!renderer || !renderer.begin()) return;
+  const t0 = performance.now();
+  const z = cam.z;
+  renderer.bg(cam.ox, cam.oy, doc.w * z, doc.h * z);
+  const L = chooseLevel(), near = nearestNow(), lv = doc.levels[L], S = T << L, ss = S * z;
+  lastLevel = L;
+  const ixa = -cam.ox / z, iya = -cam.oy / z, ixb = (W - cam.ox) / z, iyb = (H - cam.oy) / z;
+  const tx0 = Math.max(0, Math.floor(ixa / S)), ty0 = Math.max(0, Math.floor(iya / S));
+  const tx1 = Math.min(lv.tw - 1, Math.floor(ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(iyb / S));
+  let n = 0;
+  if (L > 0 && doc.dirty[0].size) flushMips(L);
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    const kk = K(tx, ty), t = lv.map.get(kk);
+    if (!t) continue;
+    if (renderer.tile(L, kk, t, cam.ox + tx * ss, cam.oy + ty * ss, ss, near)) n++;
+  }
+  renderer.end();
+  drawnTiles = n; renderMs = performance.now() - t0;
+}
+
+const fpsWin = [];
+let lastT = 0, hudT = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  if (lastT) { fpsWin.push([t, t - lastT]); }
+  lastT = t;
+  while (fpsWin.length && fpsWin[0][0] < t - 2000) fpsWin.shift();
+  if (needsRender) render();
+  if (t - hudT > 250) { hudT = t; updateHud(); }
+}
+function mb(b) { return (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + 'MB'; }
+function updateHud() {
+  let worst = 0; for (const f of fpsWin) if (f[1] > worst) worst = f[1];
+  const fps = fpsWin.length > 1 ? (fpsWin.length - 1) / ((fpsWin[fpsWin.length - 1][0] - fpsWin[0][0]) / 1000) : 0;
+  let base = doc.levels[0].map.size, mips = 0;
+  for (let L = 1; L <= doc.maxL; L++) mips += doc.levels[L].map.size;
+  const st = renderer ? renderer.stats() : { tex: 0, uploads: 0 };
+  const heap = performance.memory ? ' heap ' + mb(performance.memory.usedJSHeapSize) : '';
+  $('hud').textContent =
+    (renderer ? renderer.name : 'none') + ' · ' + doc.w + '×' + doc.h + '\nzoom ' + (cam.z / dpr * 100).toFixed(cam.z / dpr < 0.1 ? 1 : 0) + '% L' + lastLevel + ' ' + (nearestNow() ? 'pixel' : 'smooth') + (cam.flip ? ' · flip' : '') + '\n' +
+    'fps ' + fps.toFixed(0) + ' · worst ' + worst.toFixed(0) + 'ms · render ' + renderMs.toFixed(1) + 'ms\n' +
+    'tiles ' + base + ' ' + mb(base * TB) + ' · mips ' + mips + ' ' + mb(mips * TB) + '\n' +
+    'undo ' + mb(undoBytes) + ' · drawn ' + drawnTiles + ' · gpu ' + st.tex + heap;
+}
+
+const ptrs = new Map();
+let gesture = null, waitAllUp = false, panMouse = null, spaceHeld = false;
+
+function startPinch() {
+  const ids = [...ptrs.keys()].filter(id => ptrs.get(id).type === 'touch').slice(0, 2);
+  if (ids.length < 2) return;
+  const a = ptrs.get(ids[0]), b = ptrs.get(ids[1]);
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+  const [ax, ay] = toImage(mx, my);
+  gesture = { ids, ax, ay, d0: d, z0: cam.z, t0: performance.now(), moved: 0, mx0: mx, my0: my };
+}
+function updatePinch() {
+  const a = ptrs.get(gesture.ids[0]), b = ptrs.get(gesture.ids[1]);
+  if (!a || !b) return;
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+  const [lo, hi] = zoomLimits();
+  const z = Math.min(hi, Math.max(lo, gesture.z0 * d / gesture.d0));
+  cam.z = z; cam.ox = fx(mx) - gesture.ax * z; cam.oy = my - gesture.ay * z;
+  gesture.moved = Math.max(gesture.moved, Math.hypot(mx - gesture.mx0, my - gesture.my0), Math.abs(d - gesture.d0));
+  needsRender = true;
+}
+function pressureOf(e) { return e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 1; }
+
+const stageEl = $('stage');
+stageEl.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  try { stageEl.setPointerCapture(e.pointerId); } catch (_) {}
+  const [x, y] = clientToDevice(e);
+  ptrs.set(e.pointerId, { x, y, type: e.pointerType });
+  if (e.pointerType === 'mouse') {
+    if (e.button === 1 || e.button === 2 || spaceHeld) { panMouse = { x, y, ox: cam.ox, oy: cam.oy }; return; }
+    if (e.button !== 0) return;
+  }
+  if (stroke.active && stroke.type === 'pen' && e.pointerType === 'touch') return;
+  if (e.pointerType === 'touch') {
+    if (waitAllUp || gesture) return;
+    const touches = [...ptrs.values()].filter(p => p.type === 'touch').length;
+    if (touches >= 2) {
+      if (stroke.active && stroke.type === 'touch') {
+        if (performance.now() - stroke.start < 250) { strokeCancel(); startPinch(); }
+      } else if (!stroke.active) startPinch();
+      return;
+    }
+  }
+  if (e.pointerType === 'pen' && stroke.active && stroke.type === 'touch') strokeCancel();
+  if (gesture) return;
+  const [ix, iy] = toImage(x, y);
+  strokeBegin(e, ix, iy, pressureOf(e));
+}, { passive: false });
+
+stageEl.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId);
+  if (!p) return;
+  const [x, y] = clientToDevice(e); p.x = x; p.y = y;
+  if (panMouse && e.pointerType === 'mouse') { cam.ox = panMouse.ox + (cam.flip ? -(x - panMouse.x) : (x - panMouse.x)); cam.oy = panMouse.oy + (y - panMouse.y); needsRender = true; return; }
+  if (gesture) { if (gesture.ids.includes(e.pointerId)) updatePinch(); return; }
+  if (stroke.active && stroke.id === e.pointerId) {
+    const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+    const evs = list && list.length ? list : [e];
+    for (const ce of evs) { const [cx, cy] = clientToDevice(ce); const [ix, iy] = toImage(cx, cy); strokeMove(ix, iy, pressureOf(ce)); }
+  }
+}, { passive: false });
+
+function pointerEnd(e) {
+  if (!ptrs.has(e.pointerId)) return;
+  ptrs.delete(e.pointerId);
+  if (panMouse && e.pointerType === 'mouse') { panMouse = null; return; }
+  if (stroke.active && stroke.id === e.pointerId) { if (e.type === 'pointercancel') strokeCancel(); else strokeEnd(); }
+  if (gesture && gesture.ids.includes(e.pointerId)) {
+    const quick = performance.now() - gesture.t0 < 250 && gesture.moved < 20 * dpr;
+    gesture = null; waitAllUp = true;
+    if (quick && e.type !== 'pointercancel') { undo(); toast('Undo'); }
+  }
+  const touchesLeft = [...ptrs.values()].some(p => p.type === 'touch');
+  if (!touchesLeft) waitAllUp = false;
+}
+stageEl.addEventListener('pointerup', pointerEnd);
+stageEl.addEventListener('pointercancel', pointerEnd);
+stageEl.addEventListener('contextmenu', e => e.preventDefault());
+stageEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  const [x, y] = clientToDevice(e);
+  if (e.ctrlKey || !e.shiftKey) zoomAt(x, y, cam.z * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+  else { cam.ox -= e.deltaY; needsRender = true; }
+}, { passive: false });
+['gesturestart', 'gesturechange', 'gestureend'].forEach(n => document.addEventListener(n, e => e.preventDefault()));
+document.addEventListener('touchmove', e => { if (e.target === stageEl || stageEl.contains(e.target)) e.preventDefault(); }, { passive: false });
+
+window.addEventListener('keydown', e => {
+  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+  if (e.code === 'Space') { spaceHeld = true; e.preventDefault(); }
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if (!mod && e.key.toLowerCase() === 'f') toggleFlip();
+});
+window.addEventListener('keyup', e => { if (e.code === 'Space') spaceHeld = false; });
+window.addEventListener('resize', resize);
+
+function toggleFlip() { cam.flip = !cam.flip; $('bFlip').classList.toggle('on', cam.flip); needsRender = true; }
+
+function setMode(m, erase) {
+  brush.mode = m; brush.erase = !!erase; store.set('mode', m);
+  $('bPixel').classList.toggle('on', m === 'pixel' && !erase);
+  $('bSoft').classList.toggle('on', m === 'soft' && !erase);
+  $('bErase').classList.toggle('on', !!erase);
+}
+function syncSize() { brush.size = +$('size').value; $('sizeLbl').textContent = brush.size + 'px'; store.set('size', brush.size); }
+
+$('bPixel').onclick = () => setMode('pixel', false);
+$('bSoft').onclick = () => setMode('soft', false);
+$('bErase').onclick = () => setMode(brush.mode, !brush.erase);
+$('size').value = brush.size; $('size').oninput = syncSize;
+$('color').value = brush.color; $('color').oninput = e => { brush.color = e.target.value; rgb = hexRgb(brush.color); store.set('color', brush.color); };
+$('flow').value = Math.round(brush.flow * 100); $('flow').oninput = e => { brush.flow = e.target.value / 100; store.set('flow', +e.target.value); };
+$('hard').value = Math.round(brush.hard * 100); $('hard').oninput = e => { brush.hard = e.target.value / 100; store.set('hard', +e.target.value); };
+$('bUndo').onclick = undo; $('bRedo').onclick = redo;
+$('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView;
+$('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); };
+$('backend').value = backendPref;
+$('backend').onchange = e => { backendPref = e.target.value; store.set('backend', backendPref); setupRenderer(); };
+$('sampling').value = sampling;
+$('sampling').onchange = e => { sampling = e.target.value; store.set('sampling', sampling); needsRender = true; };
+$('budget').value = undoBudget / 1048576; $('budgetLbl').textContent = (undoBudget / 1048576) + ' MB';
+$('budget').oninput = e => { undoBudget = +e.target.value * 1048576; $('budgetLbl').textContent = e.target.value + ' MB'; store.set('undoBudgetMB', +e.target.value); };
+
+let pendingConfirm = null;
+function askConfirm(text, fn) {
+  if (doc.levels[0].map.size === 0) { fn(); return; }
+  pendingConfirm = fn; $('confirmText').textContent = text; $('confirm').classList.add('show');
+}
+$('confirmYes').onclick = () => { $('confirm').classList.remove('show'); const f = pendingConfirm; pendingConfirm = null; if (f) f(); };
+$('confirmNo').onclick = () => { $('confirm').classList.remove('show'); pendingConfirm = null; };
+function readSize() {
+  const cl = v => Math.max(1, Math.min(20000, Math.round(+v || 0)));
+  return [cl($('cw').value), cl($('ch').value)];
+}
+$('bNew').onclick = () => askConfirm('Replace the current canvas with a blank one?', () => { const [w, h] = readSize(); newDoc(w, h); toast('Blank ' + w + '×' + h); });
+$('bFill').onclick = () => askConfirm('Replace the current canvas with a test fill?', () => { const [w, h] = readSize(); fillTest(w, h, +$('coverage').value); });
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
+function busy(text) { $('busyText').textContent = text; $('busy').classList.toggle('show', !!text); }
+function hash(x, y) { let h = (x * 374761393 + y * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+
+async function fillTest(w, h, coverage) {
+  newDoc(w, h);
+  const lv = doc.levels[0], all = [];
+  for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) {
+    const blob = 0.5 + 0.5 * Math.sin(tx * 0.37 + Math.cos(ty * 0.23) * 2.1) * Math.cos(ty * 0.31 - tx * 0.07);
+    all.push([tx, ty, blob * 0.6 + hash(tx, ty) * 0.4]);
+  }
+  all.sort((p, q) => p[2] - q[2]);
+  const todo = all.slice(0, Math.round(all.length * Math.min(1, coverage)));
+  const t0 = performance.now();
+  let i = 0;
+  busy('Painting tiles 0 / ' + todo.length);
+  await nextFrame();
+  while (i < todo.length) {
+    const s = performance.now();
+    while (i < todo.length && performance.now() - s < 14) { paintTestTile(todo[i][0], todo[i][1]); i++; }
+    busy('Painting tiles ' + i + ' / ' + todo.length);
+    await nextFrame();
+  }
+  for (let L = 1; L <= doc.maxL; L++) {
+    const below = doc.dirty[L - 1], parents = [...new Set([...below].map(k => K(KX(k) >> 1, KY(k) >> 1)))];
+    below.clear();
+    let j = 0;
+    while (j < parents.length) {
+      const s = performance.now();
+      while (j < parents.length && performance.now() - s < 14) { buildMip(L, KX(parents[j]), KY(parents[j])); doc.dirty[L].add(parents[j]); j++; }
+      busy('Building zoom-out level ' + L + ' / ' + doc.maxL + ' · ' + j + ' / ' + parents.length);
+      await nextFrame();
+    }
+  }
+  doc.dirty[doc.maxL].clear();
+  busy('');
+  needsRender = true;
+  toast('Test canvas ready: ' + todo.length + ' tiles in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's');
+}
+
+function paintTestTile(tx, ty) {
+  const kk = K(tx, ty), d = new Uint8ClampedArray(TB), u = new Uint32Array(d.buffer);
+  const bx = tx * T, by = ty * T, hue = hash(tx >> 2, ty >> 2) * 6;
+  const cx = bx + T * (0.3 + hash(tx, ty + 7) * 0.4), cy = by + T * (0.3 + hash(tx + 3, ty) * 0.4);
+  const pal = [];
+  for (let k = 0; k < 16; k++) {
+    const hh = (hue + k * 0.09) % 6, f = hh - Math.floor(hh), q = 1 - f, sector = Math.floor(hh);
+    let r, g, b;
+    switch (sector) { case 0: r = 1; g = f; b = 0; break; case 1: r = q; g = 1; b = 0; break; case 2: r = 0; g = 1; b = f; break; case 3: r = 0; g = q; b = 1; break; case 4: r = f; g = 0; b = 1; break; default: r = 1; g = 0; b = q; }
+    const lift = 0.35 + k * 0.035;
+    pal.push((255 << 24) | (Math.round((b * 0.65 + lift) * 200) << 16) | (Math.round((g * 0.65 + lift) * 200) << 8) | Math.round((r * 0.65 + lift) * 200));
+  }
+  for (let y = 0; y < T; y++) {
+    if (by + y >= doc.h) break;
+    const dy = by + y - cy;
+    for (let x = 0; x < T; x++) {
+      if (bx + x >= doc.w) break;
+      const dx = bx + x - cx, rr = Math.sqrt(dx * dx + dy * dy);
+      u[y * T + x] = pal[((rr / 9) | 0) & 15] ^ (((x ^ y) & 8) ? 0x00080808 : 0);
+    }
+  }
+  doc.levels[0].map.set(kk, { data: d, ver: 1 });
+  doc.dirty[0].add(kk);
+}
+
+window.__beta = { doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, brush, K, T, get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, render: () => render(), zoomAt, fitView };
+
+$('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
+setMode(brush.mode, false); syncSize();
+setupRenderer();
+newDoc(+$('cw').value, +$('ch').value);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
