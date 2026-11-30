@@ -68,6 +68,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   <button id="bRedo">Redo</button>
   <button id="bFlip">Flip</button>
   <button id="bFit">Fit</button>
+  <button id="bRot" style="display:none">Rotation 0°</button>
   <button id="bLayers">Layers</button>
 </div>
 
@@ -137,7 +138,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <div id="confirm" class="inline"><span class="note" id="confirmText"></span><button id="confirmYes" class="bad">Yes, replace</button><button id="confirmNo">Cancel</button></div>
     <div class="sect">History</div>
     <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="512" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
-    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes.</p>
+    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes.</p>
     <p class="note" id="buildInfo"></p>
   </div>
 </div>
@@ -147,7 +148,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 5';
+const BUILD = 'tiled-engine beta 6';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -526,20 +527,36 @@ function purgeHistory(l) {
   undoBytes = 0; for (const r of undoStack) undoBytes += r.bytes; for (const r of redoStack) undoBytes += r.bytes;
 }
 
-const cam = { z: 1, ox: 0, oy: 0, flip: false };
+const cam = { z: 1, ox: 0, oy: 0, flip: false, r: 0 };
 let W = 1, H = 1, dpr = 1;
 const fx = x => cam.flip ? W - x : x;
-const toImage = (sx, sy) => [(fx(sx) - cam.ox) / cam.z, (sy - cam.oy) / cam.z];
+function toImage(sx, sy) {
+  const px = fx(sx) - cam.ox, py = sy - cam.oy;
+  if (!cam.r) return [px / cam.z, py / cam.z];
+  const c = Math.cos(cam.r), s = Math.sin(cam.r);
+  return [(c * px + s * py) / cam.z, (-s * px + c * py) / cam.z];
+}
+function camMatrix() { const c = Math.cos(cam.r) * cam.z, s = Math.sin(cam.r) * cam.z; return [c, -s, cam.ox, s, c, cam.oy]; }
+function anchorTo(ix, iy, sx, sy) { const c = Math.cos(cam.r) * cam.z, s = Math.sin(cam.r) * cam.z; cam.ox = fx(sx) - (c * ix - s * iy); cam.oy = sy - (s * ix + c * iy); }
+function mul(M, A) { return [M[0] * A[0] + M[1] * A[3], M[0] * A[1] + M[1] * A[4], M[0] * A[2] + M[1] * A[5] + M[2], M[3] * A[0] + M[4] * A[3], M[3] * A[1] + M[4] * A[4], M[3] * A[2] + M[4] * A[5] + M[5]]; }
+function syncRot() {
+  const deg = Math.round(((cam.r * 180 / Math.PI) % 360 + 540) % 360 - 180);
+  const b = $('bRot'); b.style.display = cam.r ? '' : 'none'; b.textContent = 'Rotation ' + deg + '°';
+}
+function resetRotation() {
+  const [ix, iy] = toImage(W / 2, H / 2);
+  cam.r = 0; anchorTo(ix, iy, W / 2, H / 2); syncRot(); kick();
+}
 function clientToDevice(e) { return [e.clientX * dpr, e.clientY * dpr]; }
 function zoomLimits() { const fit = Math.min(W / doc.w, H / doc.h); return [Math.min(fit * 0.25, 0.01), 64 * dpr]; }
 function fitView() {
   const z = Math.min(W / doc.w, H / doc.h) * 0.9;
-  cam.z = z; cam.ox = (W - doc.w * z) / 2; cam.oy = (H - doc.h * z) / 2; kick();
+  cam.r = 0; cam.z = z; cam.ox = (W - doc.w * z) / 2; cam.oy = (H - doc.h * z) / 2; syncRot(); kick();
 }
 function zoomAt(sx, sy, nz) {
   const [lo, hi] = zoomLimits(); nz = Math.min(hi, Math.max(lo, nz));
   const [ix, iy] = toImage(sx, sy);
-  cam.z = nz; cam.ox = fx(sx) - ix * nz; cam.oy = sy - iy * nz; kick();
+  cam.z = nz; anchorTo(ix, iy, sx, sy); kick();
 }
 
 function levelFor(z, maxL) {
@@ -552,8 +569,8 @@ function nearestFor(mode, z) { return mode === 'pixel' || (mode === 'auto' && z 
 function nearestNow() { return nearestFor(sampling, cam.z); }
 
 function refMatrix(l) {
-  const z = cam.z, tf = l.tf, cs = Math.cos(tf.r) * tf.s, sn = Math.sin(tf.r) * tf.s, w2 = l.w / 2, h2 = l.h / 2;
-  return [z * cs, -z * sn, z * (tf.cx - cs * w2 + sn * h2) + cam.ox, z * sn, z * cs, z * (tf.cy - sn * w2 - cs * h2) + cam.oy];
+  const tf = l.tf, cs = Math.cos(tf.r) * tf.s, sn = Math.sin(tf.r) * tf.s, w2 = l.w / 2, h2 = l.h / 2;
+  return mul(camMatrix(), [cs, -sn, tf.cx - cs * w2 + sn * h2, sn, cs, tf.cy - sn * w2 - cs * h2]);
 }
 function refCanvasToLocal(l, x, y) {
   const tf = l.tf, cs = Math.cos(tf.r), sn = Math.sin(tf.r), dx = x - tf.cx, dy = y - tf.cy;
@@ -648,9 +665,9 @@ function makeGL(kind, canvas) {
       gl.viewport(0, 0, W, H); gl.clearColor(0.11, 0.11, 0.12, 1); gl.clear(gl.COLOR_BUFFER_BIT);
       return true;
     },
-    bg(x, y, w, h) {
+    bg(m, x, y, w, h) {
       gl.disable(gl.BLEND); gl.useProgram(pBg.p);
-      gl.uniform4f(pBg.uR, x, y, w, h); gl.uniform4f(pBg.uT, 0, 0, 1, 1); gl.uniform3f(pBg.uMa, 1, 0, 0); gl.uniform3f(pBg.uMb, 0, 1, 0);
+      gl.uniform4f(pBg.uR, x, y, w, h); gl.uniform4f(pBg.uT, 0, 0, 1, 1); gl.uniform3f(pBg.uMa, m[0], m[1], m[2]); gl.uniform3f(pBg.uMb, m[3], m[4], m[5]);
       gl.uniform2f(pBg.uS, W, H); gl.uniform1f(pBg.uF, cam.flip ? 1 : 0); gl.uniform1f(pBg.uC, 8 * dpr);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       screenState();
@@ -747,7 +764,7 @@ function makeC2D(canvas) {
       ctx.fillStyle = '#1c1c1f'; ctx.fillRect(0, 0, W, H);
       return true;
     },
-    bg(x, y, w, h) { base(IDENT); ctx.fillStyle = pat(); ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y)); },
+    bg(m, x, y, w, h) { base(m); ctx.fillStyle = pat(); if (m === IDENT) ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y)); else ctx.fillRect(x, y, w, h); },
     layerTex(l, L, kk, t) {
       const id = l.id * P36 + L * P32 + kk;
       let e = tex.get(id), need = !e || e.ver !== t.ver;
@@ -823,32 +840,29 @@ function drawOverlay(L, S, ss, tx0, ty0, tx1, ty1) {
   if (!showTiles) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
   ov.style.display = 'block';
   if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
-  const g = ov.getContext('2d');
+  const g = ov.getContext('2d'), m = camMatrix(), z = cam.z;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
-  if (cam.flip) g.setTransform(-1, 0, 0, 1, W, 0);
+  if (cam.flip) g.setTransform(-m[0], m[3], -m[1], m[4], W - m[2], m[5]); else g.setTransform(m[0], m[3], m[1], m[4], m[2], m[5]);
   const fills = ['rgba(48,209,88,0.3)', 'rgba(10,132,255,0.45)', 'rgba(255,159,10,0.45)', 'rgba(191,90,242,0.35)'];
-  for (const [x, y, s2, kind, live] of tileMarks) { g.fillStyle = live ? 'rgba(255,69,58,0.3)' : fills[kind]; g.fillRect(Math.round(x), Math.round(y), Math.round(x + s2) - Math.round(x), Math.round(y + s2) - Math.round(y)); }
-  const z = cam.z;
+  for (const [x, y, s2, kind, live] of tileMarks) { g.fillStyle = live ? 'rgba(255,69,58,0.3)' : fills[kind]; g.fillRect(x, y, Math.min(s2, doc.w - x), Math.min(s2, doc.h - y)); }
+  const lv = doc.levels[L], X0 = tx0 * S, X1 = Math.min(doc.w, (tx1 + 1) * S), Y0 = ty0 * S, Y1 = Math.min(doc.h, (ty1 + 1) * S);
   if (z >= 4 * dpr) {
     g.fillStyle = 'rgba(128,128,128,0.5)';
-    const ix0 = Math.max(0, Math.floor(-cam.ox / z)), ix1 = Math.min(doc.w, Math.ceil((W - cam.ox) / z)), iy0 = Math.max(0, Math.floor(-cam.oy / z)), iy1 = Math.min(doc.h, Math.ceil((H - cam.oy) / z));
-    for (let x = ix0; x <= ix1; x++) g.fillRect(Math.round(cam.ox + x * z), Math.round(cam.oy + iy0 * z), 1, Math.round((iy1 - iy0) * z));
-    for (let y = iy0; y <= iy1; y++) g.fillRect(Math.round(cam.ox + ix0 * z), Math.round(cam.oy + y * z), Math.round((ix1 - ix0) * z), 1);
+    const t = 1 / z;
+    for (let x = Math.floor(X0); x <= X1; x++) g.fillRect(x, Y0, t, Y1 - Y0);
+    for (let y = Math.floor(Y0); y <= Y1; y++) g.fillRect(X0, y, X1 - X0, t);
   }
-  const th = Math.max(2, Math.round(2 * dpr)), lv = doc.levels[L];
+  const th = Math.max(2, Math.round(2 * dpr)) / z;
   g.fillStyle = 'rgba(20,20,22,0.85)';
-  const top = cam.oy + ty0 * ss, bot = cam.oy + Math.min(lv.th, ty1 + 1) * ss, left = cam.ox + tx0 * ss, right = cam.ox + Math.min(lv.tw, tx1 + 1) * ss;
-  const cx0 = Math.max(0, left), cx1 = Math.min(W, right), cy0 = Math.max(0, top), cy1 = Math.min(H, bot);
-  for (let tx = tx0; tx <= Math.min(lv.tw, tx1 + 1); tx++) { const x = Math.round(cam.ox + Math.min(doc.w, tx * S) * z); g.fillRect(x - (th >> 1), cy0, th, cy1 - cy0); }
-  for (let ty = ty0; ty <= Math.min(lv.th, ty1 + 1); ty++) { const y = Math.round(cam.oy + Math.min(doc.h, ty * S) * z); g.fillRect(cx0, y - (th >> 1), cx1 - cx0, th); }
+  for (let tx = tx0; tx <= Math.min(lv.tw, tx1 + 1); tx++) { const x = Math.min(doc.w, tx * S); g.fillRect(x - th / 2, Y0, th, Y1 - Y0); }
+  for (let ty = ty0; ty <= Math.min(lv.th, ty1 + 1); ty++) { const y = Math.min(doc.h, ty * S); g.fillRect(X0, y - th / 2, X1 - X0, th); }
   if (ss >= 50 * dpr) {
-    g.font = 'bold ' + (11 * dpr) + 'px ui-monospace,Menlo,monospace'; g.fillStyle = 'rgba(20,20,22,0.9)';
+    g.font = 'bold ' + (11 * dpr / z) + 'px ui-monospace,Menlo,monospace'; g.fillStyle = 'rgba(20,20,22,0.9)';
     const seen = new Set();
     for (const [x, y] of tileMarks) {
-      const key = Math.round(x) + ',' + Math.round(y); if (seen.has(key)) continue; seen.add(key);
-      const tx = Math.round((x - cam.ox) / ss), ty = Math.round((y - cam.oy) / ss), label = 'L' + L + ' ' + tx + ',' + ty;
-      if (cam.flip) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.fillText(label, W - x - ss + 4 * dpr, y + 14 * dpr); g.restore(); }
-      else g.fillText(label, x + 4 * dpr, y + 14 * dpr);
+      const key = x + ',' + y; if (seen.has(key)) continue; seen.add(key);
+      g.save(); g.translate(x + 4 * dpr / z, y + 14 * dpr / z); if (cam.flip) g.scale(-1, 1);
+      g.fillText('L' + L + ' ' + Math.round(x / S) + ',' + Math.round(y / S), 0, 0); g.restore();
     }
   }
 }
@@ -866,34 +880,34 @@ function segments() {
 }
 
 function drawPaintGroup(grp, L, S, ss, tx0, ty0, tx1, ty1, near) {
-  const gk = grp.layers[0].id;
+  const gk = grp.layers[0].id, rot = cam.r !== 0, M = rot ? camMatrix() : IDENT, sz = rot ? S : ss;
   let n = 0;
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const kk = K(tx, ty), items = [];
     for (const l of grp.layers) { const t = l.levels[L].map.get(kk); if (t) items.push({ l, t }); }
     if (!items.length) continue;
-    const x = cam.ox + tx * ss, y = cam.oy + ty * ss;
+    const x = rot ? tx * S : cam.ox + tx * ss, y = rot ? ty * S : cam.oy + ty * ss;
     const live = L === 0 && rec && items.some(it => it.l === rec.layer) && rec.tiles.has(kk) ? 1 : 0;
     if (items.length === 1 && items[0].l.blend === 'normal') {
       const e = renderer.layerTex(items[0].l, L, kk, items[0].t);
-      if (e) { renderer.draw(e, IDENT, x, y, ss, 0, 0, 1, near, items[0].l.opacity); n++; if (showTiles) tileMarks.push([x, y, ss, renderer.fresh(e) ? 1 : 0, live]); continue; }
+      if (e) { renderer.draw(e, M, x, y, sz, 0, 0, 1, near, items[0].l.opacity); n++; if (showTiles) tileMarks.push([tx * S, ty * S, S, renderer.fresh(e) ? 1 : 0, live]); continue; }
     } else {
       const c = renderer.slot(gk, L, kk, items);
-      if (c) { renderer.draw(c, IDENT, x, y, ss, 0, 0, 1, near, 1); n++; composites++; if (showTiles) tileMarks.push([x, y, ss, renderer.fresh(c) ? 3 : 0, live]); continue; }
+      if (c) { renderer.draw(c, M, x, y, sz, 0, 0, 1, near, 1); n++; composites++; if (showTiles) tileMarks.push([tx * S, ty * S, S, renderer.fresh(c) ? 3 : 0, live]); continue; }
     }
     fallbacks++;
-    if (showTiles) tileMarks.push([x, y, ss, 2, 0]);
+    if (showTiles) tileMarks.push([tx * S, ty * S, S, 2, 0]);
     const single = items.length === 1 && items[0].l.blend === 'normal' ? items[0].l : null;
     const get = (L2, k2) => single ? renderer.cachedLayerTex(single, L2, k2) : renderer.cachedSlot(gk, L2, k2);
     const op = single ? single.opacity : 1;
     let done = false;
     for (let j = 1; L + j <= doc.maxL && !done; j++) {
       const m = (1 << j) - 1, us = 1 / (1 << j), e = get(L + j, K(tx >> j, ty >> j));
-      if (e) { renderer.draw(e, IDENT, x, y, ss, (tx & m) * us, (ty & m) * us, us, near, op); done = true; }
+      if (e) { renderer.draw(e, M, x, y, sz, (tx & m) * us, (ty & m) * us, us, near, op); done = true; }
     }
     if (!done && L > 0) {
-      const h = ss / 2;
-      for (let q = 0; q < 4; q++) { const e = get(L - 1, K(2 * tx + (q & 1), 2 * ty + (q >> 1))); if (e) { renderer.draw(e, IDENT, x + (q & 1) * h, y + (q >> 1) * h, h, 0, 0, 1, near, op); done = true; } }
+      const h = sz / 2;
+      for (let q = 0; q < 4; q++) { const e = get(L - 1, K(2 * tx + (q & 1), 2 * ty + (q >> 1))); if (e) { renderer.draw(e, M, x + (q & 1) * h, y + (q >> 1) * h, h, 0, 0, 1, near, op); done = true; } }
     }
     if (!done) blanks++;
   }
@@ -929,10 +943,11 @@ function render() {
   if (!renderer || !renderer.begin()) return;
   const t0 = performance.now();
   const z = cam.z;
-  renderer.bg(cam.ox, cam.oy, doc.w * z, doc.h * z);
+  if (cam.r) renderer.bg(camMatrix(), 0, 0, doc.w, doc.h); else renderer.bg(IDENT, cam.ox, cam.oy, doc.w * z, doc.h * z);
   const L = chooseLevel(), near = nearestNow(), lv = doc.levels[L], S = T << L, ss = S * z;
   lastLevel = L;
-  const ixa = -cam.ox / z, iya = -cam.oy / z, ixb = (W - cam.ox) / z, iyb = (H - cam.oy) / z;
+  const cs4 = [[0, 0], [W, 0], [0, H], [W, H]].map(([a, b]) => toImage(a, b)), xs4 = cs4.map(c => c[0]), ys4 = cs4.map(c => c[1]);
+  const ixa = Math.min(...xs4), iya = Math.min(...ys4), ixb = Math.max(...xs4), iyb = Math.max(...ys4);
   const tx0 = Math.max(0, Math.floor(ixa / S)), ty0 = Math.max(0, Math.floor(iya / S));
   const tx1 = Math.min(lv.tw - 1, Math.floor(ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(iyb / S));
   fallbacks = 0; blanks = 0; composites = 0; tileMarks.length = 0;
@@ -973,7 +988,7 @@ function updateHud() {
   const st = renderer ? renderer.stats() : { tex: 0, comps: 0 };
   const heap = performance.memory ? ' heap ' + mb(performance.memory.usedJSHeapSize) : '';
   $('hud').textContent =
-    (renderer ? renderer.name : 'none') + ' · ' + doc.w + '×' + doc.h + ' · ' + doc.layers.length + ' layer' + (doc.layers.length === 1 ? '' : 's') + '\nzoom ' + (cam.z / dpr * 100).toFixed(cam.z / dpr < 0.1 ? 1 : 0) + '% L' + lastLevel + ' ' + (nearestNow() ? 'pixel' : 'smooth') + (cam.flip ? ' · flip' : '') + '\n' +
+    (renderer ? renderer.name : 'none') + ' · ' + doc.w + '×' + doc.h + ' · ' + doc.layers.length + ' layer' + (doc.layers.length === 1 ? '' : 's') + '\nzoom ' + (cam.z / dpr * 100).toFixed(cam.z / dpr < 0.1 ? 1 : 0) + '% L' + lastLevel + ' ' + (nearestNow() ? 'pixel' : 'smooth') + (cam.r ? ' · ' + Math.round(cam.r * 180 / Math.PI) + '°' : '') + (cam.flip ? ' · flip' : '') + '\n' +
     (idle ? 'idle (no frames) · last fps ' : 'fps ') + fps.toFixed(0) + ' · worst ' + worst.toFixed(0) + 'ms · render ' + renderMs.toFixed(1) + 'ms\n' +
     'tiles ' + base + ' ' + mb(baseB) + ' · mips ' + mips + ' ' + mb(mipB) + '\n' +
     'undo ' + mb(undoBytes) + ' · drawn ' + drawnTiles + (composites ? ' · blended ' + composites : '') + (fallbacks ? ' · stand-in ' + fallbacks : '') + ' · gpu ' + st.tex + '+' + st.comps + heap;
@@ -1014,7 +1029,7 @@ function startPinch() {
   const a = ptrs.get(ids[0]), b = ptrs.get(ids[1]);
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
   const [ax, ay] = toImage(mx, my);
-  gesture = { ids, ax, ay, d0: d, z0: cam.z, t0: performance.now(), moved: 0, mx0: mx, my0: my };
+  gesture = { ids, ax, ay, d0: d, z0: cam.z, t0: performance.now(), moved: 0, mx0: mx, my0: my, r0: cam.r, a0: Math.atan2(b.y - a.y, fx(b.x) - fx(a.x)) };
   if (tool === 'move' && doc.active.kind === 'ref') {
     const [pax, pay] = toImage(a.x, a.y), [pbx, pby] = toImage(b.x, b.y), tf = doc.active.tf;
     gesture.ref = { tf0: { ...tf }, m0: [(pax + pbx) / 2, (pay + pby) / 2], d0: Math.max(1e-6, Math.hypot(pax - pbx, pay - pby)), a0: Math.atan2(pby - pay, pbx - pax) };
@@ -1035,7 +1050,15 @@ function updatePinch() {
   }
   const [lo, hi] = zoomLimits();
   const z = Math.min(hi, Math.max(lo, gesture.z0 * d / gesture.d0));
-  cam.z = z; cam.ox = fx(mx) - gesture.ax * z; cam.oy = my - gesture.ay * z;
+  let da = Math.atan2(b.y - a.y, fx(b.x) - fx(a.x)) - gesture.a0;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  let r = gesture.r0 + da;
+  const q = Math.PI / 2, snap = Math.round(r / q) * q;
+  if (Math.abs(r - snap) < 4 * Math.PI / 180) r = snap;
+  r = Math.atan2(Math.sin(r), Math.cos(r));
+  if (Math.abs(r) < 1e-9) r = 0;
+  gesture.moved = Math.max(gesture.moved, Math.abs(da) * 100 * dpr);
+  cam.r = r; cam.z = z; anchorTo(gesture.ax, gesture.ay, mx, my); syncRot();
   kick();
 }
 function pressureOf(e) { return e.pointerType === 'pen' ? Math.max(0.05, e.pressure || 0.5) : 1; }
@@ -1125,6 +1148,7 @@ window.addEventListener('keydown', e => {
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   else if (!mod && e.key.toLowerCase() === 'f') toggleFlip();
+  else if (!mod && e.key.toLowerCase() === 'r') resetRotation();
 });
 window.addEventListener('keyup', e => { if (e.code === 'Space') spaceHeld = false; });
 window.addEventListener('resize', () => { resize(); if ($('layers').classList.contains('show')) placeLayersPanel(); });
@@ -1159,7 +1183,7 @@ syncToggle('bPSize', brush.pSize); syncToggle('bPFlow', brush.pFlow);
 $('bPSize').onclick = () => { brush.pSize = !brush.pSize; store.set('pSize', brush.pSize); syncToggle('bPSize', brush.pSize); };
 $('bPFlow').onclick = () => { brush.pFlow = !brush.pFlow; store.set('pFlow', brush.pFlow); syncToggle('bPFlow', brush.pFlow); };
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
-$('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView;
+$('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView; $('bRot').onclick = resetRotation;
 $('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); };
 $('bLayers').onclick = () => { $('layers').classList.toggle('show'); $('bLayers').classList.toggle('on', $('layers').classList.contains('show')); renderLayers(); };
 $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
@@ -1404,7 +1428,7 @@ function paintTestTile(l, tx, ty) {
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
