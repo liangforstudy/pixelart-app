@@ -230,12 +230,60 @@ async def test_idle_stops_frames(pg):
     await pg.wait_for_timeout(200)
     check('back to idle after the change is drawn', await pg.evaluate('() => window.__beta.idle'))
 
+async def test_big_pixel_brush(pg):
+    await boot(pg, 'webgl2', 4096)
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 235; }")
+    t0 = time.time()
+    await pg.mouse.move(200, 200); await pg.mouse.down()
+    for i in range(1, 40): await pg.mouse.move(200 + i * 20, 200 + (i % 5) * 40)
+    await pg.mouse.up()
+    took = time.time() - t0
+    holes = await pg.evaluate("""() => { const B = window.__beta, T = B.T, d = devicePixelRatio; let miss = 0;
+      const a = (x, y) => { const t = B.doc.levels[0].map.get(B.K((x/T)|0, (y/T)|0)); return t ? t.data[((y%T)*T + x%T)*4+3] : 0; };
+      for (let i = 0; i < 39; i++) { const x0 = Math.floor((200 + i*20) * d), y0 = Math.floor((200 + (i%5)*40) * d), x1 = Math.floor((200 + (i+1)*20) * d), y1 = Math.floor((200 + ((i+1)%5)*40) * d);
+        for (let k = 0; k <= 10; k++) for (const off of [-110, 0, 110]) { const x = Math.round(x0 + (x1-x0)*k/10) + off, y = Math.round(y0 + (y1-y0)*k/10) + off; if (a(x, y) === 0) miss++; } }
+      return miss; }""")
+    check('235px pixel stroke paints the whole swept area (edge strips only, no holes)', holes == 0, holes)
+    print(f'      235px stroke, 39 moves: {fmt(took)}')
+
+async def test_undo_stores_changed_rect(pg):
+    await boot(pg, 'webgl2', 512)
+    await paint(pg, 0, 0, 256, 256, (10, 20, 30))
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 2; }")
+    await pg.mouse.move(10, 10); await pg.mouse.down(); await pg.mouse.move(60, 10); await pg.mouse.up()
+    ub = await pg.evaluate('() => window.__beta.undoBytes')
+    check('thin stroke across a painted tile saves only the changed strip, not the 256 KB tile', 0 < ub < 20000, ub)
+    await pg.evaluate('() => window.__beta.undo()')
+    px = await pg.evaluate("() => { const t = window.__beta.doc.levels[0].map.get(window.__beta.K(0,0)); return [t.data[(11*256+30)*4], t.data[(11*256+30)*4+2]]; }")
+    check('undo puts the old pixels back exactly', px == [10, 30], px)
+    await pg.evaluate('() => window.__beta.redo()')
+    px2 = await pg.evaluate("() => { const t = window.__beta.doc.levels[0].map.get(window.__beta.K(0,0)); return t.data[(Math.floor(10*devicePixelRatio)*256+30)*4+2]; }")
+    check('redo restores the stroke', px2 != 30, px2)
+
+async def test_budgeted_mips(pg):
+    await boot(pg, 'webgl2', 512)
+    await pg.evaluate('() => window.__beta.fillTest(11000, 11000, 1)')
+    await pg.evaluate('() => { window.__beta.fitView(); window.__beta.render(); }')
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 235; }")
+    await pg.mouse.move(100, 100); await pg.mouse.down()
+    worst = 0
+    for i in range(1, 30):
+        await pg.mouse.move(100 + i * 30, 100 + i * 20)
+        ms = await pg.evaluate("() => { const t = performance.now(); window.__beta.render(); return performance.now() - t; }")
+        worst = max(worst, ms)
+    await pg.mouse.up()
+    ok = await pg.evaluate("() => { const B = window.__beta; return B.doc.dirty.every(d => d.size === 0); }")
+    check('while stroking zoomed out, a frame spends only a few ms rebuilding copies', worst < 25, round(worst, 1))
+    check('when the stroke ends every zoomed-out copy is up to date', ok)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
                ['test_backends_available', 'test_crisp_zoom_in', 'test_smooth_zoom_out', 'test_flip_mirrors', 'test_zoom_no_flicker', 'test_idle_stops_frames']),
-    'engine': ('Tiles, mips and history (buildMip, down, tilePixels, tileBytes, flushMips, tileForWrite, forEachTileRect, restoreRecord, undo/redo, stamps).',
-               ['test_mip_alpha', 'test_mip_memory', 'test_stroke_undo_redo', 'test_soft_brush']),
+    'engine': ('Tiles, mips and history (buildMip, down, tilePixels, tileBytes, flushMips, tileForWrite, forEachTileRect, fillRect, stampPixelEdge, compact/cut/paste, restoreRecord, undo/redo, stamps).',
+               ['test_mip_alpha', 'test_mip_memory', 'test_stroke_undo_redo', 'test_soft_brush', 'test_big_pixel_brush', 'test_undo_stores_changed_rect', 'test_budgeted_mips']),
     'input': ('Pointer handling: pinch anchor, stroke cancel on second finger, stray finger guard, two-finger tap undo.',
               ['test_pinch_and_stray_finger', 'test_two_finger_tap_undo']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
