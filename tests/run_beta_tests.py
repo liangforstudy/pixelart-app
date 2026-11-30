@@ -485,6 +485,124 @@ async def test_pinch_rotate_and_reset(pg):
     hit = await pg.evaluate("() => { const B = window.__beta, [x, y] = B.toImage(300 * devicePixelRatio, 300 * devicePixelRatio), xi = Math.floor(x), yi = Math.floor(y), t = B.doc.layers[0].levels[0].map.get(B.K((xi/256)|0, (yi/256)|0)); return t ? t.data[((yi%256)*256 + xi%256)*4+3] : -1; }")
     check('drawing on a rotated view lands under the finger', hit == 255, hit)
 
+THREE_VER = '0.187.0'
+THREE_DIR = os.environ.get('THREE_DIR', os.path.join(ROOT, 'tests', 'node_modules', 'three'))
+
+async def route_three(pg, offline=False):
+    prefix = f'https://cdn.jsdelivr.net/npm/three@{THREE_VER}/'
+    async def handle(route):
+        if offline: return await route.abort()
+        rel = route.request.url[len(prefix):].split('?')[0]
+        path = os.path.join(THREE_DIR, rel)
+        if os.path.isfile(path): await route.fulfill(path=path, content_type='text/javascript', headers={'Access-Control-Allow-Origin': '*'})
+        else: await route.continue_()
+    if offline or os.path.isdir(THREE_DIR): await pg.route(prefix + '**', handle)
+
+MAKE_GLB = """async ([hex, anim]) => { const THREE = await import('three'); const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const scene = new THREE.Scene(); const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: hex })); m.name = 'box'; scene.add(m);
+  const clips = anim ? [new THREE.AnimationClip('slide', 2, [new THREE.VectorKeyframeTrack('box.position', [0, 1, 2], [0, 0, 0, 0.6, 0, 0, 0, 0, 0])])] : [];
+  const ab = await new GLTFExporter().parseAsync(scene, { binary: true, animations: clips });
+  const f = new File([ab], 'box.glb', { type: 'model/gltf-binary' }); const l = await window.__beta.import3D(f);
+  return l ? [l.kind, l.s3.clips.length, l.w, l.h] : null; }"""
+
+async def add_box(pg, hex_=0x808080, anim=True, size=1000):
+    await pg.evaluate(f'() => window.__beta.newDoc({size}, {size})')
+    await pg.evaluate("() => { const c = window.__beta.cam; c.z = 0.8; c.ox = 0; c.oy = 0; c.r = 0; c.flip = false; }")
+    return await pg.evaluate(MAKE_GLB, [hex_, anim])
+
+async def test_3d_offline_message(pg):
+    ctx = await pg.context.browser.new_context(viewport={'width': 1200, 'height': 800})
+    p2 = await ctx.new_page()
+    errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
+    await route_three(p2, offline=True)
+    await p2.goto(pg.url)
+    await p2.wait_for_function('window.__beta && window.__beta.renderer')
+    r = await p2.evaluate("async () => { const f = new File([new Uint8Array(10)], 'x.glb'); const l = await window.__beta.import3D(f); return [l, document.getElementById('toast').textContent, window.__beta.doc.layers.length]; }")
+    check('offline: Import 3D shows an in-page “can’t download three.js” message and keeps working', r[0] is None and 'three.js' in r[1] and r[2] == 1 and not errs, (r, errs))
+    await ctx.close()
+
+async def test_3d_import_and_colour(pg):
+    for b in ('webgl2', 'webgl1', 'canvas2d'):
+        await boot(pg, b, 1000)
+        r = await add_box(pg)
+        check(f'{b}: a GLB imports as a 3D layer with its animation', r == ['3d', 1, 600, 600], r)
+        info = await pg.evaluate('() => { window.__beta.render(); return window.__beta.threeInfo; }')
+        check(f'{b}: three.js shares the GPU context only on WebGL2', info and info['shared'] == (b == 'webgl2'), info)
+        c = await pg.evaluate(READ_PIXEL, [400, 400])
+        check(f'{b}: unlit mid-grey (#808080) box shows as 128 grey (colour space handled)', close(c, (128, 128, 128), 5), c)
+        o = await pg.evaluate(READ_PIXEL, [175, 175])
+        check(f'{b}: around the model the 3D layer is transparent (checkerboard shows)', o[0] > 200, o)
+
+async def test_3d_state_restored(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg, 0xff0000, False)
+    await paint_layer(pg, 0, 0, 0, 200, 200, (0, 200, 0))
+    await pg.evaluate("() => { const B = window.__beta; B.moveLayer(B.doc.layers[1], -1); B.doc.activeId = B.doc.layers[1].id; }")
+    for i in range(3):
+        g = await pg.evaluate(READ_PIXEL, [60, 60]); red = await pg.evaluate(READ_PIXEL, [400, 400])
+    check('after three.js draws, paint tiles and blending still render correctly', close(g, (0, 200, 0), 4) and close(red, (255, 0, 0), 5), (g, red))
+    await pg.evaluate("() => { const B = window.__beta; B.addPaintLayer('Over'); const l = B.doc.layers[2]; l.blend = 'multiply'; B.touchLayer(l); }")
+    order = await pg.evaluate('() => window.__beta.doc.layers.map(l => l.kind)')
+    await paint_layer(pg, 2, 0, 0, 200, 200, (255, 128, 255))
+    m = await pg.evaluate(READ_PIXEL, [60, 60])
+    check('layer blending (multiply) still works next to a 3D layer', order == ['3d', 'paint', 'paint'] and close(m, (0, 100, 0), 6), (order, m))
+
+async def test_3d_animation_and_idle(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg)
+    await pg.evaluate('() => window.__beta.play3D(window.__beta.doc.active, true)')
+    await pg.wait_for_timeout(600)
+    t = await pg.evaluate('() => [window.__beta.doc.active.s3.action.time, window.__beta.idle]')
+    check('Play advances the animation and keeps frames running', t[0] > 0.2 and t[1] is False, t)
+    await pg.evaluate('() => window.__beta.play3D(window.__beta.doc.active, false)')
+    await pg.wait_for_timeout(400)
+    t2 = await pg.evaluate('() => [window.__beta.doc.active.s3.action.time, window.__beta.idle]')
+    await pg.wait_for_timeout(200)
+    t3 = await pg.evaluate('() => window.__beta.doc.active.s3.action.time')
+    check('Pause stops the clip and the app goes idle (no frames)', t2[1] is True and t3 == t2[0], (t2, t3))
+
+async def test_3d_bake(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg)
+    n = await pg.evaluate("async () => { const B = window.__beta; const t = await B.bake3D(B.doc.active); const px = (x, y) => { const tt = t.levels[0].map.get(B.K((x/256)|0, (y/256)|0)); return tt ? Array.from(tt.data.slice(((y%256)*256 + x%256)*4, ((y%256)*256 + x%256)*4 + 4)) : null; }; return [t.kind, t.levels[0].map.size, px(500, 500), px(250, 500)]; }")
+    check('Bake turns the 3D view into a paint layer at canvas resolution', n[0] == 'paint' and n[1] > 0 and close(n[2][:3], (128, 128, 128), 5) and n[2][3] == 255, n)
+    check('baked layer is empty where the model was not', n[3] is None or n[3][3] == 0, n[3])
+
+async def test_3d_edit_orbit_and_orb(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg)
+    await pg.evaluate('() => window.__beta.enter3DEdit(window.__beta.doc.active)')
+    cam0 = await pg.evaluate('() => window.__beta.doc.active.s3.camera.position.toArray()')
+    await pg.mouse.move(400, 300); await pg.mouse.down(); await pg.mouse.move(470, 330, steps=6); await pg.mouse.up()
+    cam1 = await pg.evaluate('() => window.__beta.doc.active.s3.camera.position.toArray()')
+    tiles = await pg.evaluate('() => window.__beta.doc.layers[0].levels[0].map.size')
+    check('in Edit 3D view a drag orbits the camera and does not paint', cam0 != cam1 and tiles == 0, (cam0, cam1, tiles))
+    pos = await pg.evaluate("""() => { const B = window.__beta, l = B.doc.active, s3 = l.s3, L = s3.lights[1];
+      const p = s3.target.clone(); p.x += s3.radius * 0.6; p.y += s3.radius * 0.9; p.z += s3.radius * 0.6; L.orb.position.copy(p); L.obj.position.copy(p); s3.dirty = true; B.render();
+      const v = L.orb.position.clone().project(s3.camera);
+      const lx = (v.x + 1) / 2 * l.w + l.tf.cx - l.w / 2, ly = (1 - v.y) / 2 * l.h + l.tf.cy - l.h / 2, c = B.cam; const sx = c.ox + lx * c.z, sy = c.oy + ly * c.z; return [sx / devicePixelRatio, sy / devicePixelRatio, L.obj.position.toArray(), v.z]; }""")
+    if 0 < pos[0] < 1200 and 0 < pos[1] < 800 and pos[3] < 1:
+        await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move(pos[0] - 60, pos[1] + 40, steps=5); await pg.mouse.up()
+        after = await pg.evaluate('() => [window.__beta.doc.active.s3.lights[1].obj.position.toArray(), window.__beta.doc.active.s3.camera.position.toArray()]')
+        check('dragging a light orb moves the light, not the camera', after[0] != pos[2] and after[1] == cam1, (pos, after))
+    else:
+        check('light orb is on screen to drag', False, pos)
+    await pg.evaluate('() => window.__beta.exit3DEdit()')
+    await pg.mouse.move(100, 600); await pg.mouse.down(); await pg.mouse.move(160, 600); await pg.mouse.up()
+    t2 = await pg.evaluate('() => window.__beta.doc.layers[0].levels[0].map.size')
+    check('after Done, the 3D layer cannot be painted (strokes are refused on it)', t2 == 0, t2)
+
+async def test_3d_pixel_look_and_move(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg)
+    await pg.evaluate("() => { const B = window.__beta; B.set3DLook(B.doc.active, 'pixel'); B.doc.active.tf.s = 0.1; B.render(); }")
+    sz = await pg.evaluate('() => [window.__beta.doc.active.s3.tw, window.__beta.doc.active.s3.th]')
+    check('Pixel look renders one 3D pixel per canvas pixel (60×60 for a 600 layer at 10%)', sz == [60, 60], sz)
+    await pg.evaluate("() => { const B = window.__beta; B.doc.active.tf.s = 1; B.set3DLook(B.doc.active, 'sharp'); B.setTool('move'); }")
+    await pg.mouse.move(400, 400); await pg.mouse.down(); await pg.mouse.move(480, 440); await pg.mouse.up()
+    tf = await pg.evaluate('() => [window.__beta.doc.active.tf.cx, window.__beta.doc.active.tf.cy]')
+    check('Move drags the 3D layer on the canvas', abs(tf[0] - 600) < 1 and abs(tf[1] - 550) < 1, tf)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -499,6 +617,8 @@ GROUPS = {
               ['test_stroke_opacity_no_buildup', 'test_soft_flow_builds', 'test_erase_with_opacity', 'test_pressure_and_grain']),
     'reference': ('Reference + import (importImage, decodeImage, buildMipsChunked, drawRef, refMatrix, refCanvasToLocal, sampleAt/pickAt, Move tool gestures).',
                   ['test_import_reference', 'test_reference_tools', 'test_import_paint_and_canvas']),
+    '3d': ('3D layer (loadThree, import3D, setup3D, render3D, draw3D, restoreAfterExternal, FS_TILE sRGB, uploadCanvas/drawRect, bake3D, enter3DEdit/exit3DEdit, orb drag, play3D/scrub3D, set3DLook, controls3D).',
+           ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
@@ -524,6 +644,7 @@ async def main(groups):
         pg = await br.new_page(viewport={'width': 1200, 'height': 800})
         errs = []
         pg.on('pageerror', lambda e: errs.append(str(e)))
+        await route_three(pg)
         await pg.goto(url)
         for g in groups:
             g0 = time.time()

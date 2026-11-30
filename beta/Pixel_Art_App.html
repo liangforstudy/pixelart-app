@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Pixel Art App · Tiled Engine Beta</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
 <style>
 :root{--bg:#1c1c1e;--panel:rgba(36,36,38,.9);--line:#3a3a3c;--text:#f2f2f7;--sub:#aeaeb2;--accent:#0a84ff;--warn:#ff9f0a;--bad:#ff453a}
 *{box-sizing:border-box}
@@ -48,12 +49,19 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);padding:10px 14px;z-index:40;display:none;max-width:90vw;font-size:14px}
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
+#orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
+#orbitBar{position:fixed;left:8px;right:8px;bottom:150px;z-index:12;display:none;gap:8px;align-items:center;justify-content:space-between;padding:6px 6px 6px 14px}
+#orbitBar.show{display:flex}
+.lsub{color:var(--sub);font-size:12px;margin:8px 0 2px}
 </style>
 </head>
 <body>
 <div id="stage"></div>
 <canvas id="overlay"></canvas>
 <input type="file" id="file" accept="image/*" style="display:none">
+<input type="file" id="file3d" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" style="display:none">
+<div id="orbitPad"></div>
+<div id="orbitBar" class="glass"><span class="note">Orbiting the 3D view · drag an orb to move a light</span><button id="orbitDone" class="on">Done</button></div>
 
 <div id="top" class="glass">
   <button id="bPixel" class="on">Pixel</button>
@@ -89,6 +97,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   <div id="layerFoot">
     <button id="bAddLayer">+ Paint layer</button>
     <button id="bImport">Import image</button>
+    <button id="bImport3d">Import 3D (GLB)</button>
   </div>
 </div>
 
@@ -138,7 +147,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <div id="confirm" class="inline"><span class="note" id="confirmText"></span><button id="confirmYes" class="bad">Yes, replace</button><button id="confirmNo">Cancel</button></div>
     <div class="sect">History</div>
     <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="512" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
-    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes.</p>
+    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, orbited with Edit 3D view.</p>
     <p class="note" id="buildInfo"></p>
   </div>
 </div>
@@ -148,7 +157,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 6';
+const BUILD = 'tiled-engine beta 7';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -402,7 +411,7 @@ function stampSoft(cx, cy, rad, p) {
 
 function strokeBegin(e, ix, iy, p) {
   const l = doc.active;
-  if (!l || l.kind !== 'paint') { toast('Pick a paint layer to draw on (references can’t be painted)', true); return false; }
+  if (!l || l.kind !== 'paint') { toast('Pick a paint layer to draw on (reference and 3D layers can’t be painted)', true); return false; }
   if (!l.visible) { toast('This layer is hidden', true); return false; }
   stroke.active = true; stroke.id = e.pointerId; stroke.type = e.pointerType; stroke.start = performance.now();
   stroke.layer = l; stroke.mask = new Map(); stroke.erase = brush.erase; stroke.opacity = brush.opacity; stroke.col = rgb.slice();
@@ -582,7 +591,7 @@ const BLEND_LABEL = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', 
 const C2D_OP = { normal: 'source-over', multiply: 'multiply', screen: 'screen', add: 'lighter', overlay: 'overlay' };
 
 const VS = 'attribute vec2 p;uniform vec4 uR;uniform vec4 uT;uniform vec3 uMa;uniform vec3 uMb;uniform vec2 uS;uniform float uF;varying vec2 v;void main(){vec2 q=uR.xy+p*uR.zw;vec2 s=vec2(dot(uMa,vec3(q,1.0)),dot(uMb,vec3(q,1.0)));if(uF>0.5)s.x=uS.x-s.x;v=uT.xy+p*uT.zw;gl_Position=vec4(s.x/uS.x*2.0-1.0,1.0-s.y/uS.y*2.0,0.0,1.0);}';
-const FS_TILE = 'precision mediump float;uniform sampler2D t;uniform float uO;varying vec2 v;void main(){gl_FragColor=texture2D(t,v)*uO;}';
+const FS_TILE = 'precision mediump float;uniform sampler2D t;uniform float uO;uniform float uL;varying vec2 v;void main(){vec4 c=texture2D(t,v);if(uL>0.5){vec3 l=c.a>0.0?c.rgb/c.a:vec3(0.0);vec3 g=mix(l*12.92,1.055*pow(l,vec3(1.0/2.4))-0.055,step(0.0031308,l));c=vec4(g*c.a,c.a);}gl_FragColor=c*uO;}';
 const FS_BG = 'precision mediump float;uniform float uC;void main(){vec2 c=floor(gl_FragCoord.xy/uC);float k=mod(c.x+c.y,2.0);gl_FragColor=vec4(vec3(mix(0.86,1.0,k)),1.0);}';
 const VS_C = 'attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
 const FS_COMP = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform sampler2D uD;uniform sampler2D uSrc;uniform float uO;uniform float uM;varying vec2 v;' +
@@ -611,8 +620,8 @@ function makeGL(kind, canvas) {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const o = { p }; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o;
   };
-  const U = ['uR', 'uT', 'uMa', 'uMb', 'uS', 'uF', 'uO', 'uC'];
-  let pTile, pBg, pComp, tex, comps, scratchFB, lost = false;
+  const U = ['uR', 'uT', 'uMa', 'uMb', 'uS', 'uF', 'uO', 'uC', 'uL'];
+  let pTile, pBg, pComp, tex, comps, scratchFB, quadBuf, lost = false;
   const MAXTEX = 256, MAXCOMP = 160, UPLOADS_PER_FRAME = 24;
   function makeTarget() {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -628,7 +637,7 @@ function makeGL(kind, canvas) {
     pTile = prog(VS, FS_TILE, U); pBg = prog(VS, FS_BG, U); pComp = prog(VS_C, FS_COMP, ['uD', 'uSrc', 'uO', 'uM']);
     gl.useProgram(pComp.p); gl.uniform1i(pComp.uD, 0); gl.uniform1i(pComp.uSrc, 1);
     tex = new Map(); comps = new Map();
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    const b = gl.createBuffer(); quadBuf = b; gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -647,7 +656,7 @@ function makeGL(kind, canvas) {
   function screenState() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.activeTexture(gl.TEXTURE0); gl.useProgram(pTile.p); gl.enable(gl.BLEND);
-    gl.uniform2f(pTile.uS, W, H); gl.uniform1f(pTile.uF, cam.flip ? 1 : 0);
+    gl.uniform2f(pTile.uS, W, H); gl.uniform1f(pTile.uF, cam.flip ? 1 : 0); gl.uniform1f(pTile.uL, 0);
   }
   const api = {
     name: kind === 'webgl2' ? 'WebGL2' : 'WebGL1',
@@ -732,6 +741,37 @@ function makeGL(kind, canvas) {
       gl.uniform3f(pTile.uMa, m[0], m[1], m[2]); gl.uniform3f(pTile.uMb, m[3], m[4], m[5]); gl.uniform1f(pTile.uO, op);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
+    gl, canvas, isGL2: kind === 'webgl2',
+    restoreAfterExternal() {
+      if (gl.bindVertexArray) gl.bindVertexArray(null);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      const na = gl.getParameter(gl.MAX_VERTEX_ATTRIBS);
+      for (let i = 1; i < na; i++) gl.disableVertexAttribArray(i);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.STENCIL_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.colorMask(true, true, true, true); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (gl.PIXEL_UNPACK_BUFFER) { gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null); gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0); gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0); gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0); }
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      screenState();
+    },
+    uploadCanvas(e, cv) {
+      if (!e) e = { tex: gl.createTexture(), filt: -1, srgb: false, flipV: false };
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); e.filt = gl.LINEAR;
+      return e;
+    },
+    dropExternal(e) { if (e && e.own !== false && e.tex && !e.three) gl.deleteTexture(e.tex); },
+    drawRect(e, m, x, y, w, h, near, op) {
+      gl.bindTexture(gl.TEXTURE_2D, e.tex); setFilter(e, near);
+      gl.uniform4f(pTile.uR, x, y, w, h);
+      if (e.flipV) gl.uniform4f(pTile.uT, 0, 1, 1, -1); else gl.uniform4f(pTile.uT, 0, 0, 1, 1);
+      gl.uniform3f(pTile.uMa, m[0], m[1], m[2]); gl.uniform3f(pTile.uMb, m[3], m[4], m[5]); gl.uniform1f(pTile.uO, op); gl.uniform1f(pTile.uL, e.srgb ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.uniform1f(pTile.uL, 0);
+    },
     fresh(e) { return e.fresh === frameNo; },
     end() {}
   };
@@ -799,6 +839,19 @@ function makeC2D(canvas) {
       else ctx.drawImage(e.cv, u * T, v * T, us * T, us * T, x, y, s, s);
       ctx.globalAlpha = 1;
     },
+    gl: null, isGL2: false,
+    restoreAfterExternal() {},
+    uploadCanvas(e, cv) {
+      if (!e) { const c = document.createElement('canvas'); e = { cv: c, g: c.getContext('2d') }; }
+      if (e.cv.width !== cv.width || e.cv.height !== cv.height) { e.cv.width = cv.width; e.cv.height = cv.height; } else e.g.clearRect(0, 0, cv.width, cv.height);
+      e.g.drawImage(cv, 0, 0);
+      return e;
+    },
+    dropExternal() {},
+    drawRect(e, m, x, y, w, h, near, op) {
+      base(m); ctx.imageSmoothingEnabled = !near; ctx.globalAlpha = op;
+      ctx.drawImage(e.cv, x, y, w, h); ctx.globalAlpha = 1;
+    },
     fresh(e) { return e.fresh === frameNo; },
     end() {}
   };
@@ -806,6 +859,7 @@ function makeC2D(canvas) {
 
 let renderer = null, backendPref = store.get('backend', 'auto');
 function setupRenderer() {
+  drop3DBackend();
   const stage = $('stage');
   stage.innerHTML = '';
   const order = backendPref === 'auto' ? ['webgl2', 'webgl1', 'canvas2d'] : [backendPref];
@@ -874,7 +928,7 @@ function segments() {
   for (const l of doc.layers) {
     if (!l.visible) continue;
     if (l.kind === 'paint') { if (!cur) { cur = { kind: 'paint', layers: [] }; out.push(cur); } cur.layers.push(l); }
-    else { cur = null; out.push({ kind: 'ref', layer: l }); }
+    else { cur = null; out.push({ kind: l.kind, layer: l }); }
   }
   return out;
 }
@@ -953,7 +1007,9 @@ function render() {
   fallbacks = 0; blanks = 0; composites = 0; tileMarks.length = 0;
   if (L > 0 && anyDirty(L)) flushMips(L, stroke.active ? 4 : 0);
   let n = 0;
-  for (const seg of segments()) n += seg.kind === 'paint' ? drawPaintGroup(seg, L, S, ss, tx0, ty0, tx1, ty1, near) : drawRef(seg.layer);
+  anim3D = false;
+  for (const seg of segments()) n += seg.kind === 'paint' ? drawPaintGroup(seg, L, S, ss, tx0, ty0, tx1, ty1, near) : seg.kind === 'ref' ? drawRef(seg.layer) : draw3D(seg.layer);
+  if (anim3D) kick();
   renderer.end();
   drawOverlay(L, S, ss, tx0, ty0, tx1, ty1);
   drawnTiles = n; renderMs = performance.now() - t0;
@@ -991,7 +1047,7 @@ function updateHud() {
     (renderer ? renderer.name : 'none') + ' · ' + doc.w + '×' + doc.h + ' · ' + doc.layers.length + ' layer' + (doc.layers.length === 1 ? '' : 's') + '\nzoom ' + (cam.z / dpr * 100).toFixed(cam.z / dpr < 0.1 ? 1 : 0) + '% L' + lastLevel + ' ' + (nearestNow() ? 'pixel' : 'smooth') + (cam.r ? ' · ' + Math.round(cam.r * 180 / Math.PI) + '°' : '') + (cam.flip ? ' · flip' : '') + '\n' +
     (idle ? 'idle (no frames) · last fps ' : 'fps ') + fps.toFixed(0) + ' · worst ' + worst.toFixed(0) + 'ms · render ' + renderMs.toFixed(1) + 'ms\n' +
     'tiles ' + base + ' ' + mb(baseB) + ' · mips ' + mips + ' ' + mb(mipB) + '\n' +
-    'undo ' + mb(undoBytes) + ' · drawn ' + drawnTiles + (composites ? ' · blended ' + composites : '') + (fallbacks ? ' · stand-in ' + fallbacks : '') + ' · gpu ' + st.tex + '+' + st.comps + heap;
+    'undo ' + mb(undoBytes) + ' · drawn ' + drawnTiles + (composites ? ' · blended ' + composites : '') + (fallbacks ? ' · stand-in ' + fallbacks : '') + ' · gpu ' + st.tex + '+' + st.comps + heap + hud3D();
 }
 
 function sampleAt(ix, iy) {
@@ -1030,7 +1086,7 @@ function startPinch() {
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, d = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
   const [ax, ay] = toImage(mx, my);
   gesture = { ids, ax, ay, d0: d, z0: cam.z, t0: performance.now(), moved: 0, mx0: mx, my0: my, r0: cam.r, a0: Math.atan2(b.y - a.y, fx(b.x) - fx(a.x)) };
-  if (tool === 'move' && doc.active.kind === 'ref') {
+  if (tool === 'move' && doc.active.kind !== 'paint') {
     const [pax, pay] = toImage(a.x, a.y), [pbx, pby] = toImage(b.x, b.y), tf = doc.active.tf;
     gesture.ref = { tf0: { ...tf }, m0: [(pax + pbx) / 2, (pay + pby) / 2], d0: Math.max(1e-6, Math.hypot(pax - pbx, pay - pby)), a0: Math.atan2(pby - pay, pbx - pax) };
   }
@@ -1090,7 +1146,7 @@ stageEl.addEventListener('pointerdown', e => {
   if (tool === 'pick') { pickAt(x, y); return; }
   if (tool === 'move') {
     const l = doc.active;
-    if (l.kind !== 'ref') { toast('Move works on reference layers in this beta', true); return; }
+    if (l.kind === 'paint') { toast('Move works on reference and 3D layers in this beta', true); return; }
     refDrag = { id: e.pointerId, ix, iy, cx: l.tf.cx, cy: l.tf.cy };
     return;
   }
@@ -1184,7 +1240,7 @@ $('bPSize').onclick = () => { brush.pSize = !brush.pSize; store.set('pSize', bru
 $('bPFlow').onclick = () => { brush.pFlow = !brush.pFlow; store.set('pFlow', brush.pFlow); syncToggle('bPFlow', brush.pFlow); };
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 $('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView; $('bRot').onclick = resetRotation;
-$('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); };
+$('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); if ($('orbitBar').classList.contains('show')) placeOrbitBar(); };
 $('bLayers').onclick = () => { $('layers').classList.toggle('show'); $('bLayers').classList.toggle('on', $('layers').classList.contains('show')); renderLayers(); };
 $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
 $('bTiles').onclick = () => { showTiles = !showTiles; store.set('showTiles', showTiles); $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none'; kick(); };
@@ -1202,8 +1258,13 @@ function el(tag, props, kids) {
   return n;
 }
 function touchLayer(l) { l.pv++; kick(); }
+function placeOrbitBar() {
+  $('orbitBar').style.bottom = (innerHeight - $('drawer').getBoundingClientRect().top + 8) + 'px';
+}
 function placeLayersPanel() {
-  const p = $('layers'), top = $('top').getBoundingClientRect().bottom + 8, bot = $('drawer').getBoundingClientRect().top - 8;
+  const ob = $('orbitBar'), p = $('layers'), top = $('top').getBoundingClientRect().bottom + 8;
+  if (ob.classList.contains('show')) placeOrbitBar();
+  const bot = (ob.classList.contains('show') ? ob.getBoundingClientRect().top : $('drawer').getBoundingClientRect().top) - 8;
   p.style.top = top + 'px'; p.style.maxHeight = Math.max(200, bot - top) + 'px';
 }
 function renderLayers() {
@@ -1215,8 +1276,8 @@ function renderLayers() {
     const l = doc.layers[i], act = l.id === doc.activeId;
     list.appendChild(el('div', { cls: 'lrow' + (act ? ' act' : '') }, [
       el('button', { textContent: l.visible ? 'Hide' : 'Show', cls: l.visible ? '' : 'on', on: { click: () => { l.visible = !l.visible; touchLayer(l); renderLayers(); } } }),
-      el('button', { cls: 'lname', textContent: l.name, on: { click: () => { doc.activeId = l.id; if (l.kind === 'ref' && tool === 'draw') toast('Reference selected: use Move to place it, Pick to sample it'); renderLayers(); } } }),
-      el('span', { cls: 'ltag', textContent: l.kind === 'ref' ? 'REF ' + l.w + '×' + l.h : (BLEND_LABEL[l.blend] + ' ' + Math.round(l.opacity * 100) + '%') })
+      el('button', { cls: 'lname', textContent: l.name, on: { click: () => { doc.activeId = l.id; if (l.kind === 'ref' && tool === 'draw') toast('Reference selected: use Move to place it, Pick to sample it'); if (l.kind === '3d' && tool === 'draw') toast('3D layer selected: Edit 3D view to orbit, Move to place it'); renderLayers(); } } }),
+      el('span', { cls: 'ltag', textContent: l.kind === 'ref' ? 'REF ' + l.w + '×' + l.h : l.kind === '3d' ? '3D' + (l.s3 && l.s3.clips.length ? ' · ' + l.s3.clips.length + ' anim' : '') : (BLEND_LABEL[l.blend] + ' ' + Math.round(l.opacity * 100) + '%') })
     ]));
     if (!act) continue;
     const opL = el('span', { cls: 'lbl', textContent: Math.round(l.opacity * 100) + '%' });
@@ -1226,6 +1287,9 @@ function renderLayers() {
     if (l.kind === 'paint') {
       const sel = el('select', { on: { change: e => { l.blend = e.target.value; touchLayer(l); renderLayers(); } } }, BLENDS.map(b => el('option', { value: b, textContent: BLEND_LABEL[b] })));
       sel.value = l.blend; second.push(sel);
+    } else if (l.kind === '3d') {
+      for (const r of controls3D(l)) ctl.push(r);
+      second.push(el('button', { textContent: 'Reset place', on: { click: () => { l.tf = { cx: doc.w / 2, cy: doc.h / 2, s: 1, r: 0 }; kick(); } } }));
     } else {
       const sel = el('select', { on: { change: e => { l.sampling = e.target.value; touchLayer(l); } } }, [['auto', 'Sampling: Auto'], ['pixel', 'Sampling: Pixel'], ['smooth', 'Sampling: Smooth']].map(([v, t]) => el('option', { value: v, textContent: t })));
       sel.value = l.sampling; second.push(sel);
@@ -1262,6 +1326,7 @@ function deleteLayer(l) {
   const i = doc.layers.indexOf(l);
   if (i < 0 || doc.layers.length === 1) return;
   doc.layers.splice(i, 1); purgeHistory(l);
+  if (l.kind === '3d') dispose3D(l);
   if (doc.activeId === l.id) { const n = doc.layers[Math.max(0, i - 1)]; doc.activeId = n.id; }
   for (const x of doc.layers) x.pv++;
   if (renderer) renderer.clearCache();
@@ -1425,10 +1490,364 @@ function paintTestTile(l, tx, ty) {
   l.dirty[0].add(kk);
 }
 
+
+let T3 = null, T3loading = null, threeR = null, edit3D = null, anim3D = false, orbDrag = null;
+async function loadThree() {
+  if (T3) return T3;
+  if (T3loading) return T3loading;
+  T3loading = (async () => {
+    try {
+      const [THREE, g, o] = await Promise.all([import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/controls/OrbitControls.js')]);
+      T3 = { THREE, GLTFLoader: g.GLTFLoader, OrbitControls: o.OrbitControls };
+      return T3;
+    } catch (e) {
+      T3loading = null;
+      throw new Error('Can’t download three.js right now (offline or blocked). The rest of the app still works.');
+    }
+  })();
+  return T3loading;
+}
+function getThreeRenderer() {
+  if (threeR && threeR.backend === renderer) return threeR;
+  const { THREE } = T3;
+  if (renderer.isGL2) {
+    const r = new THREE.WebGLRenderer({ canvas: renderer.canvas, context: renderer.gl, alpha: true, premultipliedAlpha: true, antialias: false });
+    threeR = { r, shared: true, backend: renderer };
+  } else {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+    const r = new THREE.WebGLRenderer({ canvas: cv, alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: true });
+    threeR = { r, shared: false, cv, backend: renderer };
+  }
+  threeR.r.setPixelRatio(1);
+  threeR.r.autoClear = false;
+  return threeR;
+}
+function drop3DBackend() {
+  if (threeR) { try { if (!threeR.shared) threeR.r.dispose(); } catch (e) {} threeR = null; }
+  if (!doc.layers) return;
+  for (const l of doc.layers) if (l.s3) { l.s3.rt = null; l.s3.entry = null; l.s3.dirty = true; }
+}
+function makeLight3D(s3, type, color, intensity, pos) {
+  const { THREE } = T3;
+  const L = { type, color, intensity, obj: null, orb: null };
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(s3.radius * 0.07, 16, 12), new THREE.MeshBasicMaterial({ color }));
+  orb.position.copy(pos); orb.visible = !!(edit3D && edit3D.l.s3 === s3); orb.userData.light = L;
+  L.orb = orb; s3.scene.add(orb);
+  buildLightObj(s3, L);
+  s3.lights.push(L);
+  return L;
+}
+function buildLightObj(s3, L) {
+  const { THREE } = T3;
+  if (L.obj) { s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); L.obj.dispose && L.obj.dispose(); }
+  let o;
+  if (L.type === 'point') o = new THREE.PointLight(L.color, L.intensity, 0, 0);
+  else if (L.type === 'spot') o = new THREE.SpotLight(L.color, L.intensity, 0, Math.PI / 5, 0.4, 0);
+  else o = new THREE.DirectionalLight(L.color, L.intensity);
+  o.position.copy(L.orb.position);
+  if (o.target) { o.target.position.copy(s3.target); s3.scene.add(o.target); }
+  L.obj = o; s3.scene.add(o);
+  L.orb.material.color.set(L.color);
+}
+function moveLight3D(s3, L, pos) { L.orb.position.copy(pos); L.obj.position.copy(pos); s3.dirty = true; }
+async function import3D(file) {
+  try {
+    busy('Loading three.js…'); await nextFrame();
+    await loadThree();
+    busy('Reading 3D model…'); await nextFrame();
+    const buf = await file.arrayBuffer();
+    const gltf = await new Promise((res, rej) => new T3.GLTFLoader().parse(buf, '', res, rej));
+    const size = Math.max(64, Math.round(Math.min(doc.w, doc.h) * 0.6));
+    const l = makeLayer('3d', (file.name || 'Model').replace(/\.[^.]+$/, ''), size, size);
+    l.tf = { cx: doc.w / 2, cy: doc.h / 2, s: 1, r: 0 };
+    setup3D(l, gltf);
+    const i = doc.layers.findIndex(x => x.id === doc.activeId);
+    doc.layers.splice(i + 1, 0, l); doc.activeId = l.id;
+    for (const x of doc.layers) x.pv++;
+    busy(''); kick(); renderLayers();
+    toast('3D layer ready' + (l.s3.clips.length ? ' · ' + l.s3.clips.length + ' animation' + (l.s3.clips.length > 1 ? 's' : '') : ''));
+    return l;
+  } catch (e) {
+    busy('');
+    const msg = e && e.message || String(e);
+    toast(/three\.js/.test(msg) ? msg : 'Could not open the 3D file: ' + msg + (/\.gltf/i.test(file.name || '') ? ' (a .gltf with separate .bin/texture files can’t be opened; export as .glb)' : ''), true);
+    return null;
+  }
+}
+function setup3D(l, gltf) {
+  const { THREE } = T3;
+  const scene = new THREE.Scene(), model = gltf.scene;
+  scene.add(model);
+  const box = new THREE.Box3().setFromObject(model), sz = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+  const radius = sz.length() * 0.5 || 1;
+  const camera = new THREE.PerspectiveCamera(35, l.w / l.h, radius / 100, radius * 200);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x445066, 0.9);
+  scene.add(hemi);
+  const s3 = { scene, model, camera, center: center.clone(), target: center.clone(), radius, hemi, lights: [], mixer: new THREE.AnimationMixer(model), clips: gltf.animations || [], clip: 0, action: null, playing: false, loop: true, look: 'sharp', rt: null, entry: null, dirty: true, lastT: 0, tw: 0, th: 0 };
+  l.s3 = s3;
+  resetCamera3D(l);
+  makeLight3D(s3, 'sun', '#fff4e0', 2.2, center.clone().add(new THREE.Vector3(-radius * 2, radius * 3, radius * 2)));
+  makeLight3D(s3, 'point', '#9fc4ff', 1.2, center.clone().add(new THREE.Vector3(radius * 2.2, radius * 0.6, -radius * 1.6)));
+  if (s3.clips.length) selectClip3D(l, 0);
+}
+function resetCamera3D(l) {
+  const s3 = l.s3, { THREE } = T3, r = s3.radius, dist = r / Math.sin(s3.camera.fov * Math.PI / 360) * 1.15;
+  s3.target.copy(s3.center);
+  s3.camera.position.copy(s3.center).add(new THREE.Vector3(0.33, 0.26, 0.91).normalize().multiplyScalar(dist));
+  s3.camera.lookAt(s3.target);
+  if (edit3D && edit3D.l === l) { edit3D.controls.target.copy(s3.target); edit3D.controls.update(); }
+  s3.dirty = true; kick();
+}
+function selectClip3D(l, idx) {
+  const s3 = l.s3;
+  if (s3.action) s3.action.stop();
+  s3.clip = idx;
+  const clip = s3.clips[idx];
+  if (!clip) { s3.action = null; return; }
+  s3.action = s3.mixer.clipAction(clip);
+  applyLoop3D(s3);
+  s3.action.reset(); s3.action.play(); s3.action.paused = !s3.playing;
+  s3.mixer.update(0); s3.dirty = true; kick();
+}
+function applyLoop3D(s3) {
+  if (!s3.action) return;
+  const { THREE } = T3;
+  s3.action.setLoop(s3.loop ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+  s3.action.clampWhenFinished = !s3.loop;
+}
+function play3D(l, on) {
+  const s3 = l.s3; if (!s3 || !s3.action) return;
+  if (on && !s3.loop && s3.action.time >= s3.action.getClip().duration - 1e-3) s3.action.reset();
+  s3.playing = on; s3.action.paused = !on; s3.action.enabled = true; s3.lastT = 0;
+  if (on) s3.action.play();
+  s3.dirty = true; kick();
+}
+function set3DLook(l, look) { l.s3.look = look; l.s3.dirty = true; l.pv++; kick(); }
+function scrub3D(l, t) {
+  const s3 = l.s3; if (!s3.action) return;
+  s3.action.paused = false; s3.action.time = t; s3.mixer.update(0); s3.action.paused = !s3.playing;
+  s3.dirty = true; kick();
+}
+function targetSize3D(l) {
+  const s3 = l.s3, cap = 1536;
+  let tw, th;
+  if (s3.look === 'pixel') { tw = l.w * l.tf.s; th = l.h * l.tf.s; }
+  else {
+    const zq = Math.pow(2, Math.ceil(Math.log2(cam.z * l.tf.s) * 2) / 2);
+    tw = l.w * zq; th = l.h * zq;
+  }
+  const k = Math.min(1, cap / Math.max(tw, th));
+  return [Math.max(8, Math.round(tw * k)), Math.max(8, Math.round(th * k))];
+}
+function render3D(l, tw, th, rtOverride) {
+  const tr = getThreeRenderer(), { THREE } = T3, s3 = l.s3, r = tr.r;
+  s3.camera.aspect = l.w / l.h; s3.camera.updateProjectionMatrix();
+  const orbsOn = !!(edit3D && edit3D.l === l) && !rtOverride;
+  for (const L of s3.lights) L.orb.visible = orbsOn;
+  if (tr.shared || rtOverride) {
+    let rt = rtOverride;
+    if (!rt) {
+      const samples = s3.look === 'pixel' ? 0 : 2;
+      if (!s3.rt || s3.rt.width !== tw || s3.rt.height !== th || s3.rtSamples !== samples) {
+        if (s3.rt) s3.rt.dispose();
+        s3.rt = new THREE.WebGLRenderTarget(tw, th, { samples, colorSpace: THREE.SRGBColorSpace, depthBuffer: true, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+        s3.rtSamples = samples; s3.entry = null;
+      }
+      rt = s3.rt;
+    }
+    r.resetState();
+    r.setRenderTarget(rt); r.setClearColor(0x000000, 0); r.clear(true, true, true);
+    r.render(s3.scene, s3.camera);
+    r.setRenderTarget(null);
+    r.resetState();
+    if (tr.shared) renderer.restoreAfterExternal();
+    if (!rtOverride) {
+      const glTex = r.properties.get(rt.texture).__webglTexture;
+      if (!s3.entry || s3.entry.tex !== glTex) s3.entry = { tex: glTex, filt: -1, srgb: true, flipV: true, three: true };
+    }
+  } else {
+    if (tr.cv.width !== tw || tr.cv.height !== th) r.setSize(tw, th, false);
+    r.setRenderTarget(null); r.setClearColor(0x000000, 0); r.clear(true, true, true);
+    r.render(s3.scene, s3.camera);
+    s3.entry = renderer.uploadCanvas(s3.entry && !s3.entry.three ? s3.entry : null, tr.cv);
+  }
+  s3.dirty = false; s3.tw = tw; s3.th = th;
+}
+function draw3D(l) {
+  const s3 = l.s3;
+  if (!s3 || !T3 || !renderer) return 0;
+  if (s3.playing && s3.action) {
+    const now = performance.now(), dt = s3.lastT ? Math.min(0.1, (now - s3.lastT) / 1000) : 0;
+    s3.lastT = now; s3.mixer.update(dt); s3.dirty = true; anim3D = true;
+    if (!s3.loop && s3.action.time >= s3.action.getClip().duration - 1e-3) { s3.playing = false; s3.action.paused = true; renderLayers(); }
+    syncScrub3D(l);
+  }
+  const [tw, th] = targetSize3D(l);
+  if (!s3.entry || s3.dirty || s3.tw !== tw || s3.th !== th) render3D(l, tw, th);
+  const near = s3.look === 'pixel' && cam.z * l.tf.s >= 1;
+  renderer.drawRect(s3.entry, refMatrix(l), 0, 0, l.w, l.h, near, l.opacity);
+  return 1;
+}
+let scrubT = 0;
+function syncScrub3D(l) {
+  const now = performance.now(); if (now - scrubT < 120) return; scrubT = now;
+  const sc = document.getElementById('scrub3d'); if (sc && l.s3.action) sc.value = String(l.s3.action.time);
+}
+function hud3D() {
+  const ls = doc.layers.filter(l => l.kind === '3d' && l.s3);
+  if (!ls.length) return '';
+  const l = ls[0], s3 = l.s3;
+  return '\n3d ' + ls.length + ' · ' + (threeR ? (threeR.shared ? 'shared GPU' : 'own canvas') : 'not drawn') + ' · ' + s3.tw + '×' + s3.th + ' ' + s3.look + (s3.playing ? ' · playing' : '') + (edit3D ? ' · editing' : '');
+}
+function dispose3D(l) {
+  const s3 = l.s3; if (!s3) return;
+  if (edit3D && edit3D.l === l) exit3DEdit();
+  s3.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose(); }); });
+  if (s3.rt) s3.rt.dispose();
+  if (s3.entry && renderer) renderer.dropExternal(s3.entry);
+  l.s3 = null;
+}
+function enter3DEdit(l) {
+  if (!l.s3 || !T3) return;
+  exit3DEdit();
+  const pad = $('orbitPad');
+  pad.style.display = 'block'; $('orbitBar').classList.add('show'); placeOrbitBar();
+  const controls = new T3.OrbitControls(l.s3.camera, pad);
+  controls.enableDamping = false; controls.target.copy(l.s3.target); controls.update();
+  controls.addEventListener('change', () => { l.s3.dirty = true; kick(); });
+  edit3D = { l, controls };
+  l.s3.dirty = true; kick(); renderLayers();
+}
+function exit3DEdit() {
+  if (!edit3D) return;
+  const { l, controls } = edit3D;
+  if (l.s3) { l.s3.target.copy(controls.target); l.s3.dirty = true; }
+  controls.dispose();
+  edit3D = null; orbDrag = null;
+  $('orbitPad').style.display = 'none'; $('orbitBar').classList.remove('show');
+  kick(); renderLayers();
+}
+function ndcFromEvent(l, e) {
+  const [sx, sy] = clientToDevice(e), [cx, cy] = toImage(sx, sy), [lx, ly] = refCanvasToLocal(l, cx, cy);
+  return [lx / l.w * 2 - 1, 1 - ly / l.h * 2];
+}
+const padEl = $('orbitPad');
+padEl.addEventListener('pointerdown', e => {
+  if (!edit3D) return;
+  const { THREE } = T3, l = edit3D.l, s3 = l.s3, [nx, ny] = ndcFromEvent(l, e);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(nx, ny), s3.camera);
+  const hits = ray.intersectObjects(s3.lights.map(L => L.orb), false);
+  if (!hits.length) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  try { padEl.setPointerCapture(e.pointerId); } catch (_) {}
+  const L = hits[0].object.userData.light, n = new THREE.Vector3(); s3.camera.getWorldDirection(n);
+  orbDrag = { id: e.pointerId, L, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, L.orb.position.clone()) };
+}, true);
+padEl.addEventListener('pointermove', e => {
+  if (!orbDrag || orbDrag.id !== e.pointerId) return;
+  e.stopImmediatePropagation();
+  const { THREE } = T3, l = edit3D.l, s3 = l.s3, [nx, ny] = ndcFromEvent(l, e);
+  const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(nx, ny), s3.camera);
+  const p = new THREE.Vector3();
+  if (ray.ray.intersectPlane(orbDrag.plane, p)) { moveLight3D(s3, orbDrag.L, p); kick(); }
+}, true);
+const endOrb = e => { if (orbDrag && orbDrag.id === e.pointerId) { e.stopImmediatePropagation(); orbDrag = null; } };
+padEl.addEventListener('pointerup', endOrb, true);
+padEl.addEventListener('pointercancel', endOrb, true);
+padEl.addEventListener('contextmenu', e => e.preventDefault());
+$('orbitDone').onclick = () => exit3DEdit();
+
+async function bake3D(l) {
+  const s3 = l.s3; if (!s3) return null;
+  const { THREE } = T3, tr = getThreeRenderer();
+  let bw = Math.round(l.w * l.tf.s), bh = Math.round(l.h * l.tf.s);
+  const k = Math.min(1, 4096 / Math.max(bw, bh)); bw = Math.max(1, Math.round(bw * k)); bh = Math.max(1, Math.round(bh * k));
+  busy('Baking 3D view ' + bw + '×' + bh + '…'); await nextFrame();
+  const rt = new THREE.WebGLRenderTarget(bw, bh, { samples: 0, colorSpace: THREE.SRGBColorSpace, depthBuffer: true, generateMipmaps: false });
+  render3D(l, bw, bh, rt);
+  const px = new Uint8Array(bw * bh * 4);
+  tr.r.resetState(); tr.r.readRenderTargetPixels(rt, 0, 0, bw, bh, px); tr.r.resetState();
+  if (tr.shared) renderer.restoreAfterExternal();
+  rt.dispose(); s3.dirty = true;
+  const target = addPaintLayer(l.name + ' (baked)');
+  const tf = l.tf, cs = Math.cos(tf.r) * tf.s, sn = Math.sin(tf.r) * tf.s, w2 = l.w / 2, h2 = l.h / 2;
+  const A = [cs, -sn, tf.cx - cs * w2 + sn * h2, sn, cs, tf.cy - sn * w2 - cs * h2];
+  const xs = [], ys = [];
+  for (const [u, v] of [[0, 0], [l.w, 0], [0, l.h], [l.w, l.h]]) { xs.push(A[0] * u + A[1] * v + A[2]); ys.push(A[3] * u + A[4] * v + A[5]); }
+  const x0 = Math.max(0, Math.floor(Math.min(...xs))), x1 = Math.min(doc.w, Math.ceil(Math.max(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(doc.h, Math.ceil(Math.max(...ys)));
+  const c = Math.cos(tf.r), sN = Math.sin(tf.r), fx2 = bw / l.w, fy2 = bh / l.h, m = target.levels[0].map;
+  for (let y = y0; y < y1; y++) {
+    const dy = y + 0.5 - tf.cy;
+    for (let x = x0; x < x1; x++) {
+      const dx = x + 0.5 - tf.cx, lu = (c * dx + sN * dy) / tf.s + w2, lv = (-sN * dx + c * dy) / tf.s + h2;
+      if (lu < 0 || lv < 0 || lu >= l.w || lv >= l.h) continue;
+      const sx = Math.min(bw - 1, Math.floor(lu * fx2)), sy = Math.min(bh - 1, Math.floor(lv * fy2)), si = ((bh - 1 - sy) * bw + sx) * 4, a = px[si + 3];
+      if (!a) continue;
+      const kk = K((x / T) | 0, (y / T) | 0);
+      let t = m.get(kk); if (!t) { t = { data: new Uint8ClampedArray(TB), ver: 1 }; m.set(kk, t); }
+      const di = ((y % T) * T + (x % T)) * 4, inv = a < 255 ? 255 / a : 1;
+      t.data[di] = px[si] * inv; t.data[di + 1] = px[si + 1] * inv; t.data[di + 2] = px[si + 2] * inv; t.data[di + 3] = a;
+      target.dirty[0].add(kk);
+    }
+  }
+  await buildMipsChunked(target);
+  for (const x of doc.layers) x.pv++;
+  busy(''); kick(); renderLayers();
+  toast('Baked into “' + target.name + '”');
+  return target;
+}
+
+function controls3D(l) {
+  const s3 = l.s3, rows = [];
+  if (!s3) { rows.push(el('p', { cls: 'note', textContent: 'This 3D layer has no model loaded.' })); return rows; }
+  const editing = edit3D && edit3D.l === l;
+  const look = el('select', { on: { change: e => set3DLook(l, e.target.value) } }, [['sharp', 'Look: Sharp'], ['pixel', 'Look: Pixel']].map(([v, t]) => el('option', { value: v, textContent: t })));
+  look.value = s3.look;
+  rows.push(el('div', { cls: 'row' }, [
+    el('button', { textContent: editing ? 'Done' : 'Edit 3D view', cls: editing ? 'on' : '', on: { click: () => editing ? exit3DEdit() : enter3DEdit(l) } }),
+    look,
+    el('button', { textContent: 'Reset camera', on: { click: () => resetCamera3D(l) } }),
+    el('button', { textContent: 'Bake to paint layer', on: { click: () => bake3D(l) } })
+  ]));
+  if (s3.clips.length) {
+    const clipSel = el('select', { on: { change: e => { selectClip3D(l, +e.target.value); renderLayers(); } } }, s3.clips.map((c, i) => el('option', { value: i, textContent: 'Clip: ' + (c.name || 'Animation ' + (i + 1)) })));
+    clipSel.value = s3.clip;
+    const dur = s3.action ? s3.action.getClip().duration : 1;
+    const scrub = el('input', { type: 'range', id: 'scrub3d', min: 0, max: dur, step: 0.001, value: s3.action ? s3.action.time : 0, on: { input: e => scrub3D(l, +e.target.value) } });
+    rows.push(el('div', { cls: 'lsub', textContent: 'Animation' }));
+    rows.push(el('div', { cls: 'row' }, [
+      clipSel,
+      el('button', { textContent: s3.playing ? 'Pause' : 'Play', cls: s3.playing ? 'on' : '', on: { click: () => { play3D(l, !s3.playing); renderLayers(); } } }),
+      el('button', { textContent: s3.loop ? 'Loop: on' : 'Loop: off', cls: s3.loop ? 'on' : '', on: { click: () => { s3.loop = !s3.loop; applyLoop3D(s3); renderLayers(); } } })
+    ]));
+    rows.push(el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Time' }), scrub]));
+  }
+  rows.push(el('div', { cls: 'lsub', textContent: 'Lights' + (editing ? ' (drag the orbs in the view)' : ' (Edit 3D view shows draggable orbs)') }));
+  const amb = el('input', { type: 'range', min: 0, max: 300, value: Math.round(s3.hemi.intensity * 100), on: { input: e => { s3.hemi.intensity = e.target.value / 100; s3.dirty = true; kick(); } } });
+  const ambC = el('input', { type: 'color', value: '#' + s3.hemi.color.getHexString(), on: { input: e => { s3.hemi.color.set(e.target.value); s3.dirty = true; kick(); } } });
+  rows.push(el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Sky' }), ambC, amb]));
+  s3.lights.forEach((L, i) => {
+    const type = el('select', { on: { change: e => { L.type = e.target.value; buildLightObj(s3, L); s3.dirty = true; kick(); } } }, [['sun', 'Sun'], ['point', 'Point'], ['spot', 'Spot']].map(([v, t]) => el('option', { value: v, textContent: t })));
+    type.value = L.type;
+    const col = el('input', { type: 'color', value: L.color, on: { input: e => { L.color = e.target.value; L.obj.color.set(L.color); L.orb.material.color.set(L.color); s3.dirty = true; kick(); } } });
+    const inten = el('input', { type: 'range', min: 0, max: 800, value: Math.round(L.intensity * 100), on: { input: e => { L.intensity = e.target.value / 100; L.obj.intensity = L.intensity; s3.dirty = true; kick(); } } });
+    const del = el('button', { textContent: 'Remove', cls: 'bad', on: { click: () => { s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); s3.scene.remove(L.orb); L.orb.geometry.dispose(); L.orb.material.dispose(); s3.lights.splice(i, 1); s3.dirty = true; kick(); renderLayers(); } } });
+    rows.push(el('div', { cls: 'row' }, [type, col, inten, del]));
+  });
+  rows.push(el('div', { cls: 'row' }, [el('button', { textContent: '+ Light', on: { click: () => {
+    const { THREE } = T3, a = Math.random() * Math.PI * 2, r = s3.radius * 2.5;
+    makeLight3D(s3, 'point', '#ffffff', 1.5, s3.target.clone().add(new THREE.Vector3(Math.cos(a) * r, s3.radius * 1.5, Math.sin(a) * r)));
+    s3.dirty = true; kick(); renderLayers();
+  } } })]));
+  return rows;
+}
+$('bImport3d').onclick = () => $('file3d').click();
+$('file3d').onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) import3D(f); };
+
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, enter3DEdit, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
