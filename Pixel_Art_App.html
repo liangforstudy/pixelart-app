@@ -1820,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_18';
+const BUILD_VERSION = 'V2_8_19';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5922,7 +5922,7 @@ function rsOnPointerMove(e){
     RS.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(RS.pinch && RS.pinch.size && RS.pointers.size>=2){
         const [a,b]=[...RS.pointers.values()], r0=RS.pinch.r0;
-        const f=Math.hypot(b.x-a.x,b.y-a.y)/RS.pinch.d0;
+        const f=RS.pinch.d0/Math.max(1,Math.hypot(b.x-a.x,b.y-a.y));
         const big=Math.max(r0.w,r0.h), nb=Math.max(1,Math.min(2000,Math.round(big*f))), k=nb/big;
         const w=Math.max(1,Math.round(r0.w*k)), h=Math.max(1,Math.round(r0.h*k));
         RS.rect={x:Math.round(r0.x+(r0.w-w)/2), y:Math.round(r0.y+(r0.h-h)/2), w, h};
