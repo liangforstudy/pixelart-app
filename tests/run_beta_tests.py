@@ -684,6 +684,48 @@ async def test_map_animated_and_bake(pg):
       await B.applyExactRGBA(px, 'cie76-d65', true); return [Array.from(px), B.exactMapSnap('cie76-d65', true, 0, 64, 0), B.exactMapSnap('cie76-d65', true, 120, 33, 200)]; }""")
     check('bake matching is exact (same choice as the main app), transparent stays transparent', ex[0][:3] == ex[1] and ex[0][4:7] == ex[2] and ex[0][8:12] == [0, 0, 0, 0], ex)
 
+async def test_layers_side_by_side(pg):
+    await boot(pg, 'webgl2', 1000)
+    await pg.evaluate("() => localStorage.removeItem('pixelAppBeta.layersW')")
+    w0 = await pg.evaluate("() => document.querySelector('#stage canvas').width / devicePixelRatio")
+    await pg.evaluate('() => window.__beta.setLayersOpen(true)')
+    r = await pg.evaluate("() => { const p = document.getElementById('layers').getBoundingClientRect(), c = document.querySelector('#stage canvas').getBoundingClientRect(); return [p.left, p.width, c.right, c.width]; }")
+    check('opening Layers shrinks the canvas area so the drawer sits beside it, not on top', w0 == 1200 and r[2] <= r[0] and abs(r[3] - (1200 - r[1] - 16)) < 1, (w0, r))
+    await pg.evaluate("() => window.__beta.addPaintLayer('Ink')")
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 1; }")
+    await pg.mouse.move(300, 300); await pg.mouse.down(); await pg.mouse.move(301, 300); await pg.mouse.up()
+    hit = await pg.evaluate("() => { const t = window.__beta.doc.layers[1].levels[0].map.get(window.__beta.K(1, 1)); return t ? t.data[((300 - 256) * 256 + (300 - 256)) * 4 + 3] : -1; }")
+    check('with the drawer open, strokes still land exactly under the pointer', hit == 255, hit)
+    await pg.wait_for_timeout(350)
+    thumbs = await pg.evaluate("() => [...document.querySelectorAll('#layerList canvas.lthumb')].length")
+    check('every layer row has a thumbnail', thumbs == 2, thumbs)
+    edge = await pg.evaluate("() => { const r = document.getElementById('layersEdge').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+    await pg.mouse.move(*edge); await pg.mouse.down(); await pg.mouse.move(edge[0] - 120, edge[1], steps=6); await pg.mouse.up()
+    r2 = await pg.evaluate("() => [document.getElementById('layers').getBoundingClientRect().width, document.querySelector('#stage canvas').getBoundingClientRect().width, JSON.parse(localStorage.getItem('pixelAppBeta.layersW'))]")
+    check('dragging the drawer edge widens it, the canvas narrows to match, and the width is remembered', abs(r2[0] - (r[1] + 120)) < 2 and abs(r2[1] - (1200 - r2[0] - 16)) < 1 and abs(r2[2] - r2[0]) < 2, (r, r2))
+    edge = await pg.evaluate("() => { const r = document.getElementById('layersEdge').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+    await pg.mouse.move(*edge); await pg.mouse.down(); await pg.mouse.move(edge[0] + 500, edge[1], steps=6); await pg.mouse.up()
+    st = await pg.evaluate("() => [document.getElementById('layers').classList.contains('strip'), document.getElementById('layers').getBoundingClientRect().width, document.querySelectorAll('#layerList .tcell').length]")
+    check('dragging it narrow snaps to the 96 px thumbnail strip', st[0] and abs(st[1] - 96) < 1 and st[2] == 2, st)
+    await pg.evaluate("() => document.querySelectorAll('#layerList .tcell canvas')[1].click()")
+    act = await pg.evaluate("() => window.__beta.doc.active.name")
+    check('tapping a strip thumbnail selects that layer', act == 'Layer 1', act)
+    await pg.evaluate('() => { window.__beta.setLayersStrip(false); window.__beta.setLayersOpen(false); }')
+    w2 = await pg.evaluate("() => document.querySelector('#stage canvas').width / devicePixelRatio")
+    check('closing Layers gives the canvas the full width again', w2 == 1200, w2)
+
+async def test_layers_phone_default_strip(pg):
+    await pg.set_viewport_size({'width': 390, 'height': 844})
+    await boot(pg, 'webgl2', 1000)
+    await pg.evaluate("() => { localStorage.removeItem('pixelAppBeta.layersStrip'); }")
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    await pg.evaluate('() => window.__beta.setLayersOpen(true)')
+    r = await pg.evaluate("() => [document.getElementById('layers').classList.contains('strip'), document.querySelector('#stage canvas').getBoundingClientRect().width]")
+    await pg.evaluate('() => window.__beta.setLayersOpen(false)')
+    await pg.set_viewport_size({'width': 1200, 'height': 800})
+    check('on a phone-width screen the drawer opens as a strip, leaving most of the width for the canvas', r[0] and abs(r[1] - (390 - 96 - 16)) < 1, r)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -702,6 +744,8 @@ GROUPS = {
            ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move', 'test_3d_demo_and_picker']),
     'mapart3d': ('3D layer in Minecraft map colours (MAPART_DATA, mapartMetricFor + ported colour methods, getLut/buildLut, nearestMapColour, FS_TILE uP/uLut, applyLutRGBA, mainMapartMethod + storage event, bake with map colours).',
                  ['test_map_lut_accuracy', 'test_map_3d_live', 'test_map_follows_main_app', 'test_map_animated_and_bake']),
+    'layout': ('Side-by-side layers drawer (applySide, setLayersOpen, setLayersStrip, #layersEdge drag, layerThumb, renderStrip, resize from #stage rect).',
+               ['test_layers_side_by_side', 'test_layers_phone_default_strip']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
