@@ -726,6 +726,54 @@ async def test_layers_phone_default_strip(pg):
     await pg.set_viewport_size({'width': 1200, 'height': 800})
     check('on a phone-width screen the drawer opens as a strip, leaving most of the width for the canvas', r[0] and abs(r[1] - (390 - 96 - 16)) < 1, r)
 
+async def test_3d_orbit_button_and_orbs(pg):
+    await boot(pg, 'webgl2', 1000)
+    vis0 = await pg.evaluate("() => getComputedStyle(document.getElementById('b3d')).display")
+    await pg.evaluate("async () => { await window.__beta.demo3D(); }")
+    vis1 = await pg.evaluate("() => [getComputedStyle(document.getElementById('b3d')).display, document.getElementById('b3d').textContent]")
+    check('an Orbit 3D button appears on the top bar only when a 3D layer is selected', vis0 == 'none' and vis1[0] != 'none' and vis1[1] == 'Orbit 3D', (vis0, vis1))
+    await pg.click('#b3d')
+    st = await pg.evaluate("() => [!!window.__beta.edit3D, document.getElementById('orbitBar').classList.contains('show'), document.getElementById('b3d').textContent]")
+    check('tapping it enters orbit mode with the orbit bar (Done, Reset view, + Light)', st == [True, True, 'Done 3D'], st)
+    pts = await pg.evaluate("() => { const B = window.__beta, l = B.doc.active; return l.s3.lights.map(L => B.orbScreen(l, L)).map(p => p && [p[0] / devicePixelRatio, p[1] / devicePixelRatio]); }")
+    onscreen = [p for p in pts if p and 0 < p[0] < 1200 and 80 < p[1] < 650]
+    check('both default light orbs start on screen around the model', len(onscreen) == 2, pts)
+    cam0 = await pg.evaluate('() => window.__beta.doc.active.s3.camera.position.toArray()')
+    p0 = await pg.evaluate('() => window.__beta.doc.active.s3.lights[0].obj.position.toArray()')
+    x, y = onscreen[0]
+    await pg.mouse.move(x + 10, y + 8); await pg.mouse.down(); await pg.mouse.move(x - 50, y + 40, steps=6); await pg.mouse.up()
+    after = await pg.evaluate('() => [window.__beta.doc.active.s3.lights[0].obj.position.toArray(), window.__beta.doc.active.s3.camera.position.toArray()]')
+    check('pressing near an orb (within a fingertip) drags that light and leaves the camera alone', after[0] != p0 and after[1] == cam0, (p0, after))
+    await pg.mouse.move(600, 600); await pg.mouse.down(); await pg.mouse.move(680, 620, steps=6); await pg.mouse.up()
+    cam1 = await pg.evaluate('() => window.__beta.doc.active.s3.camera.position.toArray()')
+    check('dragging away from the orbs orbits the camera', cam1 != cam0, (cam0, cam1))
+    await pg.click('#orbitLight')
+    n = await pg.evaluate('() => window.__beta.doc.active.s3.lights.length')
+    await pg.click('#orbitReset')
+    cam2 = await pg.evaluate('() => window.__beta.doc.active.s3.camera.position.toArray()')
+    await pg.click('#orbitDone')
+    check('+ Light adds a light, Reset view puts the camera back, Done leaves orbit mode', n == 3 and all(abs(a - b) < 1e-6 for a, b in zip(cam2, cam0)) and not await pg.evaluate('() => !!window.__beta.edit3D'), (n, cam2, cam0))
+
+async def test_memory_probe(pg):
+    await boot(pg, 'webgl2', 512)
+    await pg.evaluate("() => { document.getElementById('probeHold').value = 96; window.__beta.probeStart(); }")
+    await pg.wait_for_function('!window.__beta.probe.running', timeout=10000)
+    st = await pg.evaluate("() => [window.__beta.probe.mb, JSON.parse(localStorage.getItem('pixelAppBeta.probe')).state, document.getElementById('probeOut').textContent]")
+    check('probe grows in 32 MB steps and holds at the chosen size', st[0] == 96 and st[1] == 'holding' and 'Holding 96 MB' in st[2], st)
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    out0 = await pg.evaluate("() => document.getElementById('probeOut').textContent")
+    check('a normal reload while holding is reported as leaving the page, not a crash', 'reloaded or left the page' in out0 and 'Suggested' not in out0, out0)
+    for state, words in (('holding', 'died while holding memory at 96 MB'), ('background', 'reloaded after you switched apps while holding memory at 96 MB'), ('running', 'died while the probe was growing at 96 MB')):
+        await pg.evaluate(f"() => localStorage.setItem('pixelAppBeta.probe', JSON.stringify({{ state: '{state}', mb: 96, other: 10, t: Date.now() }}))")
+        await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+        out = await pg.evaluate("() => [document.getElementById('probeOut').textContent, JSON.parse(localStorage.getItem('pixelAppBeta.probe')).state]")
+        check(f'after a {state} crash the next load reports it with a suggested undo budget', words in out[0] and 'Suggested undo budget' in out[0] and out[1] == 'idle', out)
+    await pg.evaluate("() => { document.getElementById('probeHold').value = 64; window.__beta.probeStart(); }")
+    await pg.wait_for_function('!window.__beta.probe.running', timeout=10000)
+    await pg.evaluate('() => window.__beta.probeStop()')
+    fin = await pg.evaluate("() => [window.__beta.probe.mb, window.__beta.probe.blocks.length, document.getElementById('probeOut').textContent]")
+    check('Stop and free releases the memory and records that it was still alive', fin[0] == 0 and fin[1] == 0 and 'Stopped by you, still alive at 64 MB' in fin[2], fin)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -741,11 +789,12 @@ GROUPS = {
     'reference': ('Reference + import (importImage, decodeImage, buildMipsChunked, drawRef, refMatrix, refCanvasToLocal, sampleAt/pickAt, Move tool gestures).',
                   ['test_import_reference', 'test_reference_tools', 'test_import_paint_and_canvas']),
     '3d': ('3D layer (loadThree, import3D, setup3D, render3D, draw3D, restoreAfterExternal, FS_TILE sRGB, uploadCanvas/drawRect, bake3D, enter3DEdit/exit3DEdit, orb drag, play3D/scrub3D, set3DLook, controls3D).',
-           ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move', 'test_3d_demo_and_picker']),
+           ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move', 'test_3d_demo_and_picker', 'test_3d_orbit_button_and_orbs']),
     'mapart3d': ('3D layer in Minecraft map colours (MAPART_DATA, mapartMetricFor + ported colour methods, getLut/buildLut, nearestMapColour, FS_TILE uP/uLut, applyLutRGBA, mainMapartMethod + storage event, bake with map colours).',
                  ['test_map_lut_accuracy', 'test_map_3d_live', 'test_map_follows_main_app', 'test_map_animated_and_bake']),
     'layout': ('Side-by-side layers drawer (applySide, setLayersOpen, setLayersStrip, #layersEdge drag, layerThumb, renderStrip, resize from #stage rect).',
                ['test_layers_side_by_side', 'test_layers_phone_default_strip']),
+    'memory': ('Memory probe (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking).', ['test_memory_probe']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
