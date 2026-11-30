@@ -64,3 +64,12 @@ Add an `async def test_something(pg):` function in `run_tests.py` that uses `che
 - Run the groups for the code you changed; run everything after changing shared code, and before pushing a new version.
 - **Feature deleted or changed on request:** the agent deletes or updates that feature's tests (and empty groups) itself, without asking again. It lists in its report which tests it removed or changed and why. A test failing in a feature nobody asked to change is a regression: fix the app, don't edit the test.
 - Run the tests before every commit; add a test with each new feature.
+
+## Tiled engine beta
+
+`beta/Pixel_Art_App.html` (the stage 1 tiled engine test build) has its own suite, grouped the same way:
+
+```
+python3 tests/run_beta_tests.py            # static, render, engine, input, stress
+python3 tests/run_beta_tests.py render     # one group
+```
