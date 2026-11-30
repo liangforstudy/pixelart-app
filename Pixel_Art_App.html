@@ -1820,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_15';
+const BUILD_VERSION = 'V2_8_16';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5790,6 +5790,14 @@ function rsKeepViewAfterNew(keep){
     const b=container.getBoundingClientRect();
     viewport.scrollLeft+= (b.left+b.width/2)-keep.cx;
     viewport.scrollTop+= (b.top+b.height/2)-keep.cy;
+    const a=container.getBoundingClientRect(), k=keep.s/scale;
+    if(Math.abs(k-1)<0.01 || !container.animate) return;
+    try { if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch(_){}
+    const rot=' rotate('+cameraRotation+'deg)';
+    container.animate([
+        { transform:'translate('+(keep.cx-(a.left+a.width/2))+'px,'+(keep.cy-(a.top+a.height/2))+'px)'+rot+' scale('+k+')' },
+        { transform:'translate(0px,0px)'+rot+' scale(1)' }
+    ], { duration:320, easing:'cubic-bezier(.32,.72,0,1)' });
 }
 function rsReset(){ RS.rect={x:0,y:0,w:gridW,h:gridH}; rsAfterRectChange(); }
 function rsToggleLock(){ RS.lock=!RS.lock; if(RS.lock) RS.ratio=RS.rect.w/RS.rect.h; rsAfterRectChange(); }
