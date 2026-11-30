@@ -55,7 +55,9 @@ def close(a, b, tol=6):
 async def test_static(pg):
     src = open(os.path.join(ROOT, 'beta', 'Pixel_Art_App.html'), encoding='utf-8').read()
     check('no alert/confirm/prompt dialogs', not any(w in src for w in ('alert(', 'confirm(', 'prompt(')))
-    check('own storage prefix only', "localStorage.getItem('pixelAppBeta." in src and src.count('localStorage.getItem(') == 1)
+    import re as _re
+    writes = _re.findall(r"localStorage\.(?:setItem|removeItem)\(([^,)]+)", src)
+    check('beta only writes its own storage keys (it may read the main app’s mapart setting)', writes and all("'pixelAppBeta." in w for w in writes) and 'localStorage.clear' not in src, writes)
     check('number inputs are 16px', 'input[type=number],input[type=text]{width:100px;min-height:44px;font-size:16px' in src)
 
 async def test_backends_available(pg):
@@ -612,6 +614,76 @@ async def test_3d_demo_and_picker(pg):
     bad = await pg.evaluate("async () => { const inp = document.getElementById('file3d'); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'notes.txt')); inp.files = dt.files; inp.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 100)); return [document.getElementById('toast').textContent, window.__beta.doc.layers.length]; }")
     check('picking a non-3D file shows a message instead of breaking', 'isn’t a GLB' in bad[0] and bad[1] == 2, bad)
 
+async def wait_lut(pg, method, stair):
+    await pg.evaluate(f"async () => {{ const lut = window.__beta.getLut('{method}', {'true' if stair else 'false'}); while (!lut.ready) await new Promise(r => setTimeout(r, 20)); }}")
+
+async def test_map_lut_accuracy(pg):
+    await boot(pg, 'webgl2', 256)
+    methods = await pg.evaluate('() => window.__beta.MAPART_COLOUR_METHODS.map(m => m.id)')
+    t0 = time.time()
+    for m in methods:
+        for stair in (False, True):
+            await wait_lut(pg, m, stair)
+            r = await pg.evaluate(f"""() => {{ const B = window.__beta, lut = B.getLut('{m}', {'true' if stair else 'false'}), pal = B.mapPalette({'true' if stair else 'false'});
+              let self = 0; for (const c of pal) {{ const o = B.lutLookup(lut, c[0], c[1], c[2]); if (lut.data[o] === c[0] && lut.data[o+1] === c[1] && lut.data[o+2] === c[2]) self++; }}
+              let seed = 7, agree = 0; const N = 600; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 255;
+              for (let i = 0; i < N; i++) {{ const r = rnd(), g = rnd(), b = rnd(), o = B.lutLookup(lut, r, g, b), e = B.exactMapSnap('{m}', {'true' if stair else 'false'}, r, g, b); if (lut.data[o] === e[0] && lut.data[o+1] === e[1] && lut.data[o+2] === e[2]) agree++; }}
+              let bins = 0; const lv = i => Math.round(i * 255 / 63);
+              for (let i = 0; i < 300; i++) {{ const r6 = rnd() >> 2, g6 = rnd() >> 2, b6 = rnd() >> 2, o = B.lutLookup(lut, lv(r6), lv(g6), lv(b6)), e = B.exactMapSnap('{m}', {'true' if stair else 'false'}, lv(r6), lv(g6), lv(b6)); if (lut.data[o] === e[0] && lut.data[o+1] === e[1] && lut.data[o+2] === e[2]) bins++; }}
+              return [self / pal.length, agree / N, bins / 300]; }}""")
+            check(f'map colours {m} {"staircase" if stair else "flat"}: palette colours map to themselves ({r[0]:.0%}) and random colours match the exact snap ({r[1]:.0%}), table exact at its grid points ({r[2]:.0%})', r[0] >= 0.97 and r[1] >= 0.9 and r[2] == 1, r)
+    print(f'      14 colour tables built in {fmt(time.time() - t0)} (headless desktop CPU)')
+
+async def test_map_3d_live(pg):
+    for b in ('webgl2', 'canvas2d'):
+        await boot(pg, b, 1000)
+        await add_box(pg, 0x808080, False)
+        await pg.evaluate("() => { const l = window.__beta.doc.active; l.s3.map = 'flat'; l.s3.mapMethod = 'euclidean'; l.s3.dirty = true; }")
+        await wait_lut(pg, 'euclidean', False)
+        c = await pg.evaluate(READ_PIXEL, [400, 400])
+        e = await pg.evaluate("() => window.__beta.exactMapSnap('euclidean', false, 128, 128, 128)")
+        check(f'{b}: grey box shows as the nearest flat map colour live', close(c, e, 2), (c, e))
+        await pg.evaluate("() => { const l = window.__beta.doc.active; l.s3.map = 'stair'; l.s3.dirty = true; }")
+        await wait_lut(pg, 'euclidean', True)
+        c2 = await pg.evaluate(READ_PIXEL, [400, 400])
+        e2 = await pg.evaluate("() => window.__beta.exactMapSnap('euclidean', true, 128, 128, 128)")
+        check(f'{b}: switching to staircase uses the 3-shade palette', close(c2, e2, 2), (c2, e2))
+        bg = await pg.evaluate(READ_PIXEL, [175, 175])
+        check(f'{b}: empty space around the model stays transparent with map colours on', bg[0] > 200, bg)
+
+async def test_map_follows_main_app(pg):
+    await boot(pg, 'webgl2', 1000)
+    await add_box(pg, 0x3070d0, False)
+    await pg.evaluate("() => { const l = window.__beta.doc.active; l.s3.map = 'stair'; l.s3.dirty = true; localStorage.setItem('pixelArtMapartPrefs', JSON.stringify({ method: 'hct', snapToasts: false })); }")
+    m1 = await pg.evaluate('() => window.__beta.mainMapartMethod()')
+    await pg.evaluate("() => window.dispatchEvent(new StorageEvent('storage', { key: 'pixelArtMapartPrefs' }))")
+    await wait_lut(pg, 'hct', True)
+    c = await pg.evaluate(READ_PIXEL, [400, 400])
+    e = await pg.evaluate("() => window.__beta.exactMapSnap('hct', true, 0x30, 0x70, 0xd0)")
+    check('“same as main app” picks up the main app’s Mapart colour matching (HCT here)', m1 == 'hct' and close(c, e, 2), (m1, c, e))
+    await pg.evaluate("() => localStorage.removeItem('pixelArtMapartPrefs')")
+
+async def test_map_animated_and_bake(pg):
+    await boot(pg, 'webgl2', 1000)
+    await pg.evaluate("async () => { const B = window.__beta; await B.demo3D(); const l = B.doc.active; l.s3.map = 'stair'; l.s3.mapMethod = 'mapartcraft'; l.s3.look = 'pixel'; l.s3.dirty = true; }")
+    await wait_lut(pg, 'mapartcraft', True)
+    await pg.evaluate('() => window.__beta.play3D(window.__beta.doc.active, true)')
+    await pg.wait_for_timeout(400)
+    ok = await pg.evaluate("""() => { const B = window.__beta; B.render(); const cv = document.querySelector('#stage canvas'), gl = cv.getContext('webgl2');
+      const W = 200, out = new Uint8Array(W * W * 4); gl.readPixels(300, cv.height - 500, W, W, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      const pal = new Set(B.mapPalette(true).map(c => c.join(','))); let model = 0, bad = 0;
+      for (let i = 0; i < out.length; i += 4) { const k = out[i] + ',' + out[i+1] + ',' + out[i+2]; if (out[i] > 215 && out[i+1] > 215 && out[i+2] > 215 && Math.abs(out[i]-out[i+1]) < 3) continue; if (out[i] >= 218 && out[i] <= 222 && out[i+1] >= 218) continue; model++; if (!pal.has(k)) bad++; }
+      return [model, bad, B.idle]; }""")
+    check('while the animation plays, every model pixel on screen is a staircase map colour', ok[0] > 200 and ok[1] <= ok[0] * 0.01 and ok[2] is False, ok)
+    await pg.evaluate('() => window.__beta.play3D(window.__beta.doc.active, false)')
+    r = await pg.evaluate("""async () => { const B = window.__beta, t = await B.bake3D(B.doc.layers[1]); const pal = new Set(B.mapPalette(true).map(c => c.join(','))); let n = 0, bad = 0, semi = 0;
+      for (const tt of t.levels[0].map.values()) for (let i = 0; i < tt.data.length; i += 4) { const a = tt.data[i+3]; if (!a) continue; if (a !== 255) semi++; n++; if (!pal.has(tt.data[i] + ',' + tt.data[i+1] + ',' + tt.data[i+2])) bad++; }
+      return [n, bad, semi]; }""")
+    check('baking with map colours on gives only map colours, fully opaque', r[0] > 1000 and r[1] == 0 and r[2] == 0, r)
+    ex = await pg.evaluate("""async () => { const B = window.__beta, l = B.doc.layers[1]; const px = new Uint8Array([0, 64, 0, 255, 120, 33, 200, 255, 10, 10, 10, 60]);
+      await B.applyExactRGBA(px, 'cie76-d65', true); return [Array.from(px), B.exactMapSnap('cie76-d65', true, 0, 64, 0), B.exactMapSnap('cie76-d65', true, 120, 33, 200)]; }""")
+    check('bake matching is exact (same choice as the main app), transparent stays transparent', ex[0][:3] == ex[1] and ex[0][4:7] == ex[2] and ex[0][8:12] == [0, 0, 0, 0], ex)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -628,6 +700,8 @@ GROUPS = {
                   ['test_import_reference', 'test_reference_tools', 'test_import_paint_and_canvas']),
     '3d': ('3D layer (loadThree, import3D, setup3D, render3D, draw3D, restoreAfterExternal, FS_TILE sRGB, uploadCanvas/drawRect, bake3D, enter3DEdit/exit3DEdit, orb drag, play3D/scrub3D, set3DLook, controls3D).',
            ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move', 'test_3d_demo_and_picker']),
+    'mapart3d': ('3D layer in Minecraft map colours (MAPART_DATA, mapartMetricFor + ported colour methods, getLut/buildLut, nearestMapColour, FS_TILE uP/uLut, applyLutRGBA, mainMapartMethod + storage event, bake with map colours).',
+                 ['test_map_lut_accuracy', 'test_map_3d_live', 'test_map_follows_main_app', 'test_map_animated_and_bake']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
