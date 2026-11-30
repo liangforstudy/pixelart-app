@@ -75,7 +75,7 @@ GROUPS = {
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
                  ['test_resize_prefs']),
     'new-canvas': ('New Canvas sheet (openNewCanvasModal, #newCanvasSizeBox, #newCanvasCreateBtn), startNewProjectFromGallery, the resize screen in "new" mode.',
-                   ['test_new_canvas_size_on_screen', 'test_new_canvas_discard', 'test_new_canvas_portrait_keeps_fields']),
+                   ['test_new_canvas_size_on_screen', 'test_new_canvas_pinch_resizes', 'test_new_canvas_discard', 'test_new_canvas_portrait_keeps_fields']),
     'mapart': ('Mapart profile: MAPART_DATA, mapartSnapColor/mapartSnapRGB/mapartLab, syncMapartPalette, toggleMapartStaircase, resolveMapartStaircaseOff, mapartConvertToFlat (pixelsMulti history), mapart import snapping, New Canvas size in maps, mapart save/load, reference layer MAPART COLOURS (ReferenceLayer.mapartMatched, MAPART_REF_SCALINGS, lanczosResizeImage, refreshMapartReferenceLayers, #refMapartMatchBtn, #refMapartScalingRow, #refMapartMethodSelect, mapartSnapRGBWith, #mapartProgressToast).',
                ['test_mapart_new_canvas_in_maps', 'test_resize_sheet_no_autoselect_outside_mapart', 'test_mapart_resize_sheet_in_maps', 'test_mapart_palette_locked', 'test_mapart_snap_matches_mapartcraft',
                 'test_mapart_staircase_toggle', 'test_mapart_staircase_off_convert_undo', 'test_mapart_save_load_and_leave',
@@ -1282,6 +1282,24 @@ async def test_new_canvas_size_on_screen(pg):
     w = await pg.evaluate("() => window.__rsC")
     check('new canvas: canvas stays where the rectangle was', abs(c[0]-w[0]) < 3 and abs(c[1]-w[1]) < 3, (c, w))
     check('new canvas: editor is showing', await pg.evaluate("() => document.getElementById('pixel-canvas-screen').style.display !== 'none'") and not await pg.evaluate(SCREEN_OPEN))
+
+async def test_new_canvas_pinch_resizes(pg):
+    await open_new_canvas_sheet(pg)
+    await pg.locator('#newCanvasCreateBtn').click(); await pg.wait_for_timeout(400)
+    await pg.evaluate("() => { RS.rect = {x:0, y:0, w:32, h:16}; rsAfterRectChange(); }")
+    s0 = await pg.evaluate("() => RS.view.s")
+    c = await pg.evaluate("() => { const b=document.getElementById('rsCanvas').getBoundingClientRect(); return [b.left+b.width/2, b.top+b.height/2]; }")
+    t = await touch_session(pg)
+    await t('touchStart', [(c[0]-40, c[1]), (c[0]+40, c[1])]); await pg.wait_for_timeout(30)
+    for i in range(1, 6):
+        await t('touchMove', [(c[0]-40-8*i, c[1]), (c[0]+40+8*i, c[1])]); await pg.wait_for_timeout(20)
+    mid = await pg.evaluate("() => [RS.rect.w, RS.rect.h, RS.view.s]")
+    check('new canvas pinch: doubles the size, keeps 2:1', mid[0] == 64 and mid[1] == 32, mid)
+    check('new canvas pinch: does not zoom the view mid-pinch', mid[2] == s0, mid)
+    await t('touchEnd', []); await pg.wait_for_timeout(80)
+    check('new canvas pinch: size shown in the info bar', '64' in await pg.locator('#rsSize, #rsDetail').first.inner_text() or '64' in await pg.evaluate("() => document.getElementById('resizeScreen').innerText"))
+    await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(500)
+    check('new canvas pinch: confirm makes 64 x 32', await pg.evaluate("() => gridW === 64 && gridH === 32"))
 
 async def test_new_canvas_discard(pg):
     await open_new_canvas_sheet(pg)
