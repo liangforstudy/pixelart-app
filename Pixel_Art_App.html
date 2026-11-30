@@ -1820,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_17';
+const BUILD_VERSION = 'V2_8_18';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5814,15 +5814,6 @@ function rsFit(){
     const s=Math.max(0.05, Math.min(RS.cssW/(gridW*1.7), RS.cssH/(gridH*1.7)));
     RS.view={s, ox:(RS.cssW-gridW*s)/2, oy:(RS.cssH-gridH*s)/2};
 }
-function rsFitRectIfOffscreen(){
-    const r=RS.rect, v=RS.view, m=24;
-    const x0=v.ox+r.x*v.s, y0=v.oy+r.y*v.s, x1=x0+r.w*v.s, y1=y0+r.h*v.s;
-    const tooSmall=r.w*v.s<40 && r.h*v.s<40;
-    if(x0>=m && y0>=m && x1<=RS.cssW-m && y1<=RS.cssH-m && !tooSmall){ rsAfterRectChange(); return; }
-    const s=Math.max(0.05, Math.min(64, RS.cssW/(r.w*1.4), RS.cssH/(r.h*1.4)));
-    RS.view={s, ox:(RS.cssW-r.w*s)/2-r.x*s, oy:(RS.cssH-r.h*s)/2-r.y*s};
-    rsAfterRectChange();
-}
 const rsToScreen=(gx,gy)=>[RS.view.ox+gx*RS.view.s, RS.view.oy+gy*RS.view.s];
 function rsClientToLocal(cx,cy){ const b=document.getElementById('rsCanvas').getBoundingClientRect(); return [cx-b.left, cy-b.top]; }
 
@@ -5915,7 +5906,7 @@ function rsOnPointerDown(e){
         // doing so a stray touch never leaves a half-dragged rectangle.
         if(RS.drag){ RS.rect=RS.drag.r0; RS.drag=null; }
         const [a,b]=[...RS.pointers.values()], [mx,my]=rsClientToLocal((a.x+b.x)/2,(a.y+b.y)/2);
-        RS.pinch={ d0:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)), s0:RS.view.s, wx:(mx-RS.view.ox)/RS.view.s, wy:(my-RS.view.oy)/RS.view.s, r0:{...RS.rect}, size:RS.returnTo==='new' };
+        RS.pinch={ d0:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y)), s0:RS.view.s, wx:(mx-RS.view.ox)/RS.view.s, wy:(my-RS.view.oy)/RS.view.s, r0:{...RS.rect}, vox:RS.view.ox, voy:RS.view.oy, size:RS.returnTo==='new' };
         rsAfterRectChange(); return;
     }
     if(RS.pointers.size>2 || RS.pinch) return;
@@ -5935,6 +5926,9 @@ function rsOnPointerMove(e){
         const big=Math.max(r0.w,r0.h), nb=Math.max(1,Math.min(2000,Math.round(big*f))), k=nb/big;
         const w=Math.max(1,Math.round(r0.w*k)), h=Math.max(1,Math.round(r0.h*k));
         RS.rect={x:Math.round(r0.x+(r0.w-w)/2), y:Math.round(r0.y+(r0.h-h)/2), w, h};
+        const p=RS.pinch, ns=p.s0*Math.max(r0.w,r0.h)/Math.max(w,h);
+        const cx=p.vox+(r0.x+r0.w/2)*p.s0, cy=p.voy+(r0.y+r0.h/2)*p.s0, nr=RS.rect;
+        RS.view={s:ns, ox:cx-(nr.x+nr.w/2)*ns, oy:cy-(nr.y+nr.h/2)*ns};
         rsAfterRectChange(); return;
     }
     if(RS.pinch && RS.pointers.size>=2){
@@ -5952,7 +5946,7 @@ function rsOnPointerMove(e){
 }
 function rsOnPointerUp(e){
     RS.pointers.delete(e.pointerId);
-    if(RS.pinch){ if(RS.pointers.size===0){ const sz=RS.pinch.size; RS.pinch=null; if(sz) rsFitRectIfOffscreen(); } return; }
+    if(RS.pinch){ if(RS.pointers.size===0) RS.pinch=null; return; }
     if(RS.drag){ RS.drag=null; rsAfterRectChange(); }
 }
 function rsOnPointerCancel(e){
