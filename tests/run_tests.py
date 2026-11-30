@@ -1271,9 +1271,14 @@ async def test_new_canvas_size_on_screen(pg):
     check('new canvas: info says "new canvas"', 'new canvas' in await pg.locator('#rsDetail').inner_text())
     await rs_drag(pg, (32, 32), (48.2, 24.2))
     check('new canvas: corner drag sets 48 x 24', await pg.evaluate(RECT) == [0, 0, 48, 24], await pg.evaluate(RECT))
+    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.length - 1; scale = ZOOM_STEPS[zoomIndex]; const b=document.getElementById('rsCanvas').getBoundingClientRect(), r=RS.rect; window.__rsS = RS.view.s; window.__rsC = [b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s]; }")
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(400)
     check('new canvas: confirm makes a 48 x 24 canvas in one tap', await pg.evaluate("() => gridW === 48 && gridH === 24 && activeLayer().gridW === 48"))
     check('new canvas: no undo entry for choosing the size', await pg.evaluate("() => undoStack.length === 0"))
+    check('new canvas: zoom matches the resize screen, not the last project', await pg.evaluate("() => { let b=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/window.__rsS))<Math.abs(Math.log(ZOOM_STEPS[b]/window.__rsS))) b=i; }); return zoomIndex===b; }"))
+    c = await pg.evaluate("() => { const b=container.getBoundingClientRect(); return [b.left+b.width/2, b.top+b.height/2]; }")
+    w = await pg.evaluate("() => window.__rsC")
+    check('new canvas: canvas stays where the rectangle was', abs(c[0]-w[0]) < 3 and abs(c[1]-w[1]) < 3, (c, w))
     check('new canvas: editor is showing', await pg.evaluate("() => document.getElementById('pixel-canvas-screen').style.display !== 'none'") and not await pg.evaluate(SCREEN_OPEN))
 
 async def test_new_canvas_discard(pg):

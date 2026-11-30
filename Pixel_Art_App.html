@@ -1820,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_14';
+const BUILD_VERSION = 'V2_8_15';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5769,8 +5769,11 @@ function rsCroppedPixelCount(){
 function rsConfirm(){
     const btn=document.getElementById('rsConfirmBtn'), r=RS.rect;
     const doIt=()=>{
-        const back=RS.returnTo; exitResizeScreen();
-        if(back==='new'){ startNewProjectFromGallery(r.w,r.h); return; } // built at the right size: right layer type, no undo entry
+        const back=RS.returnTo;
+        let keep=null;
+        if(back==='new'){ const b=document.getElementById('rsCanvas').getBoundingClientRect(); keep={s:RS.view.s, cx:b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, cy:b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s}; }
+        exitResizeScreen();
+        if(back==='new'){ startNewProjectFromGallery(r.w,r.h); rsKeepViewAfterNew(keep); return; } // built at the right size: right layer type, no undo entry
         const changed=applyCanvasResizeOffset(r.w,r.h,-r.x,-r.y);
         if(back==='gallery') goToMainMenu();               // saves + refreshes the thumbnail
         else if(changed) showAppToast(`Canvas is now ${gridW} × ${gridH}`, 2500);
@@ -5778,6 +5781,15 @@ function rsConfirm(){
     const lost=rsCroppedPixelCount();
     if(lost>0) elementTapTwiceConfirm(btn,'✅ CONFIRM',`⚠️ CROPS ${lost.toLocaleString()} PX · TAP AGAIN`,doIt);
     else doIt();
+}
+function rsKeepViewAfterNew(keep){
+    if(!keep) return;
+    let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/keep.s))<Math.abs(Math.log(ZOOM_STEPS[best]/keep.s))) best=i; });
+    zoomIndex=best; scale=ZOOM_STEPS[best];
+    resetCameraPanZoom(); layoutAll();
+    const b=container.getBoundingClientRect();
+    viewport.scrollLeft+= (b.left+b.width/2)-keep.cx;
+    viewport.scrollTop+= (b.top+b.height/2)-keep.cy;
 }
 function rsReset(){ RS.rect={x:0,y:0,w:gridW,h:gridH}; rsAfterRectChange(); }
 function rsToggleLock(){ RS.lock=!RS.lock; if(RS.lock) RS.ratio=RS.rect.w/RS.rect.h; rsAfterRectChange(); }
