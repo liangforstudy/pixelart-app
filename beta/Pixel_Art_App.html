@@ -106,7 +106,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 2';
+const BUILD = 'tiled-engine beta 3';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const $ = id => document.getElementById(id);
 const store = {
@@ -193,18 +193,26 @@ function tilePixels(t) {
 }
 function tileBytes(t) { return t.data ? TB : (t.q[0] ? QB : 0) + (t.q[1] ? QB : 0) + (t.q[2] ? QB : 0) + (t.q[3] ? QB : 0); }
 
-function flushMips(upto) {
+function flushMips(upto, budgetMs) {
   upto = Math.min(upto, doc.maxL);
+  const end = budgetMs ? performance.now() + budgetMs : Infinity;
+  let left = false;
   for (let L = 1; L <= upto; L++) {
     const below = doc.dirty[L - 1];
     if (!below.size) continue;
     const parents = new Set();
     for (const k of below) parents.add(K(KX(k) >> 1, KY(k) >> 1));
-    below.clear();
-    for (const p of parents) { buildMip(L, KX(p), KY(p)); doc.dirty[L].add(p); }
+    for (const p of parents) {
+      if (performance.now() > end) { left = true; break; }
+      const px = KX(p), py = KY(p);
+      buildMip(L, px, py); doc.dirty[L].add(p);
+      below.delete(K(2 * px, 2 * py)); below.delete(K(2 * px + 1, 2 * py)); below.delete(K(2 * px, 2 * py + 1)); below.delete(K(2 * px + 1, 2 * py + 1));
+    }
+    if (left) break;
   }
-  if (upto === doc.maxL) doc.dirty[doc.maxL].clear();
+  if (!left && upto === doc.maxL) doc.dirty[doc.maxL].clear();
   kick();
+  return left;
 }
 
 let undoStack = [], redoStack = [], undoBytes = 0, rec = null;
@@ -236,10 +244,9 @@ const brush = { mode: store.get('mode', 'pixel'), size: store.get('size', 4), co
 let rgb = hexRgb(brush.color);
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 
-function stampPixel(ix, iy) {
-  const n = Math.max(1, Math.round(brush.size)), x0 = ix - ((n - 1) >> 1), y0 = iy - ((n - 1) >> 1);
+function fillRect(x0, y0, x1, y1) {
   const r = rgb[0], g = rgb[1], b = rgb[2], er = brush.erase;
-  forEachTileRect(x0, y0, x0 + n, y0 + n, (d, lx0, ly0, lx1, ly1) => {
+  forEachTileRect(x0, y0, x1, y1, (d, lx0, ly0, lx1, ly1) => {
     for (let y = ly0; y < ly1; y++) {
       let i = (y * T + lx0) * 4;
       for (let x = lx0; x < lx1; x++, i += 4) {
@@ -248,6 +255,16 @@ function stampPixel(ix, iy) {
       }
     }
   });
+}
+function pixN() { return Math.max(1, Math.round(brush.size)); }
+function stampPixel(ix, iy) {
+  const n = pixN(), x0 = ix - ((n - 1) >> 1), y0 = iy - ((n - 1) >> 1);
+  fillRect(x0, y0, x0 + n, y0 + n);
+}
+function stampPixelEdge(ix, iy, mx, my) {
+  const n = pixN(), x0 = ix - ((n - 1) >> 1), y0 = iy - ((n - 1) >> 1);
+  if (mx) { const c = mx > 0 ? x0 + n - 1 : x0; fillRect(c, y0, c + 1, y0 + n); }
+  if (my) { const r = my > 0 ? y0 + n - 1 : y0; fillRect(x0, r, x0 + n, r + 1); }
 }
 
 function stampSoft(cx, cy, rad) {
@@ -293,9 +310,10 @@ function dab(ix, iy, p, first) {
     let err = dx + dy;
     while (x0 !== px || y0 !== py) {
       const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; x0 += sx; }
-      if (e2 <= dx) { err += dx; y0 += sy; }
-      stampPixel(x0, y0);
+      let mx = 0, my = 0;
+      if (e2 >= dy) { err += dy; x0 += sx; mx = sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; my = sy; }
+      stampPixelEdge(x0, y0, mx, my);
     }
     stroke.lastPix = [px, py];
     return;
@@ -316,27 +334,63 @@ function dab(ix, iy, p, first) {
 function strokeMove(ix, iy, p) {
   dab(ix, iy, p, false);
 }
+function compact(r) {
+  const m = doc.levels[0].map, out = { tiles: new Map(), bytes: 0 };
+  for (const [kk, before] of r.tiles) {
+    if (before === null || before.nul) { out.tiles.set(kk, { nul: true }); continue; }
+    if (before.p) { out.tiles.set(kk, before); out.bytes += before.p.length; continue; }
+    const cur = m.get(kk);
+    if (!cur) { out.tiles.set(kk, { x: 0, y: 0, w: T, h: T, p: before }); out.bytes += TB; continue; }
+    const a = new Uint32Array(before.buffer), b = new Uint32Array(cur.data.buffer, cur.data.byteOffset, T * T);
+    let x0 = T, y0 = T, x1 = -1, y1 = -1;
+    for (let y = 0; y < T; y++) {
+      const o = y * T;
+      for (let x = 0; x < T; x++) if (a[o + x] !== b[o + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+    }
+    if (x1 < 0) continue;
+    const e = { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    e.p = cut(before, e);
+    out.tiles.set(kk, e); out.bytes += e.p.length;
+  }
+  return out;
+}
+function cut(d, e) {
+  const p = new Uint8ClampedArray(e.w * e.h * 4);
+  for (let y = 0; y < e.h; y++) p.set(d.subarray(((e.y + y) * T + e.x) * 4, ((e.y + y) * T + e.x + e.w) * 4), y * e.w * 4);
+  return p;
+}
+function paste(d, e) {
+  for (let y = 0; y < e.h; y++) d.set(e.p.subarray(y * e.w * 4, (y + 1) * e.w * 4), ((e.y + y) * T + e.x) * 4);
+}
 function strokeEnd() {
   if (!stroke.active) return;
   stroke.active = false;
-  if (rec && rec.tiles.size) pushUndo(rec);
+  if (rec && rec.tiles.size) { const c = compact(rec); if (c.tiles.size) pushUndo(c); }
   rec = null;
   flushMips(doc.maxL);
 }
 function strokeCancel() {
   if (!stroke.active) return;
   stroke.active = false;
-  if (rec) restoreRecord(rec);
+  if (rec) restoreRecord(compact(rec));
   rec = null;
   flushMips(doc.maxL);
 }
 function restoreRecord(r) {
   const m = doc.levels[0].map, back = { tiles: new Map(), bytes: 0 };
-  for (const [kk, before] of r.tiles) {
+  for (const [kk, e] of r.tiles) {
     const cur = m.get(kk);
-    back.tiles.set(kk, cur ? cur.data.slice() : null); if (cur) back.bytes += TB;
-    if (before) { if (cur) { cur.data.set(before); cur.ver++; } else m.set(kk, { data: before.slice(), ver: 1 }); }
-    else m.delete(kk);
+    if (e.nul) {
+      if (cur) { back.tiles.set(kk, { x: 0, y: 0, w: T, h: T, p: cur.data }); back.bytes += TB; m.delete(kk); }
+      else back.tiles.set(kk, { nul: true });
+    } else if (!cur) {
+      const t = { data: new Uint8ClampedArray(TB), ver: 1 }; paste(t.data, e); m.set(kk, t);
+      back.tiles.set(kk, { nul: true });
+    } else {
+      const b = { x: e.x, y: e.y, w: e.w, h: e.h }; b.p = cut(cur.data, b);
+      back.tiles.set(kk, b); back.bytes += b.p.length;
+      paste(cur.data, e); cur.ver++;
+    }
     doc.dirty[0].add(kk);
   }
   return back;
@@ -576,7 +630,7 @@ function render() {
   const tx1 = Math.min(lv.tw - 1, Math.floor(ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(iyb / S));
   let n = 0;
   fallbacks = 0; blanks = 0;
-  if (L > 0 && doc.dirty[0].size) flushMips(L);
+  if (L > 0 && (doc.dirty[0].size || doc.dirty[L - 1].size)) flushMips(L, stroke.active ? 4 : 0);
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
     const kk = K(tx, ty), t = lv.map.get(kk);
     if (!t) continue;
