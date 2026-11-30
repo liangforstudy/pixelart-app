@@ -59,7 +59,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 <div id="stage"></div>
 <canvas id="overlay"></canvas>
 <input type="file" id="file" accept="image/*" style="display:none">
-<input type="file" id="file3d" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" style="display:none">
+<input type="file" id="file3d" style="display:none">
 <div id="orbitPad"></div>
 <div id="orbitBar" class="glass"><span class="note">Orbiting the 3D view · drag an orb to move a light</span><button id="orbitDone" class="on">Done</button></div>
 
@@ -98,6 +98,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <button id="bAddLayer">+ Paint layer</button>
     <button id="bImport">Import image</button>
     <button id="bImport3d">Import 3D (GLB)</button>
+    <button id="bDemo3d">3D demo model</button>
   </div>
 </div>
 
@@ -157,7 +158,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 7';
+const BUILD = 'tiled-engine beta 7.1';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -1842,12 +1843,46 @@ function controls3D(l) {
   return rows;
 }
 $('bImport3d').onclick = () => $('file3d').click();
-$('file3d').onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) import3D(f); };
+$('file3d').onchange = async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const head = new Uint8Array(await f.slice(0, 4).arrayBuffer()), magic = String.fromCharCode(...head);
+  if (magic !== 'glTF' && !/\.gltf$/i.test(f.name)) { toast('“' + f.name + '” isn’t a GLB/glTF 3D file', true); return; }
+  import3D(f);
+};
+$('bDemo3d').onclick = () => demo3D();
+function demoScene() {
+  const { THREE } = T3, scene = new THREE.Scene();
+  const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1, 0.35, 200, 28), new THREE.MeshStandardMaterial({ color: 0xe8a0c0, roughness: 0.45, metalness: 0.1 }));
+  knot.name = 'knot'; knot.position.y = 0.3; scene.add(knot);
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 4), new THREE.MeshStandardMaterial({ color: 0x8899aa, roughness: 0.8 }));
+  floor.name = 'floor'; floor.position.y = -1.5; scene.add(floor);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.35, 32, 20), new THREE.MeshStandardMaterial({ color: 0x5ad1a0, roughness: 0.3 }));
+  ball.name = 'ball'; ball.position.set(1.4, -1.05, 1.2); scene.add(ball);
+  const q = (deg) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deg * Math.PI / 180).toArray();
+  const spin = new THREE.AnimationClip('spin', 4, [new THREE.QuaternionKeyframeTrack('knot.quaternion', [0, 1, 2, 3, 4], [...q(0), ...q(90), ...q(180), ...q(270), ...q(360)])]);
+  const bounce = new THREE.AnimationClip('bounce', 1.2, [new THREE.VectorKeyframeTrack('ball.position', [0, 0.6, 1.2], [1.4, -1.05, 1.2, 1.4, 0.4, 1.2, 1.4, -1.05, 1.2])]);
+  return { scene, animations: [spin, bounce] };
+}
+async function demo3D() {
+  try { busy('Loading three.js…'); await nextFrame(); await loadThree(); }
+  catch (e) { busy(''); toast(e.message, true); return null; }
+  const size = Math.max(64, Math.round(Math.min(doc.w, doc.h) * 0.6));
+  const l = makeLayer('3d', '3D demo', size, size);
+  l.tf = { cx: doc.w / 2, cy: doc.h / 2, s: 1, r: 0 };
+  setup3D(l, demoScene());
+  const i = doc.layers.findIndex(x => x.id === doc.activeId);
+  doc.layers.splice(i + 1, 0, l); doc.activeId = l.id;
+  for (const x of doc.layers) x.pv++;
+  busy(''); kick(); renderLayers();
+  toast('3D demo ready · 2 animations');
+  return l;
+}
 
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, enter3DEdit, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, demo3D, enter3DEdit, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];

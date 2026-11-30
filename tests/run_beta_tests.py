@@ -603,6 +603,15 @@ async def test_3d_pixel_look_and_move(pg):
     tf = await pg.evaluate('() => [window.__beta.doc.active.tf.cx, window.__beta.doc.active.tf.cy]')
     check('Move drags the 3D layer on the canvas', abs(tf[0] - 600) < 1 and abs(tf[1] - 550) < 1, tf)
 
+async def test_3d_demo_and_picker(pg):
+    await boot(pg, 'webgl2', 1000)
+    r = await pg.evaluate("async () => { const l = await window.__beta.demo3D(); return l ? [l.kind, l.s3.clips.map(c => c.name)] : null; }")
+    check('3D demo model loads with its spin and bounce animations', r == ['3d', ['spin', 'bounce']], r)
+    acc = await pg.evaluate("() => document.getElementById('file3d').getAttribute('accept')")
+    check('3D file picker has no type filter (iOS greys out .glb otherwise)', acc is None, acc)
+    bad = await pg.evaluate("async () => { const inp = document.getElementById('file3d'); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'notes.txt')); inp.files = dt.files; inp.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 100)); return [document.getElementById('toast').textContent, window.__beta.doc.layers.length]; }")
+    check('picking a non-3D file shows a message instead of breaking', 'isn’t a GLB' in bad[0] and bad[1] == 2, bad)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -618,7 +627,7 @@ GROUPS = {
     'reference': ('Reference + import (importImage, decodeImage, buildMipsChunked, drawRef, refMatrix, refCanvasToLocal, sampleAt/pickAt, Move tool gestures).',
                   ['test_import_reference', 'test_reference_tools', 'test_import_paint_and_canvas']),
     '3d': ('3D layer (loadThree, import3D, setup3D, render3D, draw3D, restoreAfterExternal, FS_TILE sRGB, uploadCanvas/drawRect, bake3D, enter3DEdit/exit3DEdit, orb drag, play3D/scrub3D, set3DLook, controls3D).',
-           ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move']),
+           ['test_3d_offline_message', 'test_3d_import_and_colour', 'test_3d_state_restored', 'test_3d_animation_and_idle', 'test_3d_bake', 'test_3d_edit_orbit_and_orb', 'test_3d_pixel_look_and_move', 'test_3d_demo_and_picker']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
