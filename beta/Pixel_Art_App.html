@@ -158,7 +158,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 7.1';
+const BUILD = 'tiled-engine beta 7.2';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -592,7 +592,7 @@ const BLEND_LABEL = { normal: 'Normal', multiply: 'Multiply', screen: 'Screen', 
 const C2D_OP = { normal: 'source-over', multiply: 'multiply', screen: 'screen', add: 'lighter', overlay: 'overlay' };
 
 const VS = 'attribute vec2 p;uniform vec4 uR;uniform vec4 uT;uniform vec3 uMa;uniform vec3 uMb;uniform vec2 uS;uniform float uF;varying vec2 v;void main(){vec2 q=uR.xy+p*uR.zw;vec2 s=vec2(dot(uMa,vec3(q,1.0)),dot(uMb,vec3(q,1.0)));if(uF>0.5)s.x=uS.x-s.x;v=uT.xy+p*uT.zw;gl_Position=vec4(s.x/uS.x*2.0-1.0,1.0-s.y/uS.y*2.0,0.0,1.0);}';
-const FS_TILE = 'precision mediump float;uniform sampler2D t;uniform float uO;uniform float uL;varying vec2 v;void main(){vec4 c=texture2D(t,v);if(uL>0.5){vec3 l=c.a>0.0?c.rgb/c.a:vec3(0.0);vec3 g=mix(l*12.92,1.055*pow(l,vec3(1.0/2.4))-0.055,step(0.0031308,l));c=vec4(g*c.a,c.a);}gl_FragColor=c*uO;}';
+const FS_TILE = 'precision mediump float;uniform sampler2D t;uniform sampler2D uLut;uniform float uO;uniform float uL;uniform float uP;varying vec2 v;void main(){vec4 c=texture2D(t,v);if(uL>0.5){vec3 l=c.a>0.0?c.rgb/c.a:vec3(0.0);vec3 g=mix(l*12.92,1.055*pow(l,vec3(1.0/2.4))-0.055,step(0.0031308,l));c=vec4(g*c.a,c.a);}if(uP>0.5){if(c.a<0.5){gl_FragColor=vec4(0.0);return;}vec3 q=floor(clamp(c.rgb/c.a,0.0,1.0)*63.0+0.5);vec2 uv=(vec2(mod(q.b,8.0),floor(q.b/8.0))*64.0+q.rg+0.5)/512.0;c=vec4(texture2D(uLut,uv).rgb,1.0);}gl_FragColor=c*uO;}';
 const FS_BG = 'precision mediump float;uniform float uC;void main(){vec2 c=floor(gl_FragCoord.xy/uC);float k=mod(c.x+c.y,2.0);gl_FragColor=vec4(vec3(mix(0.86,1.0,k)),1.0);}';
 const VS_C = 'attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
 const FS_COMP = '#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nuniform sampler2D uD;uniform sampler2D uSrc;uniform float uO;uniform float uM;varying vec2 v;' +
@@ -621,8 +621,8 @@ function makeGL(kind, canvas) {
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
     const o = { p }; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o;
   };
-  const U = ['uR', 'uT', 'uMa', 'uMb', 'uS', 'uF', 'uO', 'uC', 'uL'];
-  let pTile, pBg, pComp, tex, comps, scratchFB, quadBuf, lost = false;
+  const U = ['uR', 'uT', 'uMa', 'uMb', 'uS', 'uF', 'uO', 'uC', 'uL', 'uP', 'uLut', 't'];
+  let pTile, pBg, pComp, tex, comps, scratchFB, quadBuf, luts, lost = false;
   const MAXTEX = 256, MAXCOMP = 160, UPLOADS_PER_FRAME = 24;
   function makeTarget() {
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
@@ -637,6 +637,7 @@ function makeGL(kind, canvas) {
   function init() {
     pTile = prog(VS, FS_TILE, U); pBg = prog(VS, FS_BG, U); pComp = prog(VS_C, FS_COMP, ['uD', 'uSrc', 'uO', 'uM']);
     gl.useProgram(pComp.p); gl.uniform1i(pComp.uD, 0); gl.uniform1i(pComp.uSrc, 1);
+    gl.useProgram(pTile.p); gl.uniform1i(pTile.t, 0); gl.uniform1i(pTile.uLut, 1); luts = new Map();
     tex = new Map(); comps = new Map();
     const b = gl.createBuffer(); quadBuf = b; gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -657,7 +658,7 @@ function makeGL(kind, canvas) {
   function screenState() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.activeTexture(gl.TEXTURE0); gl.useProgram(pTile.p); gl.enable(gl.BLEND);
-    gl.uniform2f(pTile.uS, W, H); gl.uniform1f(pTile.uF, cam.flip ? 1 : 0); gl.uniform1f(pTile.uL, 0);
+    gl.uniform2f(pTile.uS, W, H); gl.uniform1f(pTile.uF, cam.flip ? 1 : 0); gl.uniform1f(pTile.uL, 0); gl.uniform1f(pTile.uP, 0);
   }
   const api = {
     name: kind === 'webgl2' ? 'WebGL2' : 'WebGL1',
@@ -770,8 +771,20 @@ function makeGL(kind, canvas) {
       gl.uniform4f(pTile.uR, x, y, w, h);
       if (e.flipV) gl.uniform4f(pTile.uT, 0, 1, 1, -1); else gl.uniform4f(pTile.uT, 0, 0, 1, 1);
       gl.uniform3f(pTile.uMa, m[0], m[1], m[2]); gl.uniform3f(pTile.uMb, m[3], m[4], m[5]); gl.uniform1f(pTile.uO, op); gl.uniform1f(pTile.uL, e.srgb ? 1 : 0);
+      if (e.lut) {
+        let lt = luts.get(e.lut);
+        if (!lt) {
+          lt = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, lt);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, e.lut.data);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          luts.set(e.lut, lt);
+        }
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, lt); gl.activeTexture(gl.TEXTURE0);
+        gl.uniform1f(pTile.uP, 1);
+      }
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.uniform1f(pTile.uL, 0);
+      gl.uniform1f(pTile.uL, 0); gl.uniform1f(pTile.uP, 0);
     },
     fresh(e) { return e.fresh === frameNo; },
     end() {}
@@ -1492,6 +1505,221 @@ function paintTestTile(l, tx, ty) {
 }
 
 
+const MAPART_DATA = [[0,"597D27","6D9930","7FB238",[["Grass Block",1,1],["Slime Block",3,3]]],[1,"AEA473","D5C98C","F7E9A3",[["Sand",1,1],["Sandstone",1,1],["Sandstone Slab",1,1],["Birch Log (vertical)",1,1],["Birch Planks",1,1],["Birch Slab",1,1],["Birch Pressure Plate",1,1],["Glowstone",3,3],["End Stone",3,3],["End Stone Bricks",3,3],["End Stone Brick Slab",3,3],["Bone Block",3,3],["Ochre Froglight",4,4],["Birch Shelf",2,2]]],[2,"8C8C8C","ABABAB","C7C7C7",[["Cobweb",3,3],["Mushroom Stem",3,3],["White Candle",1,1]]],[3,"B40000","DC0000","FF0000",[["TNT",3,3],["Block of Redstone",4,2],["Fire",0,0],["Lava",0,0]]],[4,"7070B4","8A8ADC","A0A0FF",[["Ice",2,2],["Packed Ice",3,3],["Blue Ice",4,4]]],[5,"757575","909090","A7A7A7",[["Block of Iron",4,2],["Heavy Weighted Pressure Plate",4,2],["Iron Trapdoor",4,2],["Brewing Stand",3,3],["Grindstone",2,2],["Pale Oak Leaves",3,3],["Waxed Copper Lantern",4,2],["Waxed Exposed Copper Lantern",4,2],["Waxed Weathered Copper Lantern",4,2],["Waxed Oxidized Copper Lantern",4,2],["Closed Eyeblossom",3,3]]],[6,"005700","006A00","007C00",[["Oak Leaves",2,2],["Spruce Leaves",2,2],["Birch Leaves",2,2],["Jungle Leaves",2,2],["Acacia Leaves",2,2],["Dark Oak Leaves",2,2],["Azalea Leaves",3,3],["Mangrove Leaves",3,3],["Block of Bamboo (horizontal)",2,2],["Pink Petals",3,3],["Wildflowers",3,3],["Golden Dandelion",null,null]]],[7,"737681","8D909E","A4A8B8",[["Clay",2,2]]],[8,"6A4C36","825E42","976D4D",[["Jungle Log (vertical)",1,1],["Jungle Planks",1,1],["Jungle Slab",1,1],["Jungle Pressure Plate",1,1],["Dirt",1,1],["Coarse Dirt",1,1],["Rooted Dirt",1,1],["Jukebox",5,2],["Granite",1,1],["Granite Slab",1,1],["Packed Mud",2,2],["Brown Mushroom Block",3,3],["Jungle Shelf",2,2]]],[9,"4F4F4F","606060","707070",[["Cobblestone",1,1],["Cobblestone Slab",1,1],["Mossy Cobblestone",2,2],["Mossy Cobblestone Slab",2,2],["Stone",1,1],["Stone Slab",1,1],["Stone Pressure Plate",1,1],["Smooth Stone",2,2],["Smooth Stone Slab",2,2],["Stone Bricks",2,2],["Stone Brick Slab",2,2],["Andesite",1,1],["Andesite Slab",1,1],["Bedrock",0,0],["Acacia Log (horizontal)",1,1],["Pale Oak Log (Horizontal)",3,3],["Gravel",1,1]]],[10,"2D2DB4","3737DC","4040FF",[["Water (Unsupported!)",0,0],["Waterlogged Oak Leaves",0,0],["Waterlogged Spruce Leaves",0,0],["Waterlogged Birch Leaves",0,0],["Waterlogged Jungle Leaves",0,0],["Waterlogged Acacia Leaves",0,0],["Waterlogged Dark Oak Leaves",0,0],["Waterlogged Azalea Leaves",0,0],["Waterlogged Mangrove Leaves",0,0]]],[11,"645432","7B663E","8F7748",[["Oak Log (vertical)",1,1],["Oak Planks",1,1],["Oak Slab",1,1],["Oak Pressure Plate",1,1],["Crafting Table",1,1],["Bookshelf",3,3],["Chiseled Bookshelf",3,3],["Composter",2,2],["Oak Shelf",2,2]]],[12,"B4B1AC","DCD9D3","FFFCF5",[["Birch Log (horizontal)",1,1],["Diorite",1,1],["Diorite Slab",1,1],["Quartz Block",3,3],["Quartz Slab",3,3],["Sea Lantern",3,3],["Pale Oak Log (Vertical)",3,3],["Pale Oak Planks",3,3],["Pale Oak Slab",3,3],["Pale Oak Pressure Plate",3,3],["Target Block",3,3],["Pale Oak Shelf",3,3]]],[13,"B4B4B4","DCDCDC","FFFFFF",[["White Wool",2,2],["White Carpet",2,2],["White Stained Glass",3,3],["White Concrete",2,2],["White Concrete Powder",2,2],["White Glazed Terracotta",3,3],["Snow Block",2,2],["Snow Layer",2,2]]],[14,"985924","BA6D2C","D87F33",[["Orange Wool",2,2],["Orange Carpet",2,2],["Orange Stained Glass",3,3],["Orange Concrete",2,2],["Orange Concrete Powder",2,2],["Orange Glazed Terracotta",3,3],["Pumpkin",2,2],["Acacia Log (vertical)",1,1],["Acacia Planks",1,1],["Acacia Slab",1,1],["Acacia Pressure Plate",1,1],["Red Sand",1,1],["Red Sandstone",1,1],["Red Sandstone Slab",1,1],["Terracotta",2,2],["Honey Block",3,3],["Honeycomb Block",3,3],["Block Of Raw Copper",3,2],["Waxed Block Of Copper",3,2],["Waxed Cut Copper Slab",3,2],["Acacia Shelf",2,2],["Waxed Copper Chest",4,2],["Waxed Copper Golem Statue",4,2],["Waxed Lightning Rod",4,2]]],[15,"7D3598","9941BA","B24CD8",[["Magenta Wool",2,2],["Magenta Carpet",2,2],["Magenta Stained Glass",3,3],["Magenta Concrete",2,2],["Magenta Concrete Powder",2,2],["Magenta Glazed Terracotta",3,3],["Purpur Block",3,3],["Purpur Slab",3,3]]],[16,"486C98","5884BA","6699D8",[["Light Blue Wool",2,2],["Light Blue Carpet",2,2],["Light Blue Stained Glass",3,3],["Light Blue Concrete",2,2],["Light Blue Concrete Powder",2,2],["Light Blue Glazed Terracotta",3,3],["Soul Fire",0,0]]],[17,"A1A124","C5C52C","E5E533",[["Yellow Wool",2,2],["Yellow Carpet",2,2],["Yellow Stained Glass",3,3],["Yellow Concrete",2,2],["Yellow Concrete Powder",2,2],["Yellow Glazed Terracotta",3,3],["Hay Bale",2,2],["Sponge (any)",4,4],["Block of Bamboo (vertical)",2,2],["Bamboo Planks",2,2],["Bamboo Slab",2,2],["Bamboo Mosaic",2,2],["Bamboo Mosaic Slab",2,2],["Bamboo Pressure Plate",2,2],["Bamboo Shelf",2,2],["Sulfur",2,2],["Polished Sulfur",2,2],["Sulfur Bricks",2,2],["Chiseled Sulfur",2,2],["Sulfur Spike",2,2],["Sulfur Slab",2,2],["Sulfur Stairs",2,2],["Polished Sulfur Slab",2,2],["Polished Sulfur Stairs",2,2],["Sulfur Brick Slab",2,2],["Sulfur Brick Stairs",2,2]]],[18,"599011","6DB015","7FCC19",[["Lime Wool",2,2],["Lime Carpet",2,2],["Lime Stained Glass",3,3],["Lime Concrete",2,2],["Lime Concrete Powder",2,2],["Lime Glazed Terracotta",3,3],["Melon",2,2]]],[19,"AA5974","D06D8E","F27FA5",[["Pink Wool",2,2],["Pink Carpet",2,2],["Pink Stained Glass",3,3],["Pink Concrete",2,2],["Pink Concrete Powder",2,2],["Pink Glazed Terracotta",3,3],["Pearlescent Froglight",4,4],["Cherry Leaves",3,3]]],[20,"353535","414141","4C4C4C",[["Gray Wool",2,2],["Gray Carpet",2,2],["Gray Stained Glass",3,3],["Gray Concrete",2,2],["Gray Concrete Powder",2,2],["Gray Glazed Terracotta",3,3],["Dead Tube Coral Block",3,3],["Dead Brain Coral Block",3,3],["Dead Bubble Coral Block",3,3],["Dead Fire Coral Block",3,3],["Dead Horn Coral Block",3,3],["Tinted Glass",3,3],["Acacia Wood",1,1],["Dried Ghast",5,5]]],[21,"6C6C6C","848484","999999",[["Light Gray Wool",2,2],["Light Gray Carpet",2,2],["Light Gray Stained Glass",3,3],["Light Gray Concrete",2,2],["Light Gray Concrete Powder",2,2],["Light Gray Glazed Terracotta",3,3],["Pale Moss Block",3,3],["Pale Moss Carpet",3,3]]],[22,"35596C","416D84","4C7F99",[["Cyan Wool",2,2],["Cyan Carpet",2,2],["Cyan Stained Glass",3,3],["Cyan Concrete",2,2],["Cyan Concrete Powder",2,2],["Cyan Glazed Terracotta",3,3],["Prismarine",3,3],["Prismarine Slab",3,3],["Warped Roots",3,3],["Warped Fungus",3,3]]],[23,"592C7D","6D3699","7F3FB2",[["Purple Wool",2,2],["Purple Carpet",2,2],["Purple Stained Glass",3,3],["Purple Concrete",2,2],["Purple Concrete Powder",2,2],["Purple Glazed Terracotta",3,3],["Mycelium",3,3],["Amethyst Block",4,3]]],[24,"24357D","2C4199","334CB2",[["Blue Wool",2,2],["Blue Carpet",2,2],["Blue Stained Glass",3,3],["Blue Concrete",2,2],["Blue Concrete Powder",2,2],["Blue Glazed Terracotta",3,3]]],[25,"483524","58412C","664C33",[["Brown Wool",2,2],["Brown Carpet",2,2],["Brown Stained Glass",3,3],["Brown Concrete",2,2],["Brown Concrete Powder",2,2],["Brown Glazed Terracotta",3,3],["Dark Oak Log (any direction)",1,1],["Dark Oak Planks",1,1],["Dark Oak Slab",1,1],["Dark Oak Pressure Plate",1,1],["Spruce Log (horizontal)",1,1],["Soul Sand",1,1],["Soul Soil",1,1],["Leaf Litter",3,3],["Dark Oak Shelf",2,2]]],[26,"485924","586D2C","667F33",[["Green Wool",2,2],["Green Carpet",2,2],["Green Stained Glass",3,3],["Green Concrete",2,2],["Green Concrete Powder",2,2],["Green Glazed Terracotta",3,3],["Dried Kelp Block",2,2],["Moss Block",2,2],["Moss Carpet",2,2]]],[27,"6C2424","842C2C","993333",[["Red Wool",2,2],["Red Carpet",2,2],["Red Stained Glass",3,3],["Red Concrete",2,2],["Red Concrete Powder",2,2],["Red Glazed Terracotta",3,3],["Bricks",2,2],["Bricks Slab",2,2],["Nether Wart Block",3,3],["Shroomlight",3,3],["Mangrove Log (vertical)",3,3],["Mangrove Planks",3,3],["Mangrove Slab",3,3],["Mangrove Pressure Plate",3,3],["Red Mushroom Block",3,3],["Mangrove Shelf",3,3],["Cinnabar",2,2],["Polished Cinnabar",2,2],["Cinnabar Bricks",2,2],["Chiseled Cinnabar",2,2],["Cinnabar Slab",2,2],["Cinnabar Stairs",2,2],["Polished Cinnabar Slab",2,2],["Polished Cinnabar Stairs",2,2],["Cinnabar Brick Slab",2,2],["Cinnabar Brick Stairs",2,2]]],[28,"111111","151515","191919",[["Black Wool",2,2],["Black Carpet",2,2],["Black Stained Glass",3,3],["Black Concrete",2,2],["Black Concrete Powder",2,2],["Black Glazed Terracotta",3,3],["Block of Coal",3,2],["Obsidian",3,3],["Crying Obsidian",4,4],["Blackstone",1,1],["Blackstone Slab",1,1],["Polished Blackstone Pressure Plate",2,2],["Basalt",1,1],["Smooth Basalt",2,2],["Block Of Netherite",5,4],["Sculk",3,3],["Sculk Catalyst",5,5],["Sculk Shrieker",5,5]]],[29,"B0A836","D7CD42","FAEE4D",[["Block of Gold",4,2],["Light Weighted Pressure Plate",4,2],["Block Of Raw Gold",4,2],["Potent Sulfur",3,3]]],[30,"409A96","4FBCB7","5CDBD5",[["Block of Diamond",5,3],["Prismarine Bricks",3,3],["Prismarine Brick Slab",3,3],["Dark Prismarine",3,3],["Dark Prismarine Slab",3,3],["Beacon",5,4]]],[31,"345AB4","3F6EDC","4A80FF",[["Lapis Lazuli Block",4,2]]],[32,"009928","00BB32","00D93A",[["Block of Emerald",5,3]]],[33,"5B3C22","6F4A2A","815631",[["Spruce Log (vertical)",1,1],["Spruce Planks",1,1],["Spruce Slab",1,1],["Spruce Pressure Plate",1,1],["Oak Log (horizontal)",1,1],["Jungle Log (horizontal)",1,1],["Podzol",3,3],["Mangrove Log (horizontal)",3,3],["Mangrove Roots",3,3],["Spruce Shelf",2,2]]],[34,"4F0100","600100","700200",[["Netherrack",1,1],["Nether Brick",2,2],["Nether Brick Slab",2,2],["Magma Block",3,3],["Red Nether Bricks",2,2],["Red Nether Brick Slab",2,2],["Crimson Roots",3,3],["Crimson Fungus",3,3]]],[35,"937C71","B4988A","D1B1A1",[["White Terracotta",2,2],["Calcite",2,2],["Cherry Log (vertical)",3,3],["Stripped Cherry Log (vertical)",3,3],["Cherry Planks",3,3],["Cherry Slab",3,3],["Cherry Pressure Plate",3,3],["Cherry Shelf",3,3]]],[36,"703919","89461F","9F5224",[["Orange Terracotta",2,2],["Redstone Lamp",3,3],["Block of Resin",3,3],["Resin Bricks",3,3],["Resin Brick Slab",3,3],["Resin Clump",3,3]]],[37,"693D4C","804B5D","95576C",[["Magenta Terracotta",2,2]]],[38,"4F4C61","605D77","706C8A",[["Light Blue Terracotta",2,2]]],[39,"835D19","A0721F","BA8524",[["Yellow Terracotta",2,2]]],[40,"485225","58642D","677535",[["Lime Terracotta",2,2]]],[41,"703637","8A4243","A04D4E",[["Pink Terracotta",2,2],["Stripped Cherry Log (horizontal)",3,3],["Stripped Cherry Wood",3,3]]],[42,"281C18","31231E","392923",[["Gray Terracotta",2,2],["Tuff",1,1],["Tuff Slab",1,1],["Cherry Log (horizontal)",3,3],["Cherry Wood",3,3]]],[43,"5F4B45","745C54","876B62",[["Light Gray Terracotta",2,2],["Waxed Exposed Copper",3,2],["Waxed Exposed Cut Copper Slab",3,2],["Mud Bricks",2,2],["Mud Brick Slab",2,2],["Waxed Exposed Copper Chest",4,2],["Waxed Exposed Copper Golem Statue",4,2],["Waxed Exposed Lightning Rod",4,2]]],[44,"3D4040","4B4F4F","575C5C",[["Cyan Terracotta",2,2],["Mud",2,2]]],[45,"56333E","693E4B","7A4958",[["Purple Terracotta",2,2]]],[46,"352B40","41354F","4C3E5C",[["Blue Terracotta",2,2]]],[47,"352318","412B1E","4C3223",[["Brown Terracotta",2,2],["Dripstone Block",2,2],["Pointed Dripstone",2,2]]],[48,"35391D","414624","4C522A",[["Green Terracotta",2,2]]],[49,"642A20","7A3327","8E3C2E",[["Red Terracotta",2,2],["Decorated Pot",2,2]]],[50,"1A0F0B","1F120D","251610",[["Black Terracotta",2,2]]],[51,"852122","A3292A","BD3031",[["Crimson Nylium",3,3]]],[52,"682C44","7F3653","943F61",[["Crimson Stem",3,3],["Stripped Crimson Stem",3,3],["Crimson Planks",3,3],["Crimson Slab",3,3],["Crimson Pressure Plate",3,3],["Crimson Shelf",3,3]]],[53,"401114","4F1519","5C191D",[["Crimson Hyphae",3,3],["Stripped Crimson Hyphae",3,3]]],[54,"0F585E","126C73","167E86",[["Warped Nylium",3,3],["Waxed Oxidized Copper",3,2],["Waxed Oxidized Cut Copper Slab",3,2],["Waxed Oxidized Copper Chest",4,2],["Waxed Oxidized Copper Golem Statue",4,2],["Waxed Oxidized Lightning Rod",4,2]]],[55,"286462","327A78","3A8E8C",[["Warped Stem",3,3],["Stripped Warped Stem",3,3],["Warped Planks",3,3],["Warped Slab",3,3],["Warped Pressure Plate",3,3],["Waxed Weathered Copper",3,2],["Waxed Weathered Cut Copper Slab",3,2],["Warped Shelf",3,3],["Waxed Weathered Copper Chest",4,2],["Waxed Weathered Copper Golem Statue",4,2],["Waxed Weathered Lightning Rod",4,2]]],[56,"3C1F2B","4A2535","562C3E",[["Warped Hyphae",3,3],["Stripped Warped Hyphae",3,3]]],[57,"0E7F5D","119B72","14B485",[["Warped Wart Block",3,3]]],[58,"464646","565656","646464",[["Deepslate",1,1],["Cobbled Deepslate",1,1],["Cobbled Deepslate Slab",1,1]]],[59,"987B67","BA967E","D8AF93",[["Block Of Raw Iron",3,2]]],[60,"597569","6D9081","7FA796",[["Glow Lichen",3,3],["Verdant Froglight",4,4]]]];
+function mapartLab(r, g, b) {
+    let r1 = r / 255, g1 = g / 255, b1 = b / 255;
+    r1 = 0.04045 >= r1 ? r1 / 12 : Math.pow((r1 + 0.055) / 1.055, 2.4);
+    g1 = 0.04045 >= g1 ? g1 / 12 : Math.pow((g1 + 0.055) / 1.055, 2.4);
+    b1 = 0.04045 >= b1 ? b1 / 12 : Math.pow((b1 + 0.055) / 1.055, 2.4);
+    const f = (0.43605202 * r1 + 0.3850816 * g1 + 0.14308742 * b1) / 0.964221,
+        h = 0.22249159 * r1 + 0.71688604 * g1 + 0.060621485 * b1,
+        k = (0.013929122 * r1 + 0.097097 * g1 + 0.7141855 * b1) / 0.825211,
+        l = 0.008856452 < h ? Math.pow(h, 1 / 3) : (903.2963 * h + 16) / 116,
+        m = 500 * ((0.008856452 < f ? Math.pow(f, 1 / 3) : (903.2963 * f + 16) / 116) - l),
+        n = 200 * (l - (0.008856452 < k ? Math.pow(k, 1 / 3) : (903.2963 * k + 16) / 116));
+    return [2.55 * (116 * l - 16) + 0.5, m + 0.5, n + 0.5];
+}
+const MAPART_COLOUR_METHODS = [
+    { id: 'mapartcraft', label: 'MapartCraft Default (Better colour)' },
+    { id: 'euclidean', label: 'Euclidean (Better colour off)' },
+    { id: 'cie76-d65', label: 'CIE76 D65 (L*a*b*)' },
+    { id: 'cie76-d50', label: 'CIE76 D50 (L*a*b*)' },
+    { id: 'ciede2000-d65', label: 'CIEDE2000 D65 (L*a*b*)' },
+    { id: 'ciede2000-d50', label: 'CIEDE2000 D50 (L*a*b*)' },
+    { id: 'hct', label: 'HCT (Hue, Chroma, Tone)' }
+];
+function srgbToLinear(c) { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+function colourLab(r, g, b, d50) {
+    const R = srgbToLinear(r), G = srgbToLinear(g), B = srgbToLinear(b);
+    let X, Y, Z, Xn, Zn;
+    if (d50) {
+        X = 0.4360747 * R + 0.3850649 * G + 0.1430804 * B; Y = 0.2225045 * R + 0.7168786 * G + 0.0606169 * B; Z = 0.0139322 * R + 0.0971045 * G + 0.7141733 * B;
+        Xn = 0.96422; Zn = 0.82521;
+    } else {
+        X = 0.4124564 * R + 0.3575761 * G + 0.1804375 * B; Y = 0.2126729 * R + 0.7151522 * G + 0.0721750 * B; Z = 0.0193339 * R + 0.1191920 * G + 0.9503041 * B;
+        Xn = 0.95047; Zn = 1.08883;
+    }
+    const f = t => t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116;
+    const fx = f(X / Xn), fy = f(Y), fz = f(Z / Zn);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function colourDeltaE2000(p, q) {
+    const [L1, a1, b1] = p, [L2, a2, b2] = q, rad = Math.PI / 180;
+    const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cb = (C1 + C2) / 2;
+    const Cb7 = Math.pow(Cb, 7), G = 0.5 * (1 - Math.sqrt(Cb7 / (Cb7 + 6103515625)));
+    const a1p = (1 + G) * a1, a2p = (1 + G) * a2;
+    const C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2);
+    const hp = (bb, ap) => { if (bb === 0 && ap === 0) return 0; const h = Math.atan2(bb, ap) / rad; return h < 0 ? h + 360 : h; };
+    const h1p = hp(b1, a1p), h2p = hp(b2, a2p);
+    const dLp = L2 - L1, dCp = C2p - C1p;
+    let dhp = 0;
+    if (C1p * C2p !== 0) { dhp = h2p - h1p; if (dhp > 180) dhp -= 360; else if (dhp < -180) dhp += 360; }
+    const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin(dhp * rad / 2);
+    const Lbp = (L1 + L2) / 2, Cbp = (C1p + C2p) / 2;
+    let hbp = h1p + h2p;
+    if (C1p * C2p !== 0) { if (Math.abs(h1p - h2p) <= 180) hbp /= 2; else hbp = (h1p + h2p < 360) ? (hbp + 360) / 2 : (hbp - 360) / 2; }
+    const T = 1 - 0.17 * Math.cos((hbp - 30) * rad) + 0.24 * Math.cos(2 * hbp * rad) + 0.32 * Math.cos((3 * hbp + 6) * rad) - 0.20 * Math.cos((4 * hbp - 63) * rad);
+    const dTheta = 30 * Math.exp(-Math.pow((hbp - 275) / 25, 2));
+    const Cbp7 = Math.pow(Cbp, 7), RC = 2 * Math.sqrt(Cbp7 / (Cbp7 + 6103515625));
+    const SL = 1 + 0.015 * Math.pow(Lbp - 50, 2) / Math.sqrt(20 + Math.pow(Lbp - 50, 2));
+    const SC = 1 + 0.045 * Cbp, SH = 1 + 0.015 * Cbp * T;
+    const RT = -Math.sin(2 * dTheta * rad) * RC;
+    const tL = dLp / SL, tC = dCp / SC, tH = dHp / SH;
+    return Math.sqrt(tL * tL + tC * tC + tH * tH + RT * tC * tH);
+}
+const CAM16_VC = (() => {
+    const Yb = 100 * Math.pow((50 + 16) / 116, 3);
+    const La = (200 / Math.PI) * Yb / 100;
+    const F = 1.0, c = 0.69, Nc = 1.0;
+    const W = [95.047, 100.0, 108.883];
+    const M = [[0.401288, 0.650173, -0.051461], [-0.250268, 1.204414, 0.045854], [-0.002079, 0.048952, 0.953127]];
+    const rgbW = M.map(row => row[0] * W[0] + row[1] * W[1] + row[2] * W[2]);
+    const D = Math.max(0, Math.min(1, F * (1 - (1 / 3.6) * Math.exp((-La - 42) / 92))));
+    const Dk = rgbW.map(v => D * 100 / v + 1 - D);
+    const k = 1 / (5 * La + 1), k4 = k * k * k * k;
+    const FL = 0.2 * k4 * 5 * La + 0.1 * Math.pow(1 - k4, 2) * Math.cbrt(5 * La);
+    const n = Yb / W[1], z = 1.48 + Math.sqrt(n), Nbb = 0.725 / Math.pow(n, 0.2);
+    const adapt = v => { const t = Math.pow(FL * Math.abs(v) / 100, 0.42); return Math.sign(v) * 400 * t / (t + 27.13); };
+    const aw = rgbW.map((v, i) => adapt(v * Dk[i]));
+    const Aw = (2 * aw[0] + aw[1] + 0.05 * aw[2]) * Nbb;
+    return { M, Dk, FL, n, z, Nbb, Ncb: Nbb, c, Nc, Aw, adapt };
+})();
+function colourHctPoint(r, g, b) {
+    const vc = CAM16_VC;
+    const R = srgbToLinear(r) * 100, G = srgbToLinear(g) * 100, B = srgbToLinear(b) * 100;
+    const X = 0.4124564 * R + 0.3575761 * G + 0.1804375 * B, Y = 0.2126729 * R + 0.7151522 * G + 0.0721750 * B, Z = 0.0193339 * R + 0.1191920 * G + 0.9503041 * B;
+    const ra = vc.adapt(vc.Dk[0] * (vc.M[0][0] * X + vc.M[0][1] * Y + vc.M[0][2] * Z));
+    const ga = vc.adapt(vc.Dk[1] * (vc.M[1][0] * X + vc.M[1][1] * Y + vc.M[1][2] * Z));
+    const ba = vc.adapt(vc.Dk[2] * (vc.M[2][0] * X + vc.M[2][1] * Y + vc.M[2][2] * Z));
+    const a = ra - 12 * ga / 11 + ba / 11, bb = (ra + ga - 2 * ba) / 9;
+    let h = Math.atan2(bb, a) * 180 / Math.PI; if (h < 0) h += 360;
+    const A = (2 * ra + ga + 0.05 * ba) * vc.Nbb;
+    const J = 100 * Math.pow(Math.max(0, A / vc.Aw), vc.c * vc.z);
+    const et = 0.25 * (Math.cos(h * Math.PI / 180 + 2) + 3.8);
+    const t = (50000 / 13 * vc.Nc * vc.Ncb * et * Math.hypot(a, bb)) / (ra + ga + 21 / 20 * ba + 0.305);
+    const C = Math.pow(Math.max(0, t), 0.9) * Math.sqrt(J / 100) * Math.pow(1.64 - Math.pow(0.29, vc.n), 0.73);
+    const Mc = C * Math.pow(vc.FL, 0.25);
+    const Mp = Math.log(1 + 0.0228 * Mc) / 0.0228;
+    const hr = h * Math.PI / 180;
+    const fy = Y / 100 > 216 / 24389 ? Math.cbrt(Y / 100) : (24389 / 27 * Y / 100 + 16) / 116;
+    return [116 * fy - 16, Mp * Math.cos(hr), Mp * Math.sin(hr)];
+}
+const MAIN_MAPART_KEY = 'pixelArtMapartPrefs';
+const MAP_MODES = [['off', 'Map colours: Off'], ['flat', 'Map colours: Flat (61)'], ['stair', 'Map colours: Staircase (183)']];
+function mainMapartMethod() {
+  try { const v = JSON.parse(localStorage.getItem(MAIN_MAPART_KEY) || 'null'); if (v && MAPART_COLOUR_METHODS.some(m => m.id === v.method)) return v.method; } catch (e) {}
+  return 'mapartcraft';
+}
+function methodLabel(id) { const m = MAPART_COLOUR_METHODS.find(x => x.id === id); return m ? m.label : id; }
+function mapartMetricFor(method, r, g, b) {
+  switch (method) {
+    case 'euclidean': return [r, g, b];
+    case 'cie76-d65': case 'ciede2000-d65': return colourLab(r, g, b, false);
+    case 'cie76-d50': case 'ciede2000-d50': return colourLab(r, g, b, true);
+    case 'hct': return colourHctPoint(r, g, b);
+    default: return mapartLab(r, g, b);
+  }
+}
+function mapPalette(stair) {
+  const out = [];
+  for (const c of MAPART_DATA) { if (stair) out.push(c[1], c[2], c[3]); else out.push(c[2]); }
+  return out.map(h => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]);
+}
+const TOPD = new Float64Array(8), TOPI = new Int32Array(8);
+function nearestMapColour(method, pal, palM, r, g, b) {
+  const v = mapartMetricFor(method, r, g, b), de = method === 'ciede2000-d65' || method === 'ciede2000-d50';
+  if (!de) {
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < palM.length; i++) { const q = palM[i], d0 = v[0] - q[0], d1 = v[1] - q[1], d2 = v[2] - q[2], d = d0 * d0 + d1 * d1 + d2 * d2; if (d < bd) { bd = d; best = i; } }
+    return best;
+  }
+  const K8 = 8, kd = TOPD, ki = TOPI;
+  let cnt = 0;
+  for (let i = 0; i < palM.length; i++) {
+    const q = palM[i], d0 = v[0] - q[0], d1 = v[1] - q[1], d2 = v[2] - q[2], d = d0 * d0 + d1 * d1 + d2 * d2;
+    if (cnt < K8) { let j = cnt++; while (j > 0 && kd[j - 1] > d) { kd[j] = kd[j - 1]; ki[j] = ki[j - 1]; j--; } kd[j] = d; ki[j] = i; }
+    else if (d < kd[K8 - 1]) { let j = K8 - 1; while (j > 0 && kd[j - 1] > d) { kd[j] = kd[j - 1]; ki[j] = ki[j - 1]; j--; } kd[j] = d; ki[j] = i; }
+  }
+  let best = ki[0], bd = Infinity;
+  for (let k = 0; k < cnt; k++) { const d = colourDeltaE2000(v, palM[ki[k]]); if (d < bd) { bd = d; best = ki[k]; } }
+  return best;
+}
+const lutCache = new Map();
+function getLut(method, stair) {
+  const key = method + '|' + (stair ? 's' : 'f');
+  let lut = lutCache.get(key);
+  if (lut) return lut;
+  lut = { key, method, stair, data: new Uint8Array(512 * 512 * 4), ready: false, progress: 0 };
+  lutCache.set(key, lut);
+  buildLut(lut);
+  return lut;
+}
+async function buildLut(lut) {
+  const pal = mapPalette(lut.stair), palM = pal.map(c => mapartMetricFor(lut.method, c[0], c[1], c[2])), d = lut.data;
+  const lv = i => Math.round(i * 255 / 63);
+  let n = 0;
+  const total = 64 * 64 * 64;
+  while (n < total) {
+    const t0 = performance.now();
+    while (n < total && performance.now() - t0 < 12) {
+      for (let k = 0; k < 64 && n < total; k++, n++) {
+        const r6 = n & 63, g6 = (n >> 6) & 63, b6 = n >> 12;
+        const c = pal[nearestMapColour(lut.method, pal, palM, lv(r6), lv(g6), lv(b6))];
+        const o = ((((b6 >> 3) * 64 + g6) * 512) + (b6 & 7) * 64 + r6) * 4;
+        d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+      }
+    }
+    lut.progress = n / total;
+    await new Promise(r => setTimeout(r, 0));
+  }
+  lut.ready = true; lut.progress = 1;
+  for (const l of doc.layers) if (l.s3) { l.s3.dirty = true; l.pv++; }
+  kick(); renderLayers();
+}
+function lutLookup(lut, r, g, b) {
+  const r6 = Math.floor(r * 63 / 255 + 0.5), g6 = Math.floor(g * 63 / 255 + 0.5), b6 = Math.floor(b * 63 / 255 + 0.5);
+  return ((((b6 >> 3) * 64 + g6) * 512) + (b6 & 7) * 64 + r6) * 4;
+}
+function applyLutRGBA(px, lut) {
+  const d = lut.data;
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) { px[i] = px[i + 1] = px[i + 2] = px[i + 3] = 0; continue; }
+    const o = lutLookup(lut, px[i], px[i + 1], px[i + 2]);
+    px[i] = d[o]; px[i + 1] = d[o + 1]; px[i + 2] = d[o + 2]; px[i + 3] = 255;
+  }
+}
+function layerLut(l) {
+  const s3 = l.s3;
+  if (!s3 || s3.map === 'off') return null;
+  return getLut(s3.mapMethod === 'main' ? mainMapartMethod() : s3.mapMethod, s3.map === 'stair');
+}
+async function applyExactRGBA(px, method, stair) {
+  const pal = mapPalette(stair), palM = pal.map(c => mapartMetricFor(method, c[0], c[1], c[2])), memo = new Map();
+  let t0 = performance.now();
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) { px[i] = px[i + 1] = px[i + 2] = px[i + 3] = 0; continue; }
+    const key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+    let c = memo.get(key);
+    if (!c) { c = pal[nearestMapColour(method, pal, palM, px[i], px[i + 1], px[i + 2])]; memo.set(key, c); }
+    px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
+    if ((i & 65535) === 0 && performance.now() - t0 > 30) { busy('Matching map colours ' + Math.round(i / px.length * 100) + '%'); await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+  }
+}
+function exactMapSnap(method, stair, r, g, b) {
+  const pal = mapPalette(stair), palM = pal.map(c => mapartMetricFor(method, c[0], c[1], c[2]));
+  return pal[nearestMapColour(method, pal, palM, r, g, b)];
+}
+window.addEventListener('storage', e => {
+  if (e.key !== MAIN_MAPART_KEY) return;
+  for (const l of doc.layers) if (l.s3 && l.s3.map !== 'off' && l.s3.mapMethod === 'main') { l.s3.dirty = true; l.pv++; }
+  kick(); renderLayers();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  for (const l of doc.layers) if (l.s3 && l.s3.map !== 'off' && l.s3.mapMethod === 'main') l.s3.dirty = true;
+  kick(); renderLayers();
+});
+
 let T3 = null, T3loading = null, threeR = null, edit3D = null, anim3D = false, orbDrag = null;
 async function loadThree() {
   if (T3) return T3;
@@ -1584,7 +1812,7 @@ function setup3D(l, gltf) {
   const camera = new THREE.PerspectiveCamera(35, l.w / l.h, radius / 100, radius * 200);
   const hemi = new THREE.HemisphereLight(0xffffff, 0x445066, 0.9);
   scene.add(hemi);
-  const s3 = { scene, model, camera, center: center.clone(), target: center.clone(), radius, hemi, lights: [], mixer: new THREE.AnimationMixer(model), clips: gltf.animations || [], clip: 0, action: null, playing: false, loop: true, look: 'sharp', rt: null, entry: null, dirty: true, lastT: 0, tw: 0, th: 0 };
+  const s3 = { scene, model, camera, center: center.clone(), target: center.clone(), radius, hemi, lights: [], map: 'off', mapMethod: 'main', mixer: new THREE.AnimationMixer(model), clips: gltf.animations || [], clip: 0, action: null, playing: false, loop: true, look: 'sharp', rt: null, entry: null, dirty: true, lastT: 0, tw: 0, th: 0 };
   l.s3 = s3;
   resetCamera3D(l);
   makeLight3D(s3, 'sun', '#fff4e0', 2.2, center.clone().add(new THREE.Vector3(-radius * 2, radius * 3, radius * 2)));
@@ -1670,7 +1898,16 @@ function render3D(l, tw, th, rtOverride) {
     if (tr.cv.width !== tw || tr.cv.height !== th) r.setSize(tw, th, false);
     r.setRenderTarget(null); r.setClearColor(0x000000, 0); r.clear(true, true, true);
     r.render(s3.scene, s3.camera);
-    s3.entry = renderer.uploadCanvas(s3.entry && !s3.entry.three ? s3.entry : null, tr.cv);
+    const lut = layerLut(l);
+    let src = tr.cv;
+    if (lut && lut.ready) {
+      if (!s3.palCv) { s3.palCv = document.createElement('canvas'); s3.palG = s3.palCv.getContext('2d', { willReadFrequently: true }); }
+      if (s3.palCv.width !== tw || s3.palCv.height !== th) { s3.palCv.width = tw; s3.palCv.height = th; } else s3.palG.clearRect(0, 0, tw, th);
+      s3.palG.drawImage(tr.cv, 0, 0);
+      const im = s3.palG.getImageData(0, 0, tw, th); applyLutRGBA(im.data, lut); s3.palG.putImageData(im, 0, 0);
+      src = s3.palCv;
+    }
+    s3.entry = renderer.uploadCanvas(s3.entry && !s3.entry.three ? s3.entry : null, src);
   }
   s3.dirty = false; s3.tw = tw; s3.th = th;
 }
@@ -1686,6 +1923,9 @@ function draw3D(l) {
   const [tw, th] = targetSize3D(l);
   if (!s3.entry || s3.dirty || s3.tw !== tw || s3.th !== th) render3D(l, tw, th);
   const near = s3.look === 'pixel' && cam.z * l.tf.s >= 1;
+  const lut = layerLut(l);
+  if (lut && !lut.ready) kick();
+  s3.entry.lut = s3.entry.three && lut && lut.ready ? lut : null;
   renderer.drawRect(s3.entry, refMatrix(l), 0, 0, l.w, l.h, near, l.opacity);
   return 1;
 }
@@ -1698,7 +1938,8 @@ function hud3D() {
   const ls = doc.layers.filter(l => l.kind === '3d' && l.s3);
   if (!ls.length) return '';
   const l = ls[0], s3 = l.s3;
-  return '\n3d ' + ls.length + ' · ' + (threeR ? (threeR.shared ? 'shared GPU' : 'own canvas') : 'not drawn') + ' · ' + s3.tw + '×' + s3.th + ' ' + s3.look + (s3.playing ? ' · playing' : '') + (edit3D ? ' · editing' : '');
+  const lut = layerLut(l);
+  return '\n3d ' + ls.length + ' · ' + (threeR ? (threeR.shared ? 'shared GPU' : 'own canvas') : 'not drawn') + ' · ' + s3.tw + '×' + s3.th + ' ' + s3.look + (s3.playing ? ' · playing' : '') + (edit3D ? ' · editing' : '') + (lut ? ' · map ' + (lut.stair ? 'staircase' : 'flat') + ' ' + lut.method + (lut.ready ? '' : ' ' + Math.round(lut.progress * 100) + '%') : '');
 }
 function dispose3D(l) {
   const s3 = l.s3; if (!s3) return;
@@ -1770,6 +2011,8 @@ async function bake3D(l) {
   tr.r.resetState(); tr.r.readRenderTargetPixels(rt, 0, 0, bw, bh, px); tr.r.resetState();
   if (tr.shared) renderer.restoreAfterExternal();
   rt.dispose(); s3.dirty = true;
+  const blut = layerLut(l);
+  if (blut) await applyExactRGBA(px, blut.method, blut.stair);
   const target = addPaintLayer(l.name + ' (baked)');
   const tf = l.tf, cs = Math.cos(tf.r) * tf.s, sn = Math.sin(tf.r) * tf.s, w2 = l.w / 2, h2 = l.h / 2;
   const A = [cs, -sn, tf.cx - cs * w2 + sn * h2, sn, cs, tf.cy - sn * w2 - cs * h2];
@@ -1822,6 +2065,23 @@ function controls3D(l) {
       el('button', { textContent: s3.loop ? 'Loop: on' : 'Loop: off', cls: s3.loop ? 'on' : '', on: { click: () => { s3.loop = !s3.loop; applyLoop3D(s3); renderLayers(); } } })
     ]));
     rows.push(el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Time' }), scrub]));
+  }
+  rows.push(el('div', { cls: 'lsub', textContent: 'Minecraft map colours' }));
+  const mapSel = el('select', { on: { change: e => {
+    const was = s3.map; s3.map = e.target.value; s3.dirty = true; l.pv++;
+    if (was === 'off' && s3.map !== 'off' && s3.look !== 'pixel') { s3.look = 'pixel'; toast('Map colours on · switched to Look: Pixel (one map pixel per canvas pixel)'); }
+    kick(); renderLayers();
+  } } }, MAP_MODES.map(([v, t]) => el('option', { value: v, textContent: t })));
+  mapSel.value = s3.map;
+  const mm = mainMapartMethod();
+  const methSel = el('select', { on: { change: e => { s3.mapMethod = e.target.value; s3.dirty = true; l.pv++; kick(); renderLayers(); } } },
+    [['main', 'Matching: same as main app (' + methodLabel(mm) + ')'], ...MAPART_COLOUR_METHODS.map(m => [m.id, 'Matching: ' + m.label])].map(([v, t]) => el('option', { value: v, textContent: t })));
+  methSel.value = s3.mapMethod;
+  rows.push(el('div', { cls: 'row' }, [mapSel]));
+  if (s3.map !== 'off') {
+    rows.push(el('div', { cls: 'row' }, [methSel]));
+    const lut = layerLut(l);
+    rows.push(el('p', { cls: 'note', textContent: lut && !lut.ready ? 'Building the colour table… ' + Math.round(lut.progress * 100) + '% (the view snaps once it’s ready)' : 'Every frame is snapped to the ' + (s3.map === 'stair' ? '183 staircase map colours (dark, normal and light shade of each)' : '61 flat map colours (normal shade only)') + ' while you orbit, light or play it. The live view uses a fast colour table (a few near-tie colours can pick the neighbouring shade); Bake matches every colour exactly like the main app. Change the main app’s Customise › Mapart colour matching and this follows it.' }));
   }
   rows.push(el('div', { cls: 'lsub', textContent: 'Lights' + (editing ? ' (drag the orbs in the view)' : ' (Edit 3D view shows draggable orbs)') }));
   const amb = el('input', { type: 'range', min: 0, max: 300, value: Math.round(s3.hemi.intensity * 100), on: { input: e => { s3.hemi.intensity = e.target.value / 100; s3.dirty = true; kick(); } } });
@@ -1882,7 +2142,7 @@ async function demo3D() {
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, demo3D, enter3DEdit, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
