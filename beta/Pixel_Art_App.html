@@ -10,9 +10,9 @@
 :root{--bg:#1c1c1e;--panel:rgba(36,36,38,.9);--line:#3a3a3c;--text:#f2f2f7;--sub:#aeaeb2;--accent:#0a84ff;--warn:#ff9f0a;--bad:#ff453a}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#stage{position:fixed;inset:0;touch-action:none}
+#stage{position:fixed;left:0;top:0;bottom:0;right:var(--side,0px);touch-action:none}
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
-#overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;display:none}
+#overlay{position:fixed;left:0;top:0;width:calc(100vw - var(--side,0px));height:100%;pointer-events:none;z-index:2;display:none}
 .glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 #top{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px;z-index:5}
 button,select{min-width:44px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:var(--text);font-size:15px;font-family:inherit}
@@ -29,9 +29,29 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #hud{flex:1;min-width:0;font:11px/1.35 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:var(--sub)}
 #drawerBody{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px;border-top:1px solid var(--line)}
 #drawer.closed #drawerBody{display:none}
-#layers{position:fixed;right:8px;top:130px;width:min(360px,calc(100vw - 16px));max-height:50vh;z-index:8;display:none;flex-direction:column;overflow:hidden}
+#layers{position:fixed;right:8px;top:130px;width:var(--lw,320px);height:50vh;z-index:8;display:none;flex-direction:column;overflow:hidden;background:rgba(30,30,34,.86)}
+#layers.strip{width:96px}
+#layersHead{flex:none;display:flex;gap:6px;align-items:center;padding:6px 6px 6px 30px;border-bottom:1px solid var(--line)}
+#layersHead .ttl{flex:1;font-weight:600;font-size:14px}
+#layers.strip #layersHead{flex-direction:column;padding:6px 6px 6px 6px}
+#layers.strip #layersHead .ttl{display:none}
+#layersEdge{position:absolute;left:0;top:50%;margin-top:-44px;width:28px;height:88px;z-index:9;touch-action:none;cursor:col-resize}
+#layersEdge::before{content:'';position:absolute;left:8px;top:22px;width:5px;height:44px;border-radius:3px;background:rgba(255,255,255,.35)}
+#layersEdge.dragging::before{background:var(--accent);height:64px;top:12px}
+#layers.strip #layersEdge{width:16px}
+#layers.strip #layersEdge::before{left:4px}
+.lthumb{width:40px;height:40px;border-radius:6px;border:1px solid var(--line);flex:none;background:#2c2c2e;display:block}
+.tcell{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 4px;border-radius:12px;margin-bottom:4px}
+.tcell.act{background:rgba(10,132,255,.25)}
+.tcell .lthumb{width:64px;height:64px}
+.tcell .tbtn{min-width:64px;min-height:44px;padding:0 4px;font-size:13px}
+.tcell .tname{font-size:11px;color:var(--sub);max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#layers.strip #layerFoot .wide{display:none}
+#layers:not(.strip) #layerFoot .narrow{display:none}
+#layers.strip #layerFoot{justify-content:center}
+#layers.strip .inline{flex-direction:column}
 #layers.show{display:flex}
-#layerList{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px}
+#layerList{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px}
 .lrow{display:flex;gap:6px;align-items:center;padding:4px;border-radius:12px;margin-bottom:4px}
 .lrow.act{background:rgba(10,132,255,.18)}
 .lname{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -50,7 +70,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
 #orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
-#orbitBar{position:fixed;left:8px;right:8px;bottom:150px;z-index:12;display:none;gap:8px;align-items:center;justify-content:space-between;padding:6px 6px 6px 14px}
+#orbitBar{position:fixed;left:8px;right:calc(var(--side,0px) + 8px);bottom:150px;z-index:12;display:none;gap:8px;align-items:center;justify-content:space-between;padding:6px 6px 6px 14px}
 #orbitBar.show{display:flex}
 .lsub{color:var(--sub);font-size:12px;margin:8px 0 2px}
 </style>
@@ -81,6 +101,8 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 </div>
 
 <div id="layers" class="glass">
+  <div id="layersEdge"></div>
+  <div id="layersHead"><span class="ttl">Layers</span><button id="bLayerMode">Strip</button><button id="bLayerClose">Close</button></div>
   <div id="layerList"></div>
   <div id="importSheet" class="inline">
     <span class="note" id="importText">Import this image as:</span>
@@ -95,10 +117,11 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <button id="delNo">Cancel</button>
   </div>
   <div id="layerFoot">
-    <button id="bAddLayer">+ Paint layer</button>
-    <button id="bImport">Import image</button>
-    <button id="bImport3d">Import 3D (GLB)</button>
-    <button id="bDemo3d">3D demo model</button>
+    <button id="bAddLayerS" class="narrow">+</button>
+    <button id="bAddLayer" class="wide">+ Paint layer</button>
+    <button id="bImport" class="wide">Import image</button>
+    <button id="bImport3d" class="wide">Import 3D (GLB)</button>
+    <button id="bDemo3d" class="wide">3D demo model</button>
   </div>
 </div>
 
@@ -158,7 +181,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 7.2';
+const BUILD = 'tiled-engine beta 7.3';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -462,6 +485,7 @@ function strokeFinish(cancel) {
   }
   rec = null; stroke.mask = null; stroke.layer = null;
   flushMips(99);
+  scheduleLayers();
 }
 function strokeEnd() { strokeFinish(false); }
 function strokeCancel() { strokeFinish(true); }
@@ -523,14 +547,14 @@ function undo() {
   const r = undoStack.pop(); if (!r) return;
   undoBytes -= r.bytes;
   const back = restoreRecord(r); redoStack.push(back); undoBytes += back.bytes;
-  flushMips(99);
+  flushMips(99); scheduleLayers();
 }
 function redo() {
   if (stroke.active) return;
   const r = redoStack.pop(); if (!r) return;
   undoBytes -= r.bytes;
   const back = restoreRecord(r); undoStack.push(back); undoBytes += back.bytes;
-  flushMips(99);
+  flushMips(99); scheduleLayers();
 }
 function purgeHistory(l) {
   undoStack = undoStack.filter(r => r.layer !== l); redoStack = redoStack.filter(r => r.layer !== l);
@@ -894,8 +918,8 @@ function setupRenderer() {
 
 function resize() {
   dpr = window.devicePixelRatio || 1;
-  const cv = $('stage').firstChild;
-  const nw = Math.max(1, Math.round(innerWidth * dpr)), nh = Math.max(1, Math.round(innerHeight * dpr));
+  const cv = $('stage').firstChild, sr = $('stage').getBoundingClientRect();
+  const nw = Math.max(1, Math.round(sr.width * dpr)), nh = Math.max(1, Math.round(sr.height * dpr));
   if (cv) { cv.width = nw; cv.height = nh; }
   if (W > 1 && H > 1) { cam.ox += (nw - W) / 2; cam.oy += (nh - H) / 2; }
   W = nw; H = nh; kick();
@@ -1221,7 +1245,7 @@ window.addEventListener('keydown', e => {
   else if (!mod && e.key.toLowerCase() === 'r') resetRotation();
 });
 window.addEventListener('keyup', e => { if (e.code === 'Space') spaceHeld = false; });
-window.addEventListener('resize', () => { resize(); if ($('layers').classList.contains('show')) placeLayersPanel(); });
+window.addEventListener('resize', () => { applySide(); if ($('layers').classList.contains('show')) placeLayersPanel(); });
 
 function toggleFlip() { cam.flip = !cam.flip; $('bFlip').classList.toggle('on', cam.flip); kick(); }
 
@@ -1255,7 +1279,7 @@ $('bPFlow').onclick = () => { brush.pFlow = !brush.pFlow; store.set('pFlow', bru
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 $('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView; $('bRot').onclick = resetRotation;
 $('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); if ($('orbitBar').classList.contains('show')) placeOrbitBar(); };
-$('bLayers').onclick = () => { $('layers').classList.toggle('show'); $('bLayers').classList.toggle('on', $('layers').classList.contains('show')); renderLayers(); };
+$('bLayers').onclick = () => setLayersOpen(!$('layers').classList.contains('show'));
 $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
 $('bTiles').onclick = () => { showTiles = !showTiles; store.set('showTiles', showTiles); $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none'; kick(); };
 $('backend').value = backendPref;
@@ -1279,18 +1303,80 @@ function placeLayersPanel() {
   const ob = $('orbitBar'), p = $('layers'), top = $('top').getBoundingClientRect().bottom + 8;
   if (ob.classList.contains('show')) placeOrbitBar();
   const bot = (ob.classList.contains('show') ? ob.getBoundingClientRect().top : $('drawer').getBoundingClientRect().top) - 8;
-  p.style.top = top + 'px'; p.style.maxHeight = Math.max(200, bot - top) + 'px';
+  p.style.top = top + 'px'; p.style.height = Math.max(200, bot - top) + 'px';
+}
+const layersUI = { w: store.get('layersW', 0), strip: store.get('layersStrip', null) };
+function layersMaxW() { return Math.max(160, Math.min(480, innerWidth - 140)); }
+function layersFullW() { const w = layersUI.w || Math.min(320, Math.round(innerWidth * 0.5)); return Math.max(160, Math.min(layersMaxW(), w)); }
+function layersStrip() { return layersUI.strip === null ? innerWidth < 600 : layersUI.strip; }
+function applySide() {
+  const open = $('layers').classList.contains('show'), strip = layersStrip(), w = strip ? 96 : layersFullW();
+  document.documentElement.style.setProperty('--lw', w + 'px');
+  document.documentElement.style.setProperty('--side', open ? (w + 16) + 'px' : '0px');
+  $('layers').classList.toggle('strip', strip);
+  $('bLayerMode').textContent = strip ? 'Full' : 'Strip';
+  resize();
+  if ($('orbitBar').classList.contains('show')) placeOrbitBar();
+}
+function setLayersOpen(on) {
+  $('layers').classList.toggle('show', on); $('bLayers').classList.toggle('on', on);
+  applySide(); renderLayers();
+}
+function setLayersStrip(on) { layersUI.strip = on; store.set('layersStrip', on); applySide(); renderLayers(); }
+let layersTimer = 0;
+function scheduleLayers() { if (!$('layers').classList.contains('show')) return; clearTimeout(layersTimer); layersTimer = setTimeout(renderLayers, 250); }
+const thumbSrc = document.createElement('canvas'); thumbSrc.width = thumbSrc.height = T;
+function layerThumb(l, size) {
+  const t = l.levels[l.maxL].map.get(K(0, 0)), key = l.kind + ':' + (t ? t.ver : -1) + ':' + l.maxL + ':' + size + ':' + (l.s3 ? l.s3.map : '');
+  if (l._thumb && l._thumb.key === key) return l._thumb.cv;
+  const cv = (l._thumb && l._thumb.cv.width === size * 2) ? l._thumb.cv : document.createElement('canvas');
+  cv.width = cv.height = size * 2; cv.className = 'lthumb';
+  const g = cv.getContext('2d'), S = size * 2, c = S / 8;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) & 1 ? '#d8d8d8' : '#ffffff'; g.fillRect(x * c, y * c, c, c); }
+  if (l.kind === '3d') {
+    g.fillStyle = 'rgba(28,28,30,.85)'; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#9fc4ff'; g.font = 'bold ' + Math.round(S * 0.34) + 'px -apple-system,system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('3D', S / 2, S / 2);
+  } else if (t) {
+    thumbSrc.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(tilePixels(t)), T, T), 0, 0);
+    const sw = Math.max(1, Math.ceil(l.w / (1 << l.maxL))), sh = Math.max(1, Math.ceil(l.h / (1 << l.maxL))), k = Math.min(S / sw, S / sh), dw = sw * k, dh = sh * k;
+    g.imageSmoothingEnabled = k < 1;
+    g.drawImage(thumbSrc, 0, 0, sw, sh, (S - dw) / 2, (S - dh) / 2, dw, dh);
+  }
+  l._thumb = { key, cv };
+  return cv;
+}
+function selectLayer(l) {
+  doc.activeId = l.id;
+  if (l.kind === 'ref' && tool === 'draw') toast('Reference selected: use Move to place it, Pick to sample it');
+  if (l.kind === '3d' && tool === 'draw') toast('3D layer selected: Edit 3D view to orbit, Move to place it');
+  renderLayers();
+}
+function renderStrip(list) {
+  for (let i = doc.layers.length - 1; i >= 0; i--) {
+    const l = doc.layers[i], act = l.id === doc.activeId, th = layerThumb(l, 64);
+    th.onclick = () => selectLayer(l);
+    th.style.opacity = l.visible ? '1' : '0.35';
+    list.appendChild(el('div', { cls: 'tcell' + (act ? ' act' : '') }, [
+      th,
+      el('div', { cls: 'tname', textContent: l.name }),
+      el('button', { cls: 'tbtn' + (l.visible ? '' : ' on'), textContent: l.visible ? 'Hide' : 'Show', on: { click: () => { l.visible = !l.visible; touchLayer(l); renderLayers(); } } })
+    ]));
+  }
 }
 function renderLayers() {
   const list = $('layerList');
   if (!$('layers').classList.contains('show')) return;
   placeLayersPanel();
   list.innerHTML = '';
+  if (layersStrip()) { renderStrip(list); return; }
   for (let i = doc.layers.length - 1; i >= 0; i--) {
-    const l = doc.layers[i], act = l.id === doc.activeId;
+    const l = doc.layers[i], act = l.id === doc.activeId, th = layerThumb(l, 40);
+    th.onclick = () => selectLayer(l);
+    th.style.opacity = l.visible ? '1' : '0.35';
     list.appendChild(el('div', { cls: 'lrow' + (act ? ' act' : '') }, [
+      th,
       el('button', { textContent: l.visible ? 'Hide' : 'Show', cls: l.visible ? '' : 'on', on: { click: () => { l.visible = !l.visible; touchLayer(l); renderLayers(); } } }),
-      el('button', { cls: 'lname', textContent: l.name, on: { click: () => { doc.activeId = l.id; if (l.kind === 'ref' && tool === 'draw') toast('Reference selected: use Move to place it, Pick to sample it'); if (l.kind === '3d' && tool === 'draw') toast('3D layer selected: Edit 3D view to orbit, Move to place it'); renderLayers(); } } }),
+      el('button', { cls: 'lname', textContent: l.name, on: { click: () => selectLayer(l) } }),
       el('span', { cls: 'ltag', textContent: l.kind === 'ref' ? 'REF ' + l.w + '×' + l.h : l.kind === '3d' ? '3D' + (l.s3 && l.s3.clips.length ? ' · ' + l.s3.clips.length + ' anim' : '') : (BLEND_LABEL[l.blend] + ' ' + Math.round(l.opacity * 100) + '%') })
     ]));
     if (!act) continue;
@@ -1349,6 +1435,41 @@ function deleteLayer(l) {
 $('delYes').onclick = () => { $('delSheet').classList.remove('show'); if (pendingDelete) deleteLayer(pendingDelete); pendingDelete = null; };
 $('delNo').onclick = () => { $('delSheet').classList.remove('show'); pendingDelete = null; };
 $('bAddLayer').onclick = () => addPaintLayer();
+$('bAddLayerS').onclick = () => addPaintLayer();
+$('bLayerMode').onclick = () => setLayersStrip(!layersStrip());
+$('bLayerClose').onclick = () => setLayersOpen(false);
+(() => {
+  const edge = $('layersEdge'), panel = $('layers');
+  let ed = null, raf = 0;
+  edge.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { edge.setPointerCapture(e.pointerId); } catch (_) {}
+    ed = { id: e.pointerId, x: e.clientX, w: panel.getBoundingClientRect().width, moved: false, nw: 0 };
+    edge.classList.add('dragging');
+  });
+  edge.addEventListener('pointermove', e => {
+    if (!ed || e.pointerId !== ed.id) return;
+    const dx = e.clientX - ed.x;
+    if (!ed.moved && Math.abs(dx) < 6) return;
+    ed.moved = true;
+    ed.nw = Math.max(96, Math.min(layersMaxW(), ed.w - dx));
+    panel.classList.remove('strip');
+    document.documentElement.style.setProperty('--lw', ed.nw + 'px');
+    document.documentElement.style.setProperty('--side', (ed.nw + 16) + 'px');
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; resize(); });
+  });
+  const fin = e => {
+    if (!ed || e.pointerId !== ed.id) return;
+    const d = ed; ed = null; edge.classList.remove('dragging');
+    if (!d.moved) { setLayersStrip(!layersStrip()); return; }
+    if (d.nw < 150) { layersUI.strip = true; }
+    else { layersUI.strip = false; layersUI.w = Math.round(d.nw); store.set('layersW', layersUI.w); }
+    store.set('layersStrip', layersUI.strip);
+    applySide(); renderLayers();
+  };
+  edge.addEventListener('pointerup', fin);
+  edge.addEventListener('pointercancel', fin);
+})();
 
 let pendingImport = null;
 $('bImport').onclick = () => $('file').click();
@@ -2142,7 +2263,7 @@ async function demo3D() {
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
