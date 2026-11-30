@@ -73,3 +73,5 @@ Add an `async def test_something(pg):` function in `run_tests.py` that uses `che
 python3 tests/run_beta_tests.py            # static, render, engine, input, stress
 python3 tests/run_beta_tests.py render     # one group
 ```
+
+The `3d` group serves three.js 0.187.0 from a local copy so it runs offline. Install it once with `npm install --prefix tests three@0.187.0` (the folder is git-ignored). Without it the tests try jsDelivr directly.
