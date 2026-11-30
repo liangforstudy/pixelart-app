@@ -1268,6 +1268,8 @@ async def test_new_canvas_size_on_screen(pg):
     check('new canvas: Pixel Art hides the size boxes', not await pg.locator('#newCanvasSizeBox').is_visible())
     await pg.locator('#newCanvasCreateBtn').click(); await pg.wait_for_timeout(400)
     check('new canvas: Create Canvas opens the resize screen at 32 x 32', await pg.evaluate(SCREEN_OPEN) and await pg.evaluate(RECT) == [0, 0, 32, 32])
+    labels = await pg.evaluate("() => { const out=[]; const o=CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText=function(t,...a){ out.push(String(t)); return o.call(this,t,...a); }; RS.rect={x:0,y:0,w:40,h:24}; rsDraw(); CanvasRenderingContext2D.prototype.fillText=o; RS.rect={x:0,y:0,w:32,h:32}; rsDraw(); return out; }")
+    check('new canvas: width and height drawn on the edges', '40' in labels and '24' in labels, labels)
     check('new canvas: info says "new canvas"', 'new canvas' in await pg.locator('#rsDetail').inner_text())
     await rs_drag(pg, (32, 32), (48.2, 24.2))
     check('new canvas: corner drag sets 48 x 24', await pg.evaluate(RECT) == [0, 0, 48, 24], await pg.evaluate(RECT))

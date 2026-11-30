@@ -1820,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_19';
+const BUILD_VERSION = 'V2_8_20';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5857,6 +5857,15 @@ function rsDraw(){
     // the rectangle + handles
     ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2; ctx.strokeRect(rx,ry,rw,rh);
     rsHandles().forEach(h=>{ ctx.fillStyle='#fff'; ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(h.x,h.y,7,0,Math.PI*2); ctx.fill(); ctx.stroke(); });
+    rsDrawDimension(ctx, String(r.w), Math.min(RS.cssW-20, Math.max(20, rx+rw/2)), Math.max(14, ry-26), 0);
+    rsDrawDimension(ctx, String(r.h), Math.max(14, rx-26), Math.min(RS.cssH-20, Math.max(20, ry+rh/2)), -Math.PI/2);
+}
+function rsDrawDimension(ctx, text, x, y, angle){
+    ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+    ctx.font='600 15px -apple-system, system-ui, sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.lineJoin='round'; ctx.lineWidth=4; ctx.strokeStyle='rgba(0,0,0,0.85)'; ctx.strokeText(text, 0, 0);
+    ctx.fillStyle='#fff'; ctx.fillText(text, 0, 0);
+    ctx.restore();
 }
 // 8 handles in screen space; flags say which edges each one moves.
 function rsHandles(){
