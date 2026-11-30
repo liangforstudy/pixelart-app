@@ -84,6 +84,8 @@ GROUPS = {
                    ['test_background_fill', 'test_background_mapart']),
     'cloud': ('Cloud Sync and share links (V2_8): opt-in per project (#ctx-cloud, cloudLinkProject/cloudUnlinkProject, relink choice sheet cloudResolveChoice), pixel-app/ folder, cloud, cloudState, cloudSync/cloudSyncOnce, cloudConnect, cloudMarkDirty/cloudMarkDeleted (hooked into persistProject/deleteProjectRecord), #galleryCloudBar, #cloud-modal sheets, openShareSheet, shareCompress, checkIncomingShare, saveDataLooksValid, #ctx-share.',
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
+    'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
+                ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
     'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu).',
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
 }
@@ -333,6 +335,75 @@ async def test_pencil_and_undo(pg):
     check('pencil: tap draws a pixel', await px(pg, 5, 5) == '#112233', await px(pg, 5, 5))
     await pg.evaluate("() => undo()")
     check('pencil: undo removes it', await px(pg, 5, 5) is None)
+
+async def test_mirror_between_and_undo(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; setMirrorAxis('v'); }")
+    check('mirror: default line between pixels at the centre', await pg.evaluate("() => activeLayer().mirror.vx === 16 && !activeLayer().mirror.onPixel"))
+    await tap(pg, 5, 5)
+    check('mirror between: tap mirrors 5 -> 26', await px(pg, 5, 5) == '#112233' and await px(pg, 26, 5) == '#112233')
+    await tap(pg, 15, 7)
+    check('mirror between: 15 -> 16 (no shared column)', await px(pg, 16, 7) == '#112233')
+    await pg.evaluate("() => undo()")
+    check('mirror: one undo removes both halves', await px(pg, 15, 7) is None and await px(pg, 16, 7) is None and await px(pg, 26, 5) == '#112233')
+    check('mirror: overlay shows a dashed line and a knob', await pg.evaluate("() => !!document.querySelector('#mirrorOverlay .mirror-line.v.between') && !!document.querySelector('#mirrorOverlay .mirror-knob.v')"))
+
+async def test_mirror_on_pixel(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; setMirrorAxis('v'); setMirrorOnPixel(true); }")
+    check('mirror on pixel: line sits on a pixel centre', await pg.evaluate("() => activeLayer().mirror.vx === 16.5"))
+    await tap(pg, 5, 5)
+    check('mirror on pixel: 5 -> 27', await px(pg, 27, 5) == '#112233' and await px(pg, 26, 5) is None)
+    await tap(pg, 16, 9)
+    check('mirror on pixel: shared column maps to itself', await px(pg, 16, 9) == '#112233' and await px(pg, 17, 9) is None)
+    check('mirror on pixel: overlay highlights the shared column', await pg.evaluate("() => !!document.querySelector('#mirrorOverlay .mirror-col.v')"))
+
+async def test_mirror_four_way_and_brush(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; setMirrorAxis('both'); }")
+    await tap(pg, 3, 4)
+    check('mirror 4-way: all four corners', all([await px(pg, 3, 4), await px(pg, 28, 4), await px(pg, 3, 27), await px(pg, 28, 27)]))
+    await pg.evaluate("() => { undo(); setMirrorAxis('v'); selectPixelTool('brush'); const s=document.getElementById('pixel-brush-size'); s.value=3; s.dispatchEvent(new Event('input')); }")
+    await tap(pg, 6, 10)
+    sym = await pg.evaluate("() => { const d=activeLayer().pixelData; let n=0; for(let x=0;x<32;x++) for(let y=0;y<32;y++){ if(!!d[x][y]!==!!d[31-x][y]) return -1; if(d[x][y]) n++; } return n; }")
+    check('mirror brush: footprint is mirrored exactly', sym > 2, sym)
+
+async def test_mirror_shapes_and_fill(pg):
+    await pg.evaluate("() => { selectedColor = '#112233'; setMirrorAxis('v'); handleToolBtn('line'); }")
+    a = await grid_point(pg, 2, 3); b = await grid_point(pg, 9, 12)
+    await pg.mouse.move(*a); await pg.mouse.down(); await pg.mouse.move(*b, steps=6); await pg.mouse.up(); await pg.wait_for_timeout(80)
+    ok = await pg.evaluate("() => { const d=activeLayer().pixelData; let n=0; for(let x=0;x<32;x++) for(let y=0;y<32;y++){ if(!!d[x][y]!==!!d[31-x][y]) return false; if(d[x][y]) n++; } return n > 10; }")
+    check('mirror line tool: mirrored copy, no gaps', ok and await px(pg, 29, 3) == '#112233' and await px(pg, 22, 12) == '#112233')
+    await pg.evaluate("() => { undo(); for(let y=0;y<32;y++) plot(10,y); setMirrorAxis('off'); for(let y=0;y<32;y++) plot(21,y); setMirrorAxis('v'); selectedColor='#AA0000'; handleToolBtn('bucket'); }")
+    await tap(pg, 2, 2)
+    check('mirror fill: mirrored tap fills the other side too', await px(pg, 2, 20) == '#AA0000' and await px(pg, 29, 20) == '#AA0000' and await px(pg, 15, 20) is None)
+
+async def test_mirror_per_layer_and_save(pg):
+    await pg.evaluate("() => { setMirrorAxis('h'); setMirrorOnPixel(true); }")
+    await pg.evaluate("() => addPixelLayer()")
+    check('mirror per layer: a new layer starts with mirror off', await pg.evaluate("() => !activeMirror() && document.getElementById('mirrorAxis-off').classList.contains('active')"))
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor='#112233'; }")
+    await tap(pg, 4, 4)
+    check('mirror per layer: no mirror on the other layer', await px(pg, 4, 27) is None and await px(pg, 4, 26) is None)
+    saved = await pg.evaluate("() => serializeLayer(layers.find(l => l.mirror && l.mirror.axis === 'h'))")
+    check('mirror: saved with the layer', saved.get('mirror') == {'axis': 'h', 'onPixel': True, 'vx': saved['mirror']['vx'], 'hy': 16.5}, saved.get('mirror'))
+
+async def test_mirror_knob_drag(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor='#112233'; setMirrorAxis('v'); }")
+    k = await pg.evaluate("() => { const r=document.querySelector('#mirrorOverlay .mirror-knob.v').getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2]; }")
+    tx, _ = await grid_point(pg, 22, 0)
+    await pg.mouse.move(*k); await pg.mouse.down(); await pg.mouse.move(tx + 2, k[1], steps=8); await pg.mouse.up(); await pg.wait_for_timeout(80)
+    vx = await pg.evaluate("() => activeLayer().mirror.vx")
+    check('mirror knob: dragging moves the line and snaps between pixels', vx in (22, 23), vx)
+    check('mirror knob: dragging draws nothing', await pg.evaluate("() => activeLayer().pixelData.every(c => c.every(v => !v))"))
+
+async def test_mirror_second_finger(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); setMirrorAxis('v'); }")
+    t = await touch_session(pg)
+    k = await pg.evaluate("() => { const r=document.querySelector('#mirrorOverlay .mirror-knob.v').getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2]; }")
+    await t('touchStart', [(k[0], k[1])]); await pg.wait_for_timeout(40)
+    await t('touchMove', [(k[0] + 60, k[1])]); await pg.wait_for_timeout(30)
+    await t('touchStart', [(k[0] + 60, k[1]), (k[0] + 20, k[1] + 150)]); await pg.wait_for_timeout(30)
+    await t('touchMove', [(k[0] + 90, k[1]), (k[0] + 40, k[1] + 190)]); await pg.wait_for_timeout(30)
+    await t('touchEnd', []); await pg.wait_for_timeout(80)
+    check('mirror knob: a second finger cancels the drag and puts the line back', await pg.evaluate("() => activeLayer().mirror.vx === 16"))
 
 class FakeGitHub:
     """In-memory stand-in for the parts of api.github.com Cloud Sync and share links use."""

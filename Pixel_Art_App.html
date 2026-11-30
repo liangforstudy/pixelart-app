@@ -66,6 +66,17 @@
            to be hidden always, so over a reference layer or with tools that
            have no pixel cursor the mouse vanished. */
         .canvas-container.pixel-cursor-mode { cursor: none; }
+        #mirrorOverlay .mirror-line { position: absolute; pointer-events: none; }
+        #mirrorOverlay .mirror-line.v { top: 0; bottom: 0; width: 0; border-left: 2px dashed #00d0ff; margin-left: -1px; }
+        #mirrorOverlay .mirror-line.h { left: 0; right: 0; height: 0; border-top: 2px dashed #00d0ff; margin-top: -1px; }
+        #mirrorOverlay .mirror-line.on-pixel.v { border-left-style: solid; border-left-width: 1px; margin-left: 0; }
+        #mirrorOverlay .mirror-line.on-pixel.h { border-top-style: solid; border-top-width: 1px; margin-top: 0; }
+        #mirrorOverlay .mirror-col { position: absolute; background: rgba(0,208,255,0.18); pointer-events: none; }
+        #mirrorOverlay .mirror-col.v { top: 0; bottom: 0; }
+        #mirrorOverlay .mirror-col.h { left: 0; right: 0; }
+        #mirrorOverlay .mirror-knob { position: absolute; width: 44px; height: 44px; pointer-events: none; }
+        #mirrorOverlay .mirror-knob::before { content: ''; position: absolute; left: 12px; top: 12px; width: 16px; height: 16px; border-radius: 50%; background: #00d0ff; border: 2px solid #fff; box-shadow: 0 0 3px rgba(0,0,0,0.6); }
+        #mirrorOverlay .mirror-knob.dragging::before { background: #fff; border-color: #00d0ff; }
         /* Checkerboard profile system (Roadmap item 10): built-in profiles
            set --checker-a/--checker-b (and optionally --checker-solid) as
            CSS custom properties on the element itself via
@@ -1278,6 +1289,7 @@
                     <canvas id="floatBuffer" class="layer-canvas"></canvas>
                     <canvas id="shapePreview" class="layer-canvas" style="z-index:160; display:none; opacity:0.85;"></canvas>
                     <div id="gridOverlay" style="position:absolute; top:0; left:0; pointer-events:none; z-index:170; display:none;"></div>
+                    <div id="mirrorOverlay" style="position:absolute; top:0; left:0; right:0; bottom:0; pointer-events:none; z-index:172; display:none;"></div>
                     <canvas id="vectorHandlesOverlay" class="layer-canvas reference-canvas" style="z-index:175; display:none;"></canvas>
                     <canvas id="gradientBackboneOverlay" class="layer-canvas reference-canvas" style="z-index:176; display:none;"></canvas>
                     <canvas id="selectionOverlay" style="position:absolute;left:0;top:0;pointer-events:none;z-index:177;display:none;"></canvas>
@@ -1337,6 +1349,21 @@
                         <button class="btn" id="bucketFillSelBtn" onclick="uiAction(fillWholeSelection)">FILL SELECTION</button>
                     </div>
                     <div style="font-size:10px;color:#888;line-height:1.4;padding:2px 4px 6px;">Tap to fill. Hold still, then drag left/right to set the threshold live. Drag straight away to fill every area you cross. Fills stay inside any selection.</div>
+                </div>
+                <div id="mirrorControls" style="display:none;">
+                    <div class="panel-subtitle">MIRROR (THIS LAYER)</div>
+                    <div class="row">
+                        <button class="btn active" id="mirrorAxis-off" onclick="uiAction(() => setMirrorAxis('off'))">OFF</button>
+                        <button class="btn" id="mirrorAxis-v" onclick="uiAction(() => setMirrorAxis('v'))">LEFT | RIGHT</button>
+                        <button class="btn" id="mirrorAxis-h" onclick="uiAction(() => setMirrorAxis('h'))">TOP / BOTTOM</button>
+                        <button class="btn" id="mirrorAxis-both" onclick="uiAction(() => setMirrorAxis('both'))">4-WAY</button>
+                    </div>
+                    <div class="row" id="mirrorOptionsRow">
+                        <button class="btn active" id="mirrorBetweenBtn" onclick="uiAction(() => setMirrorOnPixel(false))">BETWEEN 2 PIXELS</button>
+                        <button class="btn" id="mirrorOnPixelBtn" onclick="uiAction(() => setMirrorOnPixel(true))">ON A PIXEL</button>
+                        <button class="btn" id="mirrorCentreBtn" onclick="uiAction(centreMirror)">CENTRE</button>
+                    </div>
+                    <div id="mirrorHint" style="font-size:10px;color:#888;line-height:1.4;padding:2px 4px 6px;">Drag the blue dot on the line to move it. Between 2 pixels: even-width symmetry. On a pixel: that pixel row/column is shared (odd width). Each layer keeps its own mirror.</div>
                 </div>
                 <div id="colorToAlphaControls" style="display:none;">
                     <div class="panel-subtitle">COLOUR TO ALPHA • BACKGROUND REMOVAL</div>
@@ -1793,7 +1820,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_13';
+const BUILD_VERSION = 'V2_8_14';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -6051,6 +6078,7 @@ function layoutAll() {
     updateRotationFab();
     updateUndoRedoFabs();
     updateGridOverlay();
+    renderMirrorOverlay();
     updateBackgroundFill();
     updateVectorHandles();
     // canvasWrap has generous padding (set in JS, see updateCanvasWrapPadding)
@@ -6828,6 +6856,8 @@ function updateToolVisibility() {
     show('flipToolsSection', type === 'pixel' || type === 'image' || type === 'mask' || type === 'clip' || type === 'reference');
     const wc = document.getElementById('wandControls'); if (wc) wc.style.display = ((currentTool === 'wand' || currentTool === 'lasso') && (isPixelLike(layer) || type === 'reference')) ? '' : 'none';
     const bc = document.getElementById('bucketControls'); if (bc) bc.style.display = (currentTool === 'bucket' && isPixelLike(layer)) ? '' : 'none';
+    show('mirrorControls', isPixelLike(layer));
+    refreshMirrorUI();
     const ec = document.getElementById('eyedropControls'); if (ec) { ec.style.display = currentTool === 'eyedrop' ? '' : 'none'; if (currentTool === 'eyedrop') renderEyedropSampleRow(); }
     updateSelectionToolsVisibility();
 
@@ -9183,9 +9213,9 @@ function showShapePreview(kind, start, end) {
     canvas.style.height = (gridH * scale) + 'px';
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, gridW, gridH);
-    const pts = kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
+    const pts = mirrorPointList(kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
               : kind === 'rect' ? rectOutlinePixels(start.x, start.y, end.x, end.y)
-              : ellipseOutlinePixels(start.x, start.y, end.x, end.y);
+              : ellipseOutlinePixels(start.x, start.y, end.x, end.y));
     ctx.fillStyle = selectedColor || '#000000';
     pts.forEach(([x, y]) => { if (x >= 0 && x < gridW && y >= 0 && y < gridH) ctx.fillRect(x, y, 1, 1); });
     canvas.style.display = 'block';
@@ -9200,10 +9230,116 @@ function hideShapePreview() {
 function commitShape(kind, start, end) {
     const layer = activeLayer();
     if (!isPixelLike(layer)) return;
-    const pts = kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
+    const pts = mirrorPointList(kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
               : kind === 'rect' ? rectOutlinePixels(start.x, start.y, end.x, end.y)
-              : ellipseOutlinePixels(start.x, start.y, end.x, end.y);
+              : ellipseOutlinePixels(start.x, start.y, end.x, end.y));
     bulkPixelWrite(() => pts.forEach(([x, y]) => layer.plot(x, y, selectedColor)));
+}
+
+let mirrorDragAxis = null;
+function mirrorSnap(a, onPixel) { return onPixel ? Math.floor(a) + 0.5 : Math.round(a); }
+function ensureLayerMirror(l) {
+    if (!l.mirror) l.mirror = { axis: 'off', onPixel: false, vx: mirrorSnap(gridW / 2, false), hy: mirrorSnap(gridH / 2, false) };
+    return l.mirror;
+}
+function activeMirror(l) {
+    l = l || activeLayer();
+    const m = l && l.mirror;
+    return m && m.axis && m.axis !== 'off' && isPixelLike(l) ? m : null;
+}
+function mirrorTargets(x, y, l) {
+    const m = activeMirror(l);
+    if (!m) return [[x, y]];
+    const v = m.axis !== 'h', h = m.axis !== 'v';
+    const mx = Math.round(2 * m.vx - 1 - x), my = Math.round(2 * m.hy - 1 - y);
+    const out = [[x, y]];
+    const add = (a, b) => { if (!out.some(p => p[0] === a && p[1] === b)) out.push([a, b]); };
+    if (v) add(mx, y);
+    if (h) add(x, my);
+    if (v && h) add(mx, my);
+    return out;
+}
+function mirrorPointList(pts, l) {
+    if (!activeMirror(l)) return pts;
+    const seen = new Set(), out = [];
+    pts.forEach(([x, y]) => mirrorTargets(x, y, l).forEach(([a, b]) => { const k = a + ',' + b; if (!seen.has(k)) { seen.add(k); out.push([a, b]); } }));
+    return out;
+}
+function computeBucketMaskMirrored(sample, x, y, tol) {
+    const res = computeBucketMask(sample, x, y, tol);
+    const t = mirrorTargets(x, y);
+    if (t.length < 2) return res;
+    let mask = res && res.count ? res.mask : null;
+    for (let j = 1; j < t.length; j++) {
+        const [mx, my] = t[j];
+        if (mx < 0 || my < 0 || mx >= gridW || my >= gridH) continue;
+        if (mask && mask[my * gridW + mx]) continue;
+        const r = computeBucketMask(sample, mx, my, tol);
+        if (!r || !r.count) continue;
+        if (!mask) mask = r.mask; else for (let i = 0; i < mask.length; i++) if (r.mask[i]) mask[i] = 1;
+    }
+    if (!mask) return res;
+    let count = 0; for (let i = 0; i < mask.length; i++) if (mask[i]) count++;
+    return { mask, count };
+}
+function setMirrorAxis(axis) {
+    const l = activeLayer(); if (!isPixelLike(l)) return;
+    ensureLayerMirror(l).axis = axis;
+    refreshMirrorUI();
+}
+function setMirrorOnPixel(on) {
+    const l = activeLayer(); if (!isPixelLike(l)) return;
+    const m = ensureLayerMirror(l);
+    m.onPixel = !!on;
+    m.vx = Math.max(on ? 0.5 : 0, Math.min(on ? gridW - 0.5 : gridW, mirrorSnap(m.vx, on)));
+    m.hy = Math.max(on ? 0.5 : 0, Math.min(on ? gridH - 0.5 : gridH, mirrorSnap(m.hy, on)));
+    refreshMirrorUI();
+}
+function centreMirror() {
+    const l = activeLayer(); if (!isPixelLike(l)) return;
+    const m = ensureLayerMirror(l);
+    m.vx = mirrorSnap(gridW / 2, m.onPixel); m.hy = mirrorSnap(gridH / 2, m.onPixel);
+    refreshMirrorUI();
+}
+function refreshMirrorUI() {
+    const l = activeLayer();
+    const m = l && l.mirror ? l.mirror : { axis: 'off', onPixel: false };
+    ['off', 'v', 'h', 'both'].forEach(a => { const b = document.getElementById('mirrorAxis-' + a); if (b) b.classList.toggle('active', (m.axis || 'off') === a); });
+    const bt = document.getElementById('mirrorBetweenBtn'); if (bt) bt.classList.toggle('active', !m.onPixel);
+    const op = document.getElementById('mirrorOnPixelBtn'); if (op) op.classList.toggle('active', !!m.onPixel);
+    const row = document.getElementById('mirrorOptionsRow'); if (row) row.style.opacity = (m.axis && m.axis !== 'off') ? '' : '0.5';
+    renderMirrorOverlay();
+}
+function renderMirrorOverlay() {
+    const ov = document.getElementById('mirrorOverlay'); if (!ov) return;
+    const m = activeMirror();
+    if (!m) { ov.style.display = 'none'; ov.innerHTML = ''; return; }
+    ov.style.display = 'block';
+    const kind = m.onPixel ? 'on-pixel' : 'between';
+    const drag = mirrorDragAxis;
+    let html = '';
+    if (m.axis !== 'h') {
+        const left = m.vx * scale;
+        if (m.onPixel) html += '<div class="mirror-col v" style="left:' + ((m.vx - 0.5) * scale) + 'px;width:' + scale + 'px"></div>';
+        html += '<div class="mirror-line v ' + kind + '" style="left:' + left + 'px"></div>';
+        html += '<div class="mirror-knob v' + (drag === 'v' ? ' dragging' : '') + '" data-axis="v" style="left:' + (left - 22) + 'px;top:0"></div>';
+    }
+    if (m.axis !== 'v') {
+        const top = m.hy * scale;
+        if (m.onPixel) html += '<div class="mirror-col h" style="top:' + ((m.hy - 0.5) * scale) + 'px;height:' + scale + 'px"></div>';
+        html += '<div class="mirror-line h ' + kind + '" style="top:' + top + 'px"></div>';
+        html += '<div class="mirror-knob h' + (drag === 'h' ? ' dragging' : '') + '" data-axis="h" style="top:' + (top - 22) + 'px;left:0"></div>';
+    }
+    ov.innerHTML = html;
+}
+function mirrorKnobAt(cx, cy) {
+    if (!activeMirror()) return null;
+    const ov = document.getElementById('mirrorOverlay'); if (!ov) return null;
+    for (const k of ov.querySelectorAll('.mirror-knob')) {
+        const r = k.getBoundingClientRect();
+        if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) return k.dataset.axis;
+    }
+    return null;
 }
 
 /* ============================================================
@@ -10685,6 +10821,18 @@ function setupDrawingEvents() {
         const localY = ry + (gridH * scale) / 2;
         return [Math.floor(localX / scale), Math.floor(localY / scale)];
     };
+    const getFloatPosFromClient = (cx, cy) => {
+        const r = container.getBoundingClientRect();
+        const dx = (cx - (r.left + r.width / 2)) / cameraScale, dy = (cy - (r.top + r.height / 2)) / cameraScale;
+        const rad = -cameraRotation * Math.PI / 180;
+        return [(dx * Math.cos(rad) - dy * Math.sin(rad) + (gridW * scale) / 2) / scale, (dx * Math.sin(rad) + dy * Math.cos(rad) + (gridH * scale) / 2) / scale];
+    };
+    const endMirrorDrag = (revert) => {
+        const d = g.mirrorDrag; if (!d) return;
+        g.mirrorDrag = null; mirrorDragAxis = null;
+        if (revert) { if (d.axis === 'v') d.m.vx = d.orig; else d.m.hy = d.orig; }
+        renderMirrorOverlay();
+    };
     const getEventPos = (e) => {
         const cx = e.touches ? e.touches[0].clientX : e.clientX;
         const cy = e.touches ? e.touches[0].clientY : e.clientY;
@@ -10737,7 +10885,7 @@ function setupDrawingEvents() {
     const parseStoredRGBA=(v)=>{if(!v)return[0,0,0,0];let m=String(v).match(/^#([0-9a-f]{6})$/i);if(m)return[parseInt(m[1].slice(0,2),16),parseInt(m[1].slice(2,4),16),parseInt(m[1].slice(4,6),16),1];m=String(v).match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);return m?[+m[1],+m[2],+m[3],m[4]==null?1:+m[4]]:[0,0,0,0];};
     const rgbaString=(r,g,b,a)=>a<=.0005?null:(a>=.9995?'#'+[r,g,b].map(v=>Math.round(v).toString(16).padStart(2,'0')).join('').toUpperCase():`rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a.toFixed(4)})`);
     const blendPixel=(l,x,y,sr,sg,sb,sa,erase)=>{if(x<0||y<0||x>=l.gridW||y>=l.gridH)return;const[dr,dg,db,da]=parseStoredRGBA(l.pixelData[x][y]);if(erase){l.plot(x,y,rgbaString(dr,dg,db,da*(1-sa)));return;}const oa=sa+da*(1-sa);l.plot(x,y,rgbaString((sr*sa+dr*da*(1-sa))/oa,(sg*sa+dg*da*(1-sa))/oa,(sb*sa+db*da*(1-sa))/oa,oa));};
-    const applyPixelToolAt=(cx,cy)=>{const l=activeLayer();if(!isPixelLike(l))return;const s=window.getPixelToolStroke();let c=portraitStrokeColor!==null?portraitStrokeColor:selectedColor;const erase=!!s.erase;if(erase)c='#000000';const[sr,sg,sb]=parseStoredRGBA(c||'#000000');if(s.size===1&&!s.soft){l.plot(cx,cy,erase?null:c);return;}const r=s.size/2;bulkPixelWrite(()=>{for(let y=Math.floor(cy-r);y<=Math.ceil(cy+r-1);y++)for(let x=Math.floor(cx-r);x<=Math.ceil(cx+r-1);x++){let a=s.alpha;if(s.soft){const d=Math.hypot(x+.5-(cx+.5),y+.5-(cy+.5))/Math.max(.5,r);if(d>1)continue;a*=Math.pow(Math.max(0,1-d),2);}blendPixel(l,x,y,sr,sg,sb,a,erase);}});};
+    const applyPixelToolAt=(cx,cy)=>{const l=activeLayer();if(!isPixelLike(l))return;const s=window.getPixelToolStroke();let c=portraitStrokeColor!==null?portraitStrokeColor:selectedColor;const erase=!!s.erase;if(erase)c='#000000';const[sr,sg,sb]=parseStoredRGBA(c||'#000000');if(s.size===1&&!s.soft){mirrorTargets(cx,cy,l).forEach(([mx,my])=>l.plot(mx,my,erase?null:c));return;}const r=s.size/2;const st=new Map();bulkPixelWrite(()=>{for(let y=Math.floor(cy-r);y<=Math.ceil(cy+r-1);y++)for(let x=Math.floor(cx-r);x<=Math.ceil(cx+r-1);x++){let a=s.alpha;if(s.soft){const d=Math.hypot(x+.5-(cx+.5),y+.5-(cy+.5))/Math.max(.5,r);if(d>1)continue;a*=Math.pow(Math.max(0,1-d),2);}mirrorTargets(x,y,l).forEach(([mx,my])=>{const k=mx+','+my,p=st.get(k);if(!p||p[2]<a)st.set(k,[mx,my,a]);});}st.forEach(([mx,my,a])=>blendPixel(l,mx,my,sr,sg,sb,a,erase));});};
     const doToolAt = (x, y) => {
         if (currentTool === 'eyedrop') {
             const activeL = activeLayer();
@@ -10800,7 +10948,7 @@ function setupDrawingEvents() {
             return;
         }
         if (currentTool === 'bucket') {
-            const res = computeBucketMask(buildBucketSample(layer), x, y);
+            const res = computeBucketMaskMirrored(buildBucketSample(layer), x, y);
             if (res && res.count) applyBucketMask(res.mask);
         } else plot(x, y);
     };
@@ -11628,7 +11776,7 @@ function setupDrawingEvents() {
         }
     };
     const updateBucketThreshold = (b) => {
-        const res = computeBucketMask(b.sample, b.x, b.y, b.tol);
+        const res = computeBucketMaskMirrored(b.sample, b.x, b.y, b.tol);
         b.mask = res ? res.mask : null;
         showBucketPreview(b.mask);
         showBucketThresholdHud(b.tol, res ? res.count : 0);
@@ -11650,7 +11798,7 @@ function setupDrawingEvents() {
         else if (!bucketFuzzy) same = sample[k] === sr && sample[k+1] === sg && sample[k+2] === sb && sample[k+3] === sa;
         else same = Math.hypot(sample[k]-sr, sample[k+1]-sg, sample[k+2]-sb) <= (bucketTolerance/100) * Math.sqrt(255*255*3);
         if (!same) { b.filled[i] = 1; return; }
-        const res = computeBucketMask(sample, px, py);
+        const res = computeBucketMaskMirrored(sample, px, py);
         if (!res || !res.count) { b.filled[i] = 1; return; }
         applyBucketMask(res.mask);
         for (let k = 0; k < res.mask.length; k++) if (res.mask[k]) b.filled[k] = 1;
@@ -11769,6 +11917,7 @@ function setupDrawingEvents() {
         g.pendingTouch = null;
         g.manualPan = null;
         g.xform = null;
+        endMirrorDrag(true);
         if (g.bucket) {
             // Always commit: beginEdit() armed the layer's history capture,
             // and commitEdit() is what releases it (a no-change commit
@@ -11904,6 +12053,14 @@ function setupDrawingEvents() {
         }
         if (!isInsideCanvas(cx, cy)) return;
 
+        { const axis = mirrorKnobAt(cx, cy); if (axis) {
+            const m = activeMirror();
+            g.mirrorDrag = { axis, m, orig: axis === 'v' ? m.vx : m.hy }; mirrorDragAxis = axis;
+            renderMirrorOverlay();
+            if (touches) e.preventDefault();
+            return;
+        } }
+
         if (transformActive()) {
             const layer = activeLayer();
             g.xform = { type: 'drag', x: cx, y: cy, gx: layer.gx, gy: layer.gy };
@@ -11938,6 +12095,17 @@ function setupDrawingEvents() {
 
     const onMove = (e) => {
         const touches = e.touches;
+
+        if (g.mirrorDrag) {
+            e.preventDefault();
+            if (touches && touches.length > 1) return;
+            const d = g.mirrorDrag;
+            const [fx, fy] = getFloatPosFromClient(touches ? touches[0].clientX : e.clientX, touches ? touches[0].clientY : e.clientY);
+            if (d.axis === 'v') d.m.vx = Math.max(d.m.onPixel ? 0.5 : 0, Math.min(d.m.onPixel ? gridW - 0.5 : gridW, mirrorSnap(fx, d.m.onPixel)));
+            else d.m.hy = Math.max(d.m.onPixel ? 0.5 : 0, Math.min(d.m.onPixel ? gridH - 0.5 : gridH, mirrorSnap(fy, d.m.onPixel)));
+            renderMirrorOverlay();
+            return;
+        }
 
         if (g.manualPan) {
             e.preventDefault();
@@ -12010,6 +12178,7 @@ function setupDrawingEvents() {
 
     const onEnd = (e) => {
         const touches = e.touches;
+        if (g.mirrorDrag) { if (!(touches && touches.length)) endMirrorDrag(false); return; }
         if (g.cameraGesture || g.xform || (g.manualPan && g.manualPan.moved)) g.hadGesture = true;
         if (g.hadGesture && !(touches && touches.length)) { lastGestureEndAt = performance.now(); g.hadGesture = false; }
         if (touches && touches.length >= 1) {
@@ -12133,7 +12302,7 @@ function setupDrawingEvents() {
     // hand-kept in sync every time a tool was added; it drifted at least
     // twice before being collapsed to this.
     // g.manualPan too: without it a mouse drag with the Pan tool (or Space) never moved.
-    window.addEventListener('mousemove', (e) => { if (isDrawing || g.xform || g.manualPan) onMove(e); });
+    window.addEventListener('mousemove', (e) => { if (isDrawing || g.xform || g.manualPan || g.mirrorDrag) onMove(e); });
     window.addEventListener('mouseup', onEnd);
     window.addEventListener('touchend', onEnd, {passive: false});
     window.addEventListener('touchcancel', onEnd, {passive: false});
@@ -12657,6 +12826,7 @@ async function copyToClipboard() {
 function serializeLayer(l) {
     const o = serializeLayerCore(l);
     if (typeof l.thumbOpacity === 'number' && l.thumbOpacity !== 1) o.thumbOpacity = l.thumbOpacity;
+    if (l.mirror && l.mirror.axis && l.mirror.axis !== 'off') o.mirror = { axis: l.mirror.axis, onPixel: !!l.mirror.onPixel, vx: l.mirror.vx, hy: l.mirror.hy };
     return o;
 }
 function serializeLayerCore(l) {
@@ -12773,6 +12943,7 @@ function buildFramesFromSaveData(data, onDone) {
         if (ld.type === 'pixel' || ld.type === 'image' || ld.type === 'vector') l.blendMode = ld.blendMode || 'source-over';
         l.visible = ld.visible; l.opacity = ld.opacity;
         if (typeof ld.thumbOpacity === 'number') l.thumbOpacity = ld.thumbOpacity;
+        if (ld.mirror && typeof ld.mirror === 'object') l.mirror = { axis: ['v','h','both'].includes(ld.mirror.axis) ? ld.mirror.axis : 'off', onPixel: !!ld.mirror.onPixel, vx: +ld.mirror.vx || 0, hy: +ld.mirror.hy || 0 };
         l.applyVisualState();
     };
     const blankOf = ld => {
