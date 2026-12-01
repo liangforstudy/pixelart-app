@@ -907,6 +907,15 @@ async def test_compact_ui(pg):
     await pg.click('#bDrawer')
     await pg.set_viewport_size({'width': 1200, 'height': 800})
 
+async def test_undo_budget_range(pg):
+    await boot(pg, 'webgl2', 512)
+    r = await pg.evaluate("() => { const b = document.getElementById('budget'); return [b.min, b.max, b.value, document.getElementById('budgetLbl').textContent]; }")
+    check('undo budget defaults to 512 MB, slider runs 16 MB to 1 GB', r == ['16', '1024', '512', '512 MB'], r)
+    await pg.evaluate("() => localStorage.setItem('pixelAppBeta.undoBudgetMB', '2048')")
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    r2 = await pg.evaluate("() => document.getElementById('budgetLbl').textContent")
+    check('an old saved budget above 1 GB is clamped to 1024 MB', r2 == '1024 MB', r2)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -927,7 +936,7 @@ GROUPS = {
                  ['test_map_lut_accuracy', 'test_map_3d_live', 'test_map_follows_main_app', 'test_map_animated_and_bake']),
     'layout': ('Side-by-side layers drawer (applySide, setLayersOpen, setLayersStrip, #layersEdge drag, layerThumb, renderStrip, resize from #stage rect).',
                ['test_layers_side_by_side', 'test_layers_phone_default_strip']),
-    'memory': ('Memory probe (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking).', ['test_memory_probe']),
+    'memory': ('Memory probe and undo budget (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking, budget range).', ['test_memory_probe', 'test_undo_budget_range']),
     'tools': ('Fill / Line / Rect / Ellipse / Select / Lasso / Wand / Move pixels (flood, bucketFill, commitShape, selectRect, polyMask, applySelection, selF clipping, selectionOp, startFloat/dropFloat, syncCtx).',
               ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels']),
     'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui']),
