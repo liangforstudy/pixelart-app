@@ -80,6 +80,17 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);padding:10px 14px;z-index:40;display:none;max-width:90vw;font-size:14px}
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
+#fileSheet{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 12px);transform:translateX(-50%);width:min(560px,calc(100vw - 16px));max-height:calc(100vh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));z-index:20;display:none;flex-direction:column;overflow:hidden}
+#fileSheet.show{display:flex}
+#fileHead{flex:none;display:flex;gap:6px;align-items:center;padding:6px;border-bottom:1px solid var(--line)}
+#fileHead input{flex:1;min-width:0;width:auto}
+#fileBody{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px}
+.pcard{display:flex;gap:8px;align-items:center;padding:6px;border-radius:12px;margin-bottom:6px;background:rgba(255,255,255,.04)}
+.pcard.cur{background:rgba(10,132,255,.18)}
+.pcard img,.pcard .noimg{width:64px;height:64px;border-radius:8px;border:1px solid var(--line);object-fit:contain;background:#3a3a3c;flex:none;image-rendering:pixelated}
+.pinfo{flex:1;min-width:0}
+.pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcard .inline{padding:0}
 #orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
 #orbitBar{position:fixed;left:8px;right:8px;bottom:150px;z-index:12;display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 6px 6px 14px}
 #orbitBar .note{flex:1 1 160px}
@@ -122,6 +133,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   <button id="bRot" style="display:none">Rotation 0°</button>
   <button id="b3d" style="display:none">Orbit 3D</button>
   <button id="bLayers">Layers</button>
+  <button id="bFile">File</button>
   </div>
   <div class="trow" id="ctxRow"></div>
 </div>
@@ -207,17 +219,29 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <div class="row"><span class="lbl">Hold at</span><input type="number" id="probeHold" value="0" min="0" max="16384" step="64" inputmode="numeric"><span class="lbl">MB (0 = keep growing until the page dies)</span></div>
     <p class="note" id="probeOut"></p>
     <p class="note">The probe fills memory with real undo-sized blocks (32 MB every quarter second) and writes how far it got after every step, so if iOS kills the page the result is shown here when it reloads. Run it once with Hold at 0 to find the crash point. Then set Hold at to about half of that, start again, switch to other apps for a minute and come back: it tells you whether the page survived being in the background with that much held.</p>
-    <p class="note">Test build of the tiled engine. It has its own storage keys and never touches projects in the main app; nothing is saved yet. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, turned with Orbit 3D (top bar button when a 3D layer is selected).</p>
+    <p class="note">Test build of the tiled engine. It has its own storage (localStorage keys and the pixelAppBeta database) and only ever reads the main app’s projects, never changes them. Projects save themselves a couple of seconds after each change and when you switch apps; File has the project list, PNG export and project files. Test fills aren’t saved unless you tap Save now. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, turned with Orbit 3D (top bar button when a 3D layer is selected).</p>
     <p class="note" id="buildInfo"></p>
   </div>
 </div>
 
+<div id="fileSheet" class="glass">
+  <div id="fileHead"><input type="text" id="projName" maxlength="80" placeholder="Project name" aria-label="Project name"><button id="bSaveNow">Save now</button><button id="bFileClose">Close</button></div>
+  <div id="fileBody">
+    <p class="note" id="saveStatus"></p>
+    <div class="row"><button id="bExportPng">Export PNG</button><button id="bSaveFile">Save project file</button><button id="bOpenFile">Open project file</button><button id="bOpenMain">Open from main app</button></div>
+    <div id="mainList"></div>
+    <div class="sect">Projects in this beta</div>
+    <div id="projList"></div>
+    <p class="note">Browser storage isn’t a backup: Safari can clear it after 7 days without a visit. Save project file keeps a copy you control. Export PNG writes the full-size picture in 256-row strips, so even 11000×11000 stays within iPhone memory; reference and 3D layers aren’t in the PNG (bake a 3D layer first if you want it).</p>
+  </div>
+</div>
+<input type="file" id="fileProj" style="display:none">
 <div id="busy"><div id="busyBox" class="glass"><div id="busyText">Working…</div></div></div>
 <div id="toast" class="glass"></div>
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 8.2';
+const BUILD = 'tiled-engine beta 9';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -268,6 +292,7 @@ function newDoc(w, h) {
   const l = makeLayer('paint', 'Layer 1', w, h);
   doc.layers = [l]; doc.activeId = l.id; doc.maxL = l.maxL;
   undoStack = []; redoStack = []; undoBytes = 0;
+  doc.pid = null; doc.name = 'Untitled'; doc.scratch = false; doc.savedLids = new Set(); doc.kept = []; doc.savedAt = 0; doc.lastMeta = '';
   if (renderer) renderer.clearCache();
   fitView();
   renderLayers();
@@ -1622,6 +1647,7 @@ async function bucketFill(ix, iy) {
   const onPx = (gx, gy, kk) => { const t = tileOf(kk), j = (gy % T) * T + (gx % T); put(t.data, j * 4, op * (sel.active ? selValAt(gx, gy) : 1)); };
   const onTile = (tx, ty, w, h) => {
     const t = tileOf(K(tx, ty)), d = t.data, sm = sel.active ? sel.tiles.get(K(tx, ty)) : null;
+    if (!sel.active && op >= 1) { const u = new Uint32Array(d.buffer, d.byteOffset, T * T), v = new Uint32Array(new Uint8Array([col[0], col[1], col[2], 255]).buffer)[0]; if (w === T) u.fill(v, 0, h * T); else for (let yy = 0; yy < h; yy++) u.fill(v, yy * T, yy * T + w); return; }
     for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const j = yy * T + xx, k = op * (sel.active ? selF(sm, j) : 1); if (k > 0) put(d, j * 4, k); }
   };
   try { await flood(l, x, y, toolOpts.tol, toolOpts.contiguous, onPx, onTile); }
@@ -2041,7 +2067,7 @@ async function importImage(blob, mode) {
   if (iw > 20000 || ih > 20000) throw new Error('image is bigger than 20000 px');
   const name = (blob.name || 'Image').replace(/\.[^.]+$/, '');
   let target;
-  if (mode === 'canvas') { newDoc(iw, ih); target = doc.active; target.name = name; }
+  if (mode === 'canvas') { newDoc(iw, ih); target = doc.active; target.name = name; doc.name = name; }
   else if (mode === 'paint') target = addPaintLayer(name);
   else {
     target = makeLayer('ref', name, iw, ih);
@@ -2093,7 +2119,7 @@ function readSize() {
   const cl = v => Math.max(1, Math.min(20000, Math.round(+v || 0)));
   return [cl($('cw').value), cl($('ch').value)];
 }
-$('bNew').onclick = () => askConfirm('Replace the current canvas and its layers with a blank one?', () => { const [w, h] = readSize(); newDoc(w, h); toast('Blank ' + w + '×' + h); });
+$('bNew').onclick = () => askConfirm('Start a new blank canvas? The current one stays saved in File.', () => { const [w, h] = readSize(); newBlankProject(w, h); toast('Blank ' + w + '×' + h); });
 $('bFill').onclick = () => askConfirm('Replace the current canvas and its layers with a test fill?', () => { const [w, h] = readSize(); fillTest(w, h, +$('coverage').value); });
 
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
@@ -2116,7 +2142,7 @@ async function buildMipsChunked(l) {
 }
 
 async function fillTest(w, h, coverage) {
-  newDoc(w, h);
+  newDoc(w, h); doc.scratch = true; doc.name = 'Test fill';
   const l = doc.active, lv = l.levels[0], all = [];
   for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) {
     const blob = 0.5 + 0.5 * Math.sin(tx * 0.37 + Math.cos(ty * 0.23) * 2.1) * Math.cos(ty * 0.31 - tx * 0.07);
@@ -2450,6 +2476,7 @@ async function import3D(file) {
     const gltf = await new Promise((res, rej) => new T3.GLTFLoader().parse(buf, '', res, rej));
     const size = Math.max(64, Math.round(Math.min(doc.w, doc.h) * 0.6));
     const l = makeLayer('3d', (file.name || 'Model').replace(/\.[^.]+$/, ''), size, size);
+    l.glb = buf;
     l.tf = { cx: doc.w / 2, cy: doc.h / 2, s: 1, r: 0 };
     setup3D(l, gltf);
     const i = doc.layers.findIndex(x => x.id === doc.activeId);
@@ -2809,6 +2836,7 @@ async function demo3D() {
   catch (e) { busy(''); toast(e.message, true); return null; }
   const size = Math.max(64, Math.round(Math.min(doc.w, doc.h) * 0.6));
   const l = makeLayer('3d', '3D demo', size, size);
+  l.demo = true;
   l.tf = { cx: doc.w / 2, cy: doc.h / 2, s: 1, r: 0 };
   setup3D(l, demoScene());
   const i = doc.layers.findIndex(x => x.id === doc.activeId);
@@ -2882,10 +2910,550 @@ $('bProbe').onclick = probeStart;
 $('bProbeStop').onclick = probeStop;
 probeShow('');
 
+const DB_NAME = 'pixelAppBeta', MAIN_DB = 'pixelAppProjects';
+const CAN_Z = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+const RUNTIME_KEYS = new Set(['levels', 'dirty', 'pv', 's3', 'maxL', 'saved', 'glb', 'glbSaved']);
+let dbPromise = null, saving = false, saveAgain = false;
+const idb = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const txDone = t => new Promise((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('storage write was cancelled')); });
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((res, rej) => {
+    if (!window.indexedDB) { rej(new Error('this browser has no IndexedDB storage')); return; }
+    const r = indexedDB.open(DB_NAME, 1);
+    r.onupgradeneeded = () => { const db = r.result; for (const n of ['projects', 'tiles', 'blobs']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n, n === 'projects' ? { keyPath: 'id' } : undefined); };
+    r.onsuccess = () => { const db = r.result; db.onversionchange = () => { db.close(); dbPromise = null; }; res(db); };
+    r.onerror = () => rej(r.error);
+    r.onblocked = () => rej(new Error('storage is blocked by another tab'));
+  });
+  dbPromise.catch(() => { dbPromise = null; });
+  return dbPromise;
+}
+const pidRange = pid => IDBKeyRange.bound([pid], [pid, []]);
+const lidRange = (pid, lid) => IDBKeyRange.bound([pid, lid], [pid, lid, []]);
+async function streamBytes(u8, ts) { return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(ts)).arrayBuffer()); }
+async function packTile(u8) { return CAN_Z ? { z: 1, b: (await streamBytes(u8, new CompressionStream('deflate-raw'))).buffer } : { z: 0, b: u8.slice().buffer }; }
+async function unpackTile(v) {
+  const u = v.z ? await streamBytes(new Uint8Array(v.b), new DecompressionStream('deflate-raw')) : new Uint8Array(v.b);
+  if (u.length !== TB) throw new Error('a saved tile is damaged');
+  return new Uint8ClampedArray(u.buffer, u.byteOffset, TB);
+}
+function tileEmpty(d) { for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; }
+
+function save3D(l) {
+  const s3 = l.s3; if (!s3) return null;
+  return { cam: s3.camera.position.toArray(), target: s3.target.toArray(), lights: s3.lights.map(L => ({ type: L.type, color: L.color, intensity: L.intensity, pos: L.orb.position.toArray() })), map: s3.map, mapMethod: s3.mapMethod, clip: s3.clip, playing: s3.playing, loop: s3.loop, look: s3.look, time: s3.action ? s3.action.time : 0 };
+}
+function restore3D(l, o) {
+  const s3 = l.s3, { THREE } = T3;
+  if (!o) return;
+  for (const L of s3.lights) { s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); s3.scene.remove(L.orb); L.orb.geometry.dispose(); L.orb.material.dispose(); }
+  s3.lights = [];
+  s3.target.fromArray(o.target); s3.camera.position.fromArray(o.cam); s3.camera.lookAt(s3.target);
+  for (const L of o.lights || []) makeLight3D(s3, L.type, L.color, L.intensity, new THREE.Vector3().fromArray(L.pos));
+  s3.map = o.map || 'off'; s3.mapMethod = o.mapMethod || 'main'; s3.look = o.look || 'sharp'; s3.loop = o.loop !== false;
+  if (s3.clips.length) { selectClip3D(l, Math.min(o.clip || 0, s3.clips.length - 1)); applyLoop3D(s3); scrub3D(l, o.time || 0); play3D(l, !!o.playing); }
+  s3.dirty = true;
+}
+function layerMeta(l) {
+  const o = {};
+  for (const k in l) {
+    if (RUNTIME_KEYS.has(k)) continue;
+    const v = l[k];
+    if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') o[k] = v;
+    else if (typeof v === 'object' && !ArrayBuffer.isView(v) && !(v instanceof Map) && !(v instanceof Set)) { try { o[k] = JSON.parse(JSON.stringify(v)); } catch (e) {} }
+  }
+  if (l.kind === '3d') o.s3 = save3D(l);
+  return o;
+}
+function projectMeta() {
+  const layers = doc.layers.map(layerMeta);
+  for (const k of doc.kept) layers.splice(Math.min(k.index, layers.length), 0, k.meta);
+  return { id: doc.pid, name: doc.name, w: doc.w, h: doc.h, layers, activeId: doc.activeId };
+}
+function thumbOf() {
+  flushMips(99);
+  const S = 128, cv = document.createElement('canvas'), k = Math.min(1, S / Math.max(doc.w, doc.h));
+  cv.width = Math.max(1, Math.round(doc.w * k)); cv.height = Math.max(1, Math.round(doc.h * k));
+  const g = cv.getContext('2d'), tmp = document.createElement('canvas'); tmp.width = tmp.height = T;
+  const tg = tmp.getContext('2d');
+  for (const l of doc.layers) {
+    if (l.kind !== 'paint' || !l.visible) continue;
+    const t = l.levels[l.maxL].map.get(K(0, 0)); if (!t) continue;
+    tg.putImageData(new ImageData(tilePixels(t).slice(), T, T), 0, 0);
+    const span = T << l.maxL;
+    g.globalAlpha = l.opacity;
+    g.globalCompositeOperation = { multiply: 'multiply', screen: 'screen', add: 'lighter', overlay: 'overlay' }[l.blend] || 'source-over';
+    g.drawImage(tmp, 0, 0, T, T, 0, 0, span * k, span * k);
+  }
+  try { return cv.toDataURL('image/png'); } catch (e) { return ''; }
+}
+const metaKey = () => JSON.stringify(projectMeta(), (k, v) => k === 'time' ? undefined : v);
+function hasContent() { return doc.layers.length > 1 || doc.layers.some(l => l.levels[0].map.size) || doc.kept.length > 0; }
+function pendingWork() {
+  const puts = [], dels = [];
+  for (const l of doc.layers) {
+    const map = l.levels[0].map, sv = l.saved || (l.saved = new Map());
+    for (const [k, t] of map) { const s = sv.get(k); if (!s || s.t !== t || s.v !== t.ver) puts.push([l, k, t]); }
+    for (const k of sv.keys()) if (!map.has(k)) dels.push([l, k]);
+  }
+  return { puts, dels };
+}
+function docChanged() {
+  if (!hasContent() && !doc.pid) return false;
+  const w = pendingWork();
+  if (w.puts.length || w.dels.length) return true;
+  if (doc.layers.some(l => l.glb && l.glbSaved !== doc.pid)) return true;
+  return metaKey() !== doc.lastMeta;
+}
+async function saveNow(manual) {
+  if (saving) { saveAgain = true; return false; }
+  if (manual) doc.scratch = false;
+  saving = true;
+  const t0 = performance.now();
+  let wrote = 0;
+  try {
+    const db = await openDB();
+    if (!doc.pid) { doc.pid = Date.now() * 100 + Math.floor(Math.random() * 100); doc.savedLids = new Set(); }
+    const pid = doc.pid, { puts, dels } = pendingWork(), total = puts.length;
+    const big = total > 200;
+    for (let i = 0; i < puts.length; i += 48) {
+      const batch = puts.slice(i, i + 48).map(([l, k, t]) => ({ l, k, t, v: t.ver, d: t.data.slice() }));
+      const packed = await Promise.all(batch.map(b => tileEmpty(b.d) ? null : packTile(b.d)));
+      const tx = db.transaction('tiles', 'readwrite'), st = tx.objectStore('tiles');
+      batch.forEach((b, j) => { if (packed[j]) st.put(packed[j], [pid, b.l.id, b.k]); else st.delete([pid, b.l.id, b.k]); });
+      await txDone(tx);
+      for (const b of batch) b.l.saved.set(b.k, { t: b.t, v: b.v });
+      wrote += batch.length;
+      if (big) { busy('Saving tiles ' + Math.min(total, i + 48) + ' / ' + total); await nextFrame(); }
+    }
+    const live = new Set(doc.layers.map(l => l.id)), keptIds = new Set(doc.kept.map(k => k.meta.id));
+    const tx = db.transaction(['tiles', 'blobs', 'projects'], 'readwrite'), ts = tx.objectStore('tiles'), bs = tx.objectStore('blobs');
+    for (const [l, k] of dels) { ts.delete([pid, l.id, k]); l.saved.delete(k); }
+    for (const lid of doc.savedLids) if (!live.has(lid) && !keptIds.has(lid)) { ts.delete(lidRange(pid, lid)); bs.delete([pid, lid]); }
+    for (const l of doc.layers) if (l.glb && l.glbSaved !== pid) { bs.put(l.glb, [pid, l.id]); l.glbSaved = pid; }
+    const meta = projectMeta(), metaStr = metaKey();
+    const rec = Object.assign(meta, { updatedAt: Date.now(), view: { z: cam.z, ox: cam.ox, oy: cam.oy, r: cam.r, flip: cam.flip }, thumb: wrote || dels.length || !doc.thumb ? thumbOf() : doc.thumb });
+    doc.thumb = rec.thumb;
+    tx.objectStore('projects').put(rec);
+    await txDone(tx);
+    doc.savedLids = new Set([...live, ...keptIds]); doc.lastMeta = metaStr; doc.savedAt = rec.updatedAt;
+    store.set('lastPid', pid);
+    lastSaveInfo = { tiles: wrote, ms: performance.now() - t0 };
+    if (big) busy('');
+    if (manual) toast('Saved “' + doc.name + '”' + (wrote ? ' · ' + wrote + ' tile' + (wrote > 1 ? 's' : '') + ' written' : ''));
+    syncFileStatus();
+    return true;
+  } catch (e) {
+    busy('');
+    const full = e && e.name === 'QuotaExceededError';
+    toast(full ? 'Browser storage is full, so the project wasn’t saved. Save a project file or delete old projects.' : 'Could not save: ' + (e && e.message || e), true);
+    return false;
+  } finally {
+    saving = false;
+    if (saveAgain) { saveAgain = false; setTimeout(() => autoSave(), 50); }
+  }
+}
+let lastSaveInfo = null;
+function autoSave() {
+  if (saving || stroke.active || doc.scratch || $('busy').classList.contains('show') || openingProject) return;
+  if (docChanged()) saveNow(false);
+}
+setInterval(autoSave, 2000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && !doc.scratch && !openingProject && docChanged()) saveNow(false); });
+
+let openingProject = false;
+async function listProjects() {
+  const db = await openDB();
+  const all = await idb(db.transaction('projects').objectStore('projects').getAll());
+  return all.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
+function applyLayerMeta(l, m) {
+  for (const k in m) if (k !== 's3' && k !== 'w' && k !== 'h' && k !== 'kind') l[k] = m[k];
+}
+async function placeTilesFromStore(db, pid, byId) {
+  const st = db.transaction('tiles').objectStore('tiles');
+  const [keys, vals] = await Promise.all([idb(st.getAllKeys(pidRange(pid))), idb(st.getAll(pidRange(pid)))]);
+  for (let i = 0; i < keys.length; i += 64) {
+    const part = keys.slice(i, i + 64), datas = await Promise.all(part.map((_, j) => unpackTile(vals[i + j])));
+    part.forEach(([, lid, k], j) => {
+      const l = byId.get(lid); if (!l) return;
+      const t = { data: datas[j], ver: 1 };
+      l.levels[0].map.set(k, t); l.dirty[0].add(k); l.saved.set(k, { t, v: 1 });
+      vals[i + j] = null;
+    });
+    busy('Loading tiles ' + Math.min(keys.length, i + 64) + ' / ' + keys.length); await nextFrame();
+  }
+  return keys.length;
+}
+async function openProject(pid) {
+  if (openingProject) return false;
+  if (docChanged() && !doc.scratch) await saveNow(false);
+  openingProject = true;
+  store.set('opening', pid);
+  try {
+    busy('Opening project…'); await nextFrame();
+    const db = await openDB();
+    const rec = await idb(db.transaction('projects').objectStore('projects').get(pid));
+    if (!rec) throw new Error('that project is gone');
+    exit3DIfAny();
+    for (const l of doc.layers) if (l.kind === '3d') dispose3D(l);
+    newDoc(rec.w, rec.h);
+    const out = []; doc.pid = pid; doc.name = rec.name || 'Untitled';
+    const byId = new Map(), need3D = rec.layers.some(m => m.kind === '3d');
+    let three = null;
+    if (need3D) { try { busy('Loading three.js…'); await loadThree(); three = T3; } catch (e) { three = null; } }
+    let maxId = 0, missing3D = 0;
+    for (let i = 0; i < rec.layers.length; i++) {
+      const m = rec.layers[i];
+      maxId = Math.max(maxId, m.id);
+      if (m.kind === '3d') {
+        let gltf = null;
+        if (three) {
+          try {
+            if (m.demo) gltf = demoScene();
+            else {
+              const buf = await idb(db.transaction('blobs').objectStore('blobs').get([pid, m.id]));
+              if (buf) gltf = await new Promise((res, rej) => new T3.GLTFLoader().parse(buf.slice(0), '', res, rej));
+              if (gltf) gltf.buf = buf;
+            }
+          } catch (e) { gltf = null; }
+        }
+        if (!gltf) { doc.kept.push({ meta: m, index: i }); missing3D++; continue; }
+        const l = makeLayer('3d', m.name, m.w, m.h); applyLayerMeta(l, m); l.saved = new Map();
+        if (gltf.buf) { l.glb = gltf.buf; l.glbSaved = pid; }
+        setup3D(l, gltf); restore3D(l, m.s3);
+        out.push(l); byId.set(l.id, l);
+        continue;
+      }
+      const l = makeLayer(m.kind, m.name, m.w, m.h); applyLayerMeta(l, m); l.saved = new Map();
+      out.push(l); byId.set(l.id, l);
+    }
+    nextLayerId = Math.max(nextLayerId, maxId + 1);
+    if (!out.length) { const l = makeLayer('paint', 'Layer 1', rec.w, rec.h); l.saved = new Map(); out.push(l); }
+    doc.layers = out;
+    doc.activeId = byId.has(rec.activeId) ? rec.activeId : doc.layers[doc.layers.length - 1].id;
+    doc.maxL = doc.layers.find(l => l.kind === 'paint') ? doc.layers.find(l => l.kind === 'paint').maxL : doc.maxL;
+    const n = await placeTilesFromStore(db, pid, byId);
+    for (const l of doc.layers) if (l.kind !== '3d') await buildMipsChunked(l);
+    if (rec.view && Number.isFinite(rec.view.z)) { cam.z = rec.view.z; cam.ox = rec.view.ox; cam.oy = rec.view.oy; cam.r = rec.view.r || 0; cam.flip = !!rec.view.flip; syncRot(); $('bFlip').classList.toggle('on', cam.flip); }
+    doc.savedLids = new Set(rec.layers.map(m => m.id)); doc.thumb = rec.thumb || ''; doc.savedAt = rec.updatedAt || 0;
+    doc.lastMeta = metaKey();
+    for (const x of doc.layers) x.pv++;
+    if (renderer) renderer.clearCache();
+    store.set('lastPid', pid);
+    busy(''); kick(); renderLayers(); syncFileStatus();
+    toast('Opened “' + doc.name + '” · ' + n + ' tile' + (n === 1 ? '' : 's') + (missing3D ? ' · ' + missing3D + ' 3D layer' + (missing3D > 1 ? 's' : '') + ' kept but not shown (three.js couldn’t load)' : ''), !!missing3D);
+    return true;
+  } catch (e) {
+    busy(''); toast('Could not open the project: ' + (e && e.message || e), true);
+    return false;
+  } finally { openingProject = false; store.set('opening', null); }
+}
+function exit3DIfAny() { try { if (edit3D) exit3DEdit(); } catch (e) {} }
+async function deleteProject(pid) {
+  const db = await openDB(), tx = db.transaction(['projects', 'tiles', 'blobs'], 'readwrite');
+  tx.objectStore('projects').delete(pid); tx.objectStore('tiles').delete(pidRange(pid)); tx.objectStore('blobs').delete(pidRange(pid));
+  await txDone(tx);
+  if (doc.pid === pid) { doc.pid = null; doc.savedLids = new Set(); doc.lastMeta = ''; doc.thumb = ''; for (const l of doc.layers) { l.saved = new Map(); l.glbSaved = null; } doc.scratch = true; }
+  if (store.get('lastPid', null) === pid) store.set('lastPid', null);
+}
+async function renameProject(name) {
+  doc.name = name || 'Untitled';
+  if (doc.pid && !doc.scratch) await saveNow(false);
+}
+function newBlankProject(w, h) {
+  exit3DIfAny();
+  for (const l of doc.layers) if (l.kind === '3d') dispose3D(l);
+  newDoc(w, h);
+  store.set('lastPid', null);
+  syncFileStatus();
+}
+
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(parts) { let c = 0xffffffff; for (const p of parts) for (let i = 0; i < p.length; i++) c = CRC_T[(c ^ p[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer), ty = new Uint8Array([...type].map(c => c.charCodeAt(0)));
+  dv.setUint32(0, data.length); out.set(ty, 4); out.set(data, 8); dv.setUint32(8 + data.length, crc32([ty, data]));
+  return out;
+}
+function blendCh(m, s, d) {
+  if (m === 'multiply') return s * d;
+  if (m === 'screen') return s + d - s * d;
+  if (m === 'add') return Math.min(1, s + d);
+  if (m === 'overlay') return d < 0.5 ? 2 * s * d : 1 - 2 * (1 - s) * (1 - d);
+  return s;
+}
+function composeStrip(y0, rows, out) {
+  const w = doc.w;
+  out.fill(0);
+  const ty = y0 / T;
+  for (const l of doc.layers) {
+    if (l.kind !== 'paint' || !l.visible || l.opacity <= 0) continue;
+    const op = l.opacity, mode = l.blend || 'normal', m = l.levels[0].map;
+    for (let tx = 0; tx * T < w; tx++) {
+      const t = m.get(K(tx, ty)); if (!t) continue;
+      const src = t.data, cols = Math.min(T, w - tx * T);
+      for (let y = 0; y < rows; y++) {
+        let si = y * T * 4, di = (y * w + tx * T) * 4;
+        for (let x = 0; x < cols; x++, si += 4, di += 4) {
+          const sa = src[si + 3] / 255 * op; if (sa <= 0) continue;
+          const da = out[di + 3] / 255;
+          if (da <= 0) { out[di] = src[si]; out[di + 1] = src[si + 1]; out[di + 2] = src[si + 2]; out[di + 3] = sa * 255; continue; }
+          const oa = sa + da - sa * da;
+          for (let c = 0; c < 3; c++) {
+            const cs = src[si + c] / 255, cd = out[di + c] / 255;
+            const co = cs * sa * (1 - da) + cd * da * (1 - sa) + sa * da * blendCh(mode, cs, cd);
+            out[di + c] = co / oa * 255;
+          }
+          out[di + 3] = oa * 255;
+        }
+      }
+    }
+  }
+}
+function storedZlib() {
+  let a = 1, b = 0, pend = [];
+  const ts = new TransformStream({
+    start(ctl) { ctl.enqueue(new Uint8Array([0x78, 0x01])); },
+    transform(chunk, ctl) {
+      for (let i = 0; i < chunk.length; i++) { a = (a + chunk[i]) % 65521; b = (b + a) % 65521; }
+      for (let o = 0; o < chunk.length; o += 65535) {
+        const part = chunk.subarray(o, Math.min(chunk.length, o + 65535)), hd = new Uint8Array(5);
+        hd[0] = 0; hd[1] = part.length & 255; hd[2] = part.length >> 8; hd[3] = ~part.length & 255; hd[4] = (~part.length >> 8) & 255;
+        ctl.enqueue(hd); ctl.enqueue(part.slice());
+      }
+    },
+    flush(ctl) { ctl.enqueue(new Uint8Array([1, 0, 0, 255, 255])); const s = (b << 16 | a) >>> 0; ctl.enqueue(new Uint8Array([s >>> 24, s >>> 16 & 255, s >>> 8 & 255, s & 255])); }
+  });
+  return ts;
+}
+async function encodePNG(onStrip) {
+  const w = doc.w, h = doc.h;
+  const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+  dv.setUint32(0, w); dv.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr)];
+  const zs = typeof CompressionStream === 'function' ? new CompressionStream('deflate') : storedZlib();
+  const wr = zs.writable.getWriter(), rd = zs.readable.getReader();
+  let pend = [], pendN = 0;
+  const flushIdat = () => { if (!pendN) return; const u = new Uint8Array(pendN); let o = 0; for (const p of pend) { u.set(p, o); o += p.length; } parts.push(pngChunk('IDAT', u)); pend = []; pendN = 0; };
+  const pump = (async () => { for (;;) { const { done, value } = await rd.read(); if (done) break; pend.push(value); pendN += value.length; if (pendN > 1 << 20) flushIdat(); } flushIdat(); })();
+  const strip = new Uint8ClampedArray(w * T * 4), stride = w * 4 + 1;
+  for (let y0 = 0; y0 < h; y0 += T) {
+    const rows = Math.min(T, h - y0);
+    composeStrip(y0, rows, strip);
+    const raw = new Uint8Array(rows * stride);
+    for (let y = 0; y < rows; y++) {
+      const o = y * stride, s0 = y * w * 4; raw[o] = 1;
+      for (let i = 0; i < 4 && i < w * 4; i++) raw[o + 1 + i] = strip[s0 + i];
+      for (let i = 4; i < w * 4; i++) raw[o + 1 + i] = strip[s0 + i] - strip[s0 + i - 4];
+    }
+    await wr.ready; await wr.write(raw);
+    if (onStrip) await onStrip(Math.min(h, y0 + rows), h);
+  }
+  await wr.close(); await pump;
+  parts.push(pngChunk('IEND', new Uint8Array(0)));
+  return new Blob(parts, { type: 'image/png' });
+}
+function safeName(n) { return (n || 'Untitled').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80) || 'Untitled'; }
+function downloadBlob(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+let lastExport = null;
+async function exportPNG() {
+  const t0 = performance.now();
+  try {
+    busy('Exporting PNG 0%'); await nextFrame();
+    let last = performance.now();
+    const blob = await encodePNG(async (y, h) => { if (performance.now() - last > 60) { busy('Exporting PNG ' + Math.round(y / h * 100) + '% · ' + y + ' / ' + h + ' rows'); last = performance.now(); await nextFrame(); } });
+    lastExport = { blob, ms: performance.now() - t0 };
+    busy('');
+    downloadBlob(blob, safeName(doc.name) + '.png');
+    const skipped = doc.layers.filter(l => l.visible && l.kind !== 'paint').length;
+    toast('PNG ' + doc.w + '×' + doc.h + ' · ' + mb(blob.size) + ' in ' + ((performance.now() - t0) / 1000).toFixed(1) + 's' + (skipped ? ' · reference/3D layers left out' : ''));
+    return blob;
+  } catch (e) { busy(''); toast('PNG export failed: ' + (e && e.message || e), true); return null; }
+}
+
+const PX_MAGIC = 'PXTILES1';
+async function projectFileBlob() {
+  if (!(await saveNow(false)) && !doc.pid) throw new Error('the project could not be saved first');
+  const db = await openDB(), pid = doc.pid, tx = db.transaction(['projects', 'tiles', 'blobs']);
+  const [rec, keys, vals, bkeys, bvals] = await Promise.all([
+    idb(tx.objectStore('projects').get(pid)), idb(tx.objectStore('tiles').getAllKeys(pidRange(pid))), idb(tx.objectStore('tiles').getAll(pidRange(pid))),
+    idb(tx.objectStore('blobs').getAllKeys(pidRange(pid))), idb(tx.objectStore('blobs').getAll(pidRange(pid)))]);
+  let off = 0;
+  const tiles = keys.map((k, i) => { const e = { lid: k[1], k: k[2], z: vals[i].z, off, len: vals[i].b.byteLength }; off += e.len; return e; });
+  const blobs = bkeys.map((k, i) => { const e = { lid: k[1], off, len: bvals[i].byteLength }; off += e.len; return e; });
+  const head = new TextEncoder().encode(JSON.stringify({ v: 1, build: BUILD, project: rec, tiles, blobs }));
+  const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, head.length);
+  return new Blob([PX_MAGIC, len, head, ...vals.map(v => v.b), ...bvals], { type: 'application/octet-stream' });
+}
+async function saveProjectFile() {
+  try { busy('Packing project file…'); await nextFrame(); const b = await projectFileBlob(); busy(''); downloadBlob(b, safeName(doc.name) + '.pxtiles'); toast('Project file ' + mb(b.size)); return b; }
+  catch (e) { busy(''); toast('Could not make the project file: ' + (e && e.message || e), true); return null; }
+}
+async function openProjectFile(file) {
+  try {
+    const magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer());
+    if (magic !== PX_MAGIC) { toast('“' + file.name + '” isn’t a project file from this beta (.pxtiles)', true); return false; }
+    busy('Reading project file…'); await nextFrame();
+    const hl = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0);
+    const head = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + hl).arrayBuffer())), base = 12 + hl;
+    const pid = Date.now() * 100 + Math.floor(Math.random() * 100), db = await openDB();
+    for (let i = 0; i < head.tiles.length; i += 128) {
+      const part = head.tiles.slice(i, i + 128), bufs = await Promise.all(part.map(e => file.slice(base + e.off, base + e.off + e.len).arrayBuffer()));
+      const tx = db.transaction('tiles', 'readwrite'), st = tx.objectStore('tiles');
+      part.forEach((e, j) => st.put({ z: e.z, b: bufs[j] }, [pid, e.lid, e.k]));
+      await txDone(tx);
+      busy('Copying tiles ' + Math.min(head.tiles.length, i + 128) + ' / ' + head.tiles.length); await nextFrame();
+    }
+    const bufs = await Promise.all(head.blobs.map(e => file.slice(base + e.off, base + e.off + e.len).arrayBuffer()));
+    const tx = db.transaction(['blobs', 'projects'], 'readwrite');
+    head.blobs.forEach((e, j) => tx.objectStore('blobs').put(bufs[j], [pid, e.lid]));
+    tx.objectStore('projects').put(Object.assign({}, head.project, { id: pid, updatedAt: Date.now() }));
+    await txDone(tx);
+    busy('');
+    return await openProject(pid);
+  } catch (e) { busy(''); toast('Could not open the project file: ' + (e && e.message || e), true); return false; }
+}
+
+function openMainDB() {
+  return new Promise((res, rej) => {
+    if (!window.indexedDB) { rej(new Error('no IndexedDB')); return; }
+    const r = indexedDB.open(MAIN_DB);
+    r.onupgradeneeded = () => { r.transaction.abort(); };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(new Error('the main app has no saved projects in this browser'));
+  });
+}
+async function listMainProjects() {
+  const db = await openMainDB();
+  try {
+    if (!db.objectStoreNames.contains('meta')) return [];
+    return (await idb(db.transaction('meta').objectStore('meta').getAll())).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } finally { db.close(); }
+}
+const MAIN_BLEND = { 'source-over': 'normal', multiply: 'multiply', screen: 'screen', lighter: 'add', overlay: 'overlay' };
+async function urlImage(u) { const img = new Image(); img.src = u; await img.decode(); return img; }
+function sliceInto(l, src, lw, lh) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = T;
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  for (let ty = 0; ty * T < lh; ty++) for (let tx = 0; tx * T < lw; tx++) {
+    g.clearRect(0, 0, T, T);
+    g.drawImage(src, -tx * T, -ty * T);
+    const d = g.getImageData(0, 0, T, T).data;
+    if (tileEmpty(d)) continue;
+    const kk = K(tx, ty);
+    l.levels[0].map.set(kk, { data: new Uint8ClampedArray(d.buffer), ver: 1 }); l.dirty[0].add(kk);
+  }
+}
+async function openMainProject(id) {
+  try {
+    busy('Reading the main app project…'); await nextFrame();
+    const db = await openMainDB();
+    let row;
+    try { row = await idb(db.transaction('data').objectStore('data').get(id)); } finally { db.close(); }
+    const data = row && row.data;
+    if (!data || !data.gridW) throw new Error('that project has no saved data');
+    const frame = (data.frames || [{ layers: data.layers }])[data.activeFrameIndex | 0] || data.frames[0];
+    exit3DIfAny();
+    for (const l of doc.layers) if (l.kind === '3d') dispose3D(l);
+    newDoc(data.gridW, data.gridH);
+    doc.name = (data.name || 'Main app project') + ' (from main app)';
+    const out = [];
+    let skipped = 0;
+    for (const ld of frame.layers || []) {
+      if ((ld.type === 'pixel' || ld.type === 'image') && ld.dataURL) {
+        const l = makeLayer('paint', ld.name || 'Layer', doc.w, doc.h);
+        l.visible = ld.visible !== false; l.opacity = Number.isFinite(ld.opacity) ? ld.opacity : 1; l.blend = MAIN_BLEND[ld.blendMode] || 'normal';
+        sliceInto(l, await urlImage(ld.dataURL), doc.w, doc.h);
+        out.push(l);
+      } else if (ld.type === 'reference' && ld.dataURL) {
+        const img = await urlImage(ld.dataURL), iw = img.naturalWidth, ih = img.naturalHeight;
+        const l = makeLayer('ref', ld.name || 'Reference', iw, ih);
+        l.visible = ld.visible !== false; l.opacity = Number.isFinite(ld.opacity) ? ld.opacity : 0.6;
+        l.sampling = ['auto', 'pixel', 'smooth'].includes(ld.sampling) ? ld.sampling : 'auto';
+        l.tf = { cx: ld.gx + ld.gw / 2, cy: ld.gy + ld.gh / 2, s: ld.gw / iw, r: (ld.rotation || 0) * Math.PI / 180 };
+        let src = img;
+        if (ld.flipH || ld.flipV) { src = document.createElement('canvas'); src.width = iw; src.height = ih; const g = src.getContext('2d'); g.translate(ld.flipH ? iw : 0, ld.flipV ? ih : 0); g.scale(ld.flipH ? -1 : 1, ld.flipV ? -1 : 1); g.drawImage(img, 0, 0); }
+        sliceInto(l, src, iw, ih);
+        out.push(l);
+      } else skipped++;
+      busy('Converting layers ' + out.length + ' / ' + frame.layers.length); await nextFrame();
+    }
+    if (!out.length) out.push(makeLayer('paint', 'Layer 1', doc.w, doc.h));
+    doc.layers = out;
+    doc.activeId = doc.layers[doc.layers.length - 1].id;
+    for (const l of doc.layers) await buildMipsChunked(l);
+    for (const x of doc.layers) x.pv++;
+    if (renderer) renderer.clearCache();
+    fitView(); busy(''); kick(); renderLayers();
+    await saveNow(false);
+    toast('Copied “' + (data.name || 'project') + '” from the main app' + (skipped ? ' · ' + skipped + ' mask/clip/vector layer' + (skipped > 1 ? 's' : '') + ' skipped' : '') + ((data.frames || []).length > 1 ? ' · only the current frame' : ''), !!skipped);
+    return true;
+  } catch (e) { busy(''); toast('Could not open it: ' + (e && e.message || e), true); return false; }
+}
+
+function ago(t) {
+  if (!t) return '';
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.round(s / 60) + ' min ago';
+  try { return new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; }
+}
+function syncFileStatus() {
+  if (!$('fileSheet').classList.contains('show')) return;
+  if (document.activeElement !== $('projName')) $('projName').value = doc.name || '';
+  const st = doc.scratch ? 'Not saved (test fill). Tap Save now to keep it.' : !doc.pid ? (hasContent() ? 'Not saved yet. Saves itself in a moment.' : 'Empty canvas. It saves itself once you draw.') : 'Saved ' + ago(doc.savedAt) + (lastSaveInfo ? ' · last save wrote ' + lastSaveInfo.tiles + ' tile' + (lastSaveInfo.tiles === 1 ? '' : 's') + ' in ' + Math.round(lastSaveInfo.ms) + ' ms' : '') + '.';
+  $('saveStatus').textContent = st + (CAN_Z ? '' : ' This browser can’t compress, so saves are bigger.');
+}
+function projCard(p, cur, onOpen, onDelete) {
+  const img = p.thumb ? el('img', { src: p.thumb, alt: '' }) : el('div', { cls: 'noimg' });
+  const info = el('div', { cls: 'pinfo' }, [el('div', { cls: 'pname', textContent: p.name || 'Untitled' }), el('div', { cls: 'note', textContent: p.w + '×' + p.h + ' · ' + ago(p.updatedAt) + (cur ? ' · open now' : '') })]);
+  const kids = [img, info];
+  if (!cur) kids.push(el('button', { textContent: 'Open', on: { click: onOpen } }));
+  if (onDelete) {
+    const conf = el('div', { cls: 'inline' }, [el('button', { textContent: 'Delete', cls: 'bad', on: { click: onDelete } }), el('button', { textContent: 'Keep', on: { click: () => { conf.classList.remove('show'); del.style.display = ''; } } })]);
+    const del = el('button', { textContent: 'Delete', cls: 'bad', on: { click: () => { conf.classList.add('show'); del.style.display = 'none'; } } });
+    kids.push(del, conf);
+  }
+  return el('div', { cls: 'pcard' + (cur ? ' cur' : '') }, kids);
+}
+async function renderProjects() {
+  const list = $('projList');
+  let all;
+  try { all = await listProjects(); } catch (e) { list.replaceChildren(el('p', { cls: 'note', textContent: 'Storage isn’t available: ' + (e && e.message || e) })); return; }
+  list.replaceChildren(...(all.length ? all.map(p => projCard(p, p.id === doc.pid, async () => { setFileOpen(false); await openProject(p.id); }, async () => { await deleteProject(p.id); toast('Deleted “' + (p.name || 'Untitled') + '”'); renderProjects(); syncFileStatus(); })) : [el('p', { cls: 'note', textContent: 'No saved projects yet.' })]));
+}
+async function renderMainList() {
+  const box = $('mainList');
+  let all;
+  try { all = await listMainProjects(); } catch (e) { all = []; }
+  if (!all.length) { box.replaceChildren(el('p', { cls: 'note', textContent: 'The main app has no saved projects in this browser.' })); return; }
+  box.replaceChildren(el('div', { cls: 'sect', textContent: 'Main app projects (copied in, the original isn’t changed)' }), ...all.map(p => projCard({ name: p.name, w: p.gridW, h: p.gridH, updatedAt: p.updatedAt, thumb: p.thumbHidden ? '' : p.thumbnailDataURL }, false, async () => { setFileOpen(false); await openMainProject(p.id); }, null)), el('div', { cls: 'row' }, [el('button', { textContent: 'Hide main app projects', on: { click: () => box.replaceChildren() } })]));
+}
+function setFileOpen(on) {
+  $('fileSheet').classList.toggle('show', on); $('bFile').classList.toggle('on', on);
+  if (on) { $('mainList').replaceChildren(); syncFileStatus(); renderProjects(); }
+}
+$('bFile').onclick = () => setFileOpen(!$('fileSheet').classList.contains('show'));
+$('bFileClose').onclick = () => setFileOpen(false);
+$('bSaveNow').onclick = async () => { doc.name = $('projName').value.trim() || doc.name; await saveNow(true); renderProjects(); };
+$('projName').addEventListener('change', async () => { await renameProject($('projName').value.trim()); renderProjects(); });
+$('bExportPng').onclick = () => exportPNG();
+$('bSaveFile').onclick = () => saveProjectFile();
+$('bOpenFile').onclick = () => $('fileProj').click();
+$('fileProj').onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) { setFileOpen(false); openProjectFile(f); } };
+$('bOpenMain').onclick = () => renderMainList();
+setInterval(syncFileStatus, 15000);
+
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }, saveNow, openProject, listProjects, deleteProject, exportPNG, encodePNG, projectFileBlob, openProjectFile, openMainProject, listMainProjects, docChanged, autoSave, newBlankProject, setFileOpen, get lastExport() { return lastExport; }, get lastSaveInfo() { return lastSaveInfo; }, get saving() { return saving; }, get opening() { return openingProject; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
@@ -2893,6 +3461,11 @@ setMode(brush.mode, false); syncSize();
 setupRenderer();
 newDoc(+$('cw').value, +$('ch').value);
 kick();
+(() => {
+  const stuck = store.get('opening', null), last = store.get('lastPid', null);
+  if (stuck) { store.set('opening', null); store.set('lastPid', null); toast('The last project didn’t finish opening, so it wasn’t reopened. It’s still in File.', true); return; }
+  if (last) openProject(last);
+})();
 </script>
 </body>
 </html>

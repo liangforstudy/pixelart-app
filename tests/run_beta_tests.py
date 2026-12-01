@@ -928,6 +928,105 @@ async def test_selection_overlay_speed(pg):
     check('a whole-canvas wand selection zoomed out uses one preview image (fast after the first frame)', w[2] is False and w[3] > 1000 and w[4] and w[1] < 30, w)
     print(f'      selection tint: rect first/next {t[0]:.1f}/{t[1]:.1f} ms · wand first/next {w[0]:.1f}/{w[1]:.1f} ms')
 
+async def fresh_storage(pg):
+    await pg.evaluate("""async () => { localStorage.clear(); for (const n of ['pixelAppBeta', 'pixelAppProjects']) await new Promise(r => { const q = indexedDB.deleteDatabase(n); q.onsuccess = q.onerror = q.onblocked = () => r(); }); }""")
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+
+async def test_save_reload_tiles_and_layers(pg):
+    await fresh_storage(pg)
+    await pg.evaluate('() => window.__beta.newDoc(700, 500)')
+    await paint(pg, 10, 10, 30, 20, (200, 10, 30))
+    await pg.evaluate("() => { const B = window.__beta; const l = B.addPaintLayer('Top'); l.opacity = 0.5; l.blend = 'multiply'; B.doc.name = 'Keeper'; }")
+    await paint_layer(pg, 1, 300, 260, 10, 10, (0, 200, 0))
+    ok = await pg.evaluate('() => window.__beta.saveNow(false)')
+    info = await pg.evaluate('() => window.__beta.lastSaveInfo')
+    check('first save writes every drawn tile', ok and info['tiles'] == 2, info)
+    await pg.evaluate("() => { window.__beta.cam.z = 3.25; }")
+    await paint_layer(pg, 0, 12, 12, 2, 2, (1, 2, 3))
+    await pg.evaluate('() => window.__beta.saveNow(false)')
+    info = await pg.evaluate('() => window.__beta.lastSaveInfo')
+    check('second save writes only the tile that changed', info['tiles'] == 1, info)
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    await pg.wait_for_function("() => window.__beta.doc.name === 'Keeper' && window.__beta.doc.layers.length === 2 && !window.__beta.opening", timeout=15000)
+    r = await pg.evaluate("""() => { const B = window.__beta, d = B.doc, t0 = d.layers[0].levels[0].map.get(B.K(0, 0)), t1 = d.layers[1].levels[0].map.get(B.K(1, 1));
+      const px = (t, x, y) => t ? Array.from(t.data.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 4)) : null;
+      return { w: d.w, h: d.h, a: px(t0, 20, 20), b: px(t0, 12, 12), c: px(t1, 300 - 256, 260 - 256), top: [d.layers[1].name, d.layers[1].opacity, d.layers[1].blend], z: B.cam.z, changed: B.docChanged() }; }""")
+    check('reload reopens the last project with its tiles, layers and view', r['w'] == 700 and r['a'] == [200, 10, 30, 255] and r['b'] == [1, 2, 3, 255] and r['c'] == [0, 200, 0, 255] and r['top'] == ['Top', 0.5, 'multiply'] and abs(r['z'] - 3.25) < 1e-6 and not r['changed'], r)
+
+async def test_save_undo_erase_and_delete_layer(pg):
+    await paint_layer(pg, 0, 12, 12, 2, 2, (200, 10, 30))
+    await pg.evaluate("""async () => { const B = window.__beta, d = B.doc; await B.saveNow(false); B.deleteLayer(d.layers[1]); await B.saveNow(false); }""")
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    await pg.wait_for_function("() => window.__beta.doc.name === 'Keeper' && window.__beta.doc.layers.length === 1 && !window.__beta.opening", timeout=15000)
+    r = await pg.evaluate("""() => { const B = window.__beta, t = B.doc.layers[0].levels[0].map.get(B.K(0, 0)); return [Array.from(t.data.slice((12 * 256 + 12) * 4, (12 * 256 + 12) * 4 + 4))]; }""")
+    check('later edits and a deleted layer are saved too', r[0] == [200, 10, 30, 255], r)
+    r = await pg.evaluate("""async () => { const B = window.__beta, l = B.doc.layers[0]; for (const t of l.levels[0].map.values()) t.data.fill(0), t.ver++; await B.saveNow(false);
+      const db = await new Promise(r => { const q = indexedDB.open('pixelAppBeta'); q.onsuccess = () => r(q.result); });
+      const n = await new Promise(r => { const q = db.transaction('tiles').objectStore('tiles').count(); q.onsuccess = () => r(q.result); }); db.close(); return n; }""")
+    check('fully erased tiles are removed from storage', r == 0, r)
+
+async def test_scratch_not_autosaved(pg):
+    await fresh_storage(pg)
+    r = await pg.evaluate("""async () => { const B = window.__beta; await B.fillTest(600, 600, 0.5); B.autoSave(); await new Promise(r => setTimeout(r, 300)); return [B.doc.pid, (await B.listProjects()).length]; }""")
+    check('test fills are not autosaved', r == [None, 0], r)
+
+async def test_project_list_open_delete(pg):
+    await fresh_storage(pg)
+    r = await pg.evaluate("""async () => { const B = window.__beta;
+      B.newBlankProject(300, 300); B.doc.name = 'A'; B.doc.layers[0].levels[0].map.set(B.K(0, 0), { data: new Uint8ClampedArray(256 * 256 * 4).fill(255), ver: 1 }); await B.saveNow(false); const a = B.doc.pid;
+      B.newBlankProject(400, 200); B.doc.name = 'B'; B.addPaintLayer(); await B.saveNow(false);
+      const list1 = (await B.listProjects()).map(p => p.name + ':' + !!p.thumb);
+      await B.openProject(a); const opened = [B.doc.name, B.doc.w, B.doc.layers[0].levels[0].map.size];
+      await B.deleteProject(a); const list2 = (await B.listProjects()).map(p => p.name);
+      B.setFileOpen(true); await new Promise(r => setTimeout(r, 200)); const cards = document.querySelectorAll('#projList .pcard').length; B.setFileOpen(false);
+      return { list1, opened, list2, cards }; }""")
+    check('projects list newest first with thumbnails, open and delete work', r['list1'] == ['B:true', 'A:true'] and r['opened'] == ['A', 300, 1] and r['list2'] == ['B'] and r['cards'] == 1, r)
+    names = await pg.evaluate("() => [...document.querySelectorAll('#fileSheet input')].map(i => getComputedStyle(i).fontSize)")
+    check('File sheet text input is 16px', all(n == '16px' for n in names), names)
+    acc = await pg.evaluate("() => document.getElementById('fileProj').hasAttribute('accept')")
+    check('project-file picker has no accept filter (iOS greys out unknown types)', not acc)
+
+async def test_export_png_strips(pg):
+    r = await pg.evaluate("""async () => { const B = window.__beta; B.newBlankProject(600, 300);
+      const t = { data: new Uint8ClampedArray(256 * 256 * 4), ver: 1 }; for (let i = 0; i < t.data.length; i += 4) t.data.set([255, 0, 0, 255], i); B.doc.layers[0].levels[0].map.set(B.K(2, 1), t);
+      const top = B.addPaintLayer('blue'); top.opacity = 0.5; const u = { data: new Uint8ClampedArray(256 * 256 * 4), ver: 1 }; for (let i = 0; i < u.data.length; i += 4) u.data.set([0, 0, 255, 255], i); top.levels[0].map.set(B.K(2, 1), u);
+      const blob = await B.encodePNG(); const img = await createImageBitmap(blob); const c = new OffscreenCanvas(img.width, img.height), g = c.getContext('2d'); g.drawImage(img, 0, 0);
+      return [img.width, img.height, Array.from(g.getImageData(520, 280, 1, 1).data), Array.from(g.getImageData(10, 10, 1, 1).data)]; }""")
+    check('PNG export is full size and blends layers', r[0] == 600 and r[1] == 300 and close(r[2], [128, 0, 127, 255], 3) and r[3][3] == 0, r)
+    t0 = time.time()
+    r = await pg.evaluate("""async () => { const B = window.__beta; B.newBlankProject(11000, 11000); const s = performance.now(); const b = await B.encodePNG(); return [b.size, performance.now() - s]; }""")
+    check(f'11000² blank PNG export finishes (took {r[1]/1000:.1f}s in the page)', r[0] > 1000, r)
+
+async def test_project_file_roundtrip(pg):
+    await fresh_storage(pg)
+    r = await pg.evaluate("""async () => { const B = window.__beta; B.newBlankProject(500, 500); B.doc.name = 'Fileme';
+      const t = { data: new Uint8ClampedArray(256 * 256 * 4), ver: 1 }; t.data.set([9, 8, 7, 255], 0); B.doc.layers[0].levels[0].map.set(B.K(1, 1), t);
+      const blob = await B.projectFileBlob(); const f = new File([blob], 'x.pxtiles');
+      const bad = await B.openProjectFile(new File(['nope'], 'y.pxtiles'));
+      await B.openProjectFile(f); const t2 = B.doc.layers[0].levels[0].map.get(B.K(1, 1));
+      return [bad, B.doc.name, Array.from(t2.data.slice(0, 4)), (await B.listProjects()).length]; }""")
+    check('project file saves and reopens as a new project; wrong files are refused', r == [False, 'Fileme', [9, 8, 7, 255], 2], r)
+
+async def test_3d_layer_saved(pg):
+    await fresh_storage(pg)
+    await add_box(pg, 0x808080, True, 600)
+    await pg.evaluate("""async () => { const B = window.__beta, l = B.doc.layers[1]; l.s3.camera.position.set(3, 1, 2); l.s3.map = 'flat'; B.addLight3D(l); B.play3D(l, false); await B.demo3D(); await B.saveNow(false); }""")
+    await pg.reload(); await pg.wait_for_function('window.__beta && window.__beta.renderer')
+    await pg.wait_for_function("() => window.__beta.doc.layers.length === 3 && window.__beta.doc.layers[1].s3 && !window.__beta.opening", timeout=20000)
+    r = await pg.evaluate("() => { const l = window.__beta.doc.layers[1], d = window.__beta.doc.layers[2]; return [l.kind, l.s3.camera.position.toArray().map(v => Math.round(v)), l.s3.map, l.s3.lights.length, l.s3.clips.length, !!l.glb, d.demo, d.s3.clips.length]; }")
+    check('3D layers come back with their model, camera, lights and map mode', r == ['3d', [3, 1, 2], 'flat', 3, 1, True, True, 2], r)
+
+async def test_open_main_app_project(pg):
+    await fresh_storage(pg)
+    r = await pg.evaluate("""async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d'); g.fillStyle = '#00ff00'; g.fillRect(0, 0, 5, 5); const url = c.toDataURL();
+      const db = await new Promise(r => { const q = indexedDB.open('pixelAppProjects', 1); q.onupgradeneeded = () => { q.result.createObjectStore('meta', { keyPath: 'id' }); q.result.createObjectStore('data', { keyPath: 'id' }); }; q.onsuccess = () => r(q.result); });
+      const data = { version: 7, name: 'Old', gridW: 40, gridH: 30, frames: [{ layers: [{ type: 'pixel', name: 'Base', visible: true, opacity: 0.8, blendMode: 'multiply', dataURL: url }, { type: 'reference', name: 'Ref', visible: true, opacity: 0.4, gx: 0, gy: 0, gw: 20, gh: 15, rotation: 90, dataURL: url }, { type: 'vector', name: 'V', splines: [] }] }] };
+      const tx = db.transaction(['meta', 'data'], 'readwrite'); tx.objectStore('meta').put({ id: 7, name: 'Old', gridW: 40, gridH: 30, updatedAt: 1 }); tx.objectStore('data').put({ id: 7, data }); await new Promise(r => tx.oncomplete = r); db.close();
+      const B = window.__beta, list = await B.listMainProjects(); await B.openMainProject(7);
+      const L = B.doc.layers, t = L[0].levels[0].map.get(0);
+      return [list.length, B.doc.w, L.length, L[0].opacity, L[0].blend, Array.from(t.data.slice(0, 4)), L[1].kind, Math.round(L[1].tf.s * 100), Math.round(L[1].tf.r * 100), !!B.doc.pid]; }""")
+    check('main-app projects are copied in (paint + reference, vectors skipped) and saved', r == [1, 40, 2, 0.8, 'multiply', [0, 255, 0, 255], 'ref', 50, 157, True], r)
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -952,6 +1051,8 @@ GROUPS = {
     'tools': ('Fill / Line / Rect / Ellipse / Select / Lasso / Wand / Move pixels (flood, bucketFill, commitShape, selectRect, polyMask, applySelection, selF clipping, selectionOp, startFloat/dropFloat, syncCtx).',
               ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels', 'test_selection_overlay_speed']),
     'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui']),
+    'save': ('Save, load and export (saveNow, pendingWork, packTile/unpackTile, openProject, autoSave, deleteProject, encodePNG/composeStrip, projectFileBlob/openProjectFile, openMainProject, save3D/restore3D, File sheet).',
+             ['test_save_reload_tiles_and_layers', 'test_save_undo_erase_and_delete_layer', 'test_scratch_not_autosaved', 'test_project_list_open_delete', 'test_export_png_strips', 'test_project_file_roundtrip', 'test_3d_layer_saved', 'test_open_main_app_project']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
