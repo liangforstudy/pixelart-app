@@ -201,7 +201,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     </div>
     <div id="confirm" class="inline"><span class="note" id="confirmText"></span><button id="confirmYes" class="bad">Yes, replace</button><button id="confirmNo">Cancel</button></div>
     <div class="sect">History</div>
-    <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="2048" step="16" value="192"><span class="lbl" id="budgetLbl">192 MB</span></div>
+    <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="1024" step="16" value="512"><span class="lbl" id="budgetLbl">512 MB</span></div>
     <div class="sect">Memory probe</div>
     <div class="row"><button id="bProbe">Start probe</button><button id="bProbeStop">Stop and free</button></div>
     <div class="row"><span class="lbl">Hold at</span><input type="number" id="probeHold" value="0" min="0" max="16384" step="64" inputmode="numeric"><span class="lbl">MB (0 = keep growing until the page dies)</span></div>
@@ -217,7 +217,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 8';
+const BUILD = 'tiled-engine beta 8.1';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -354,7 +354,7 @@ function anyDirty(L) {
 }
 
 let undoStack = [], redoStack = [], undoBytes = 0, rec = null;
-let undoBudget = store.get('undoBudgetMB', 192) * 1048576;
+let undoBudget = Math.max(16, Math.min(1024, store.get('undoBudgetMB', 512))) * 1048576;
 
 function tileForWrite(l, tx, ty) {
   const m = l.levels[0].map, kk = K(tx, ty);
