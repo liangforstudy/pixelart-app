@@ -397,7 +397,7 @@ async def scribble(pg, pts):
     for p in pts[1:]: await pg.mouse.move(*p)
     await pg.mouse.up()
 
-ZIG = [(100 + (i % 2) * 300, 100 + i * 15) for i in range(12)] + [(250, 50), (250, 400)]
+ZIG = [(100 + (i % 2) * 300, 200 + i * 15) for i in range(12)] + [(250, 160), (250, 500)]
 
 async def test_stroke_opacity_no_buildup(pg):
     await boot(pg, 'webgl2', 1024)
@@ -774,6 +774,139 @@ async def test_memory_probe(pg):
     fin = await pg.evaluate("() => [window.__beta.probe.mb, window.__beta.probe.blocks.length, document.getElementById('probeOut').textContent]")
     check('Stop and free releases the memory and records that it was still alive', fin[0] == 0 and fin[1] == 0 and 'Stopped by you, still alive at 64 MB' in fin[2], fin)
 
+async def tile_px(pg, layer, x, y):
+    return await pg.evaluate(f"() => {{ const B = window.__beta, l = B.doc.layers[{layer}], t = l.levels[0].map.get(B.K(({x}/256)|0, ({y}/256)|0)); if (!t) return null; const i = ((({y})%256)*256 + ({x})%256)*4; return Array.from(t.data.slice(i, i + 4)); }}")
+
+async def test_fill_tool(pg):
+    await boot(pg, 'webgl2', 2000)
+    await paint_layer(pg, 0, 100, 100, 300, 4, (0, 0, 0))
+    await paint_layer(pg, 0, 100, 100, 4, 300, (0, 0, 0))
+    await paint_layer(pg, 0, 100, 396, 300, 4, (0, 0, 0))
+    await paint_layer(pg, 0, 396, 100, 4, 300, (0, 0, 0))
+    await pg.evaluate("() => { const B = window.__beta; B.brush.opacity = 1; B.toolOpts.tol = 10; B.toolOpts.contiguous = true; }")
+    await pg.evaluate("() => { document.getElementById('color').value = '#ff0000'; document.getElementById('color').dispatchEvent(new Event('input')); }")
+    t0 = time.time()
+    await pg.evaluate('() => window.__beta.bucketFill(250, 250)')
+    inside = await tile_px(pg, 0, 250, 250); outside = await tile_px(pg, 0, 50, 50); wall = await tile_px(pg, 0, 102, 250)
+    check('Fill floods the inside of a closed outline and stops at its edges', inside == [255, 0, 0, 255] and (outside is None or outside[3] == 0) and wall == [0, 0, 0, 255], (inside, outside, wall))
+    await pg.evaluate('() => window.__beta.undo()')
+    gone = await tile_px(pg, 0, 250, 250)
+    check('undo removes the fill', gone is None or gone[3] == 0, gone)
+    await pg.evaluate('() => window.__beta.newDoc(11000, 11000)')
+    t1 = time.time()
+    await pg.evaluate('() => window.__beta.bucketFill(5000, 5000)')
+    took = time.time() - t1
+    n = await pg.evaluate('() => window.__beta.doc.layers[0].levels[0].map.size')
+    check('filling an empty 11000² canvas takes whole tiles at once (fast)', n == 1849 and took < 20, (n, round(took, 2)))
+    print(f'      empty 11000² fill: {fmt(took)}')
+    await pg.evaluate('() => window.__beta.undo()')
+    n2 = await pg.evaluate('() => window.__beta.doc.layers[0].levels[0].map.size')
+    check('and undo frees those tiles again', n2 == 0, n2)
+
+async def test_fill_global_and_selection(pg):
+    await boot(pg, 'webgl2', 1000)
+    await paint_layer(pg, 0, 10, 10, 20, 20, (0, 200, 0))
+    await paint_layer(pg, 0, 500, 500, 20, 20, (0, 200, 0))
+    await pg.evaluate("() => { const B = window.__beta; B.brush.opacity = 1; B.toolOpts.contiguous = false; B.toolOpts.tol = 5; document.getElementById('color').value = '#0000ff'; document.getElementById('color').dispatchEvent(new Event('input')); }")
+    await pg.evaluate('() => window.__beta.bucketFill(15, 15)')
+    a = await tile_px(pg, 0, 15, 15); b = await tile_px(pg, 0, 505, 505); c = await tile_px(pg, 0, 300, 300)
+    check('All matching fills every pixel of that colour, even far away', a == [0, 0, 255, 255] and b == [0, 0, 255, 255] and (c is None or c[3] == 0), (a, b, c))
+    await pg.evaluate("() => { const B = window.__beta; B.undo(); B.toolOpts.contiguous = true; B.selectRect(0, 0, 100, 100); }")
+    await pg.evaluate('() => window.__beta.bucketFill(50, 50)')
+    inn = await tile_px(pg, 0, 50, 50); out = await tile_px(pg, 0, 150, 50)
+    check('Fill stays inside the selection', inn == [0, 0, 255, 255] and (out is None or out[3] == 0), (inn, out))
+
+async def test_shapes(pg):
+    await boot(pg, 'webgl2', 1000)
+    await place(pg, 1)
+    await pg.evaluate("() => { const B = window.__beta; B.setMode('pixel', false); B.brush.size = 3; B.brush.opacity = 1; B.setTool('rect'); B.toolOpts.shapeFill = false; }")
+    await pg.mouse.move(200, 250); await pg.mouse.down(); await pg.mouse.move(400, 450, steps=5); await pg.mouse.up()
+    edge = await tile_px(pg, 0, 200, 300); mid = await tile_px(pg, 0, 300, 350)
+    check('Rect draws an outline with the brush size', edge and edge[3] == 255 and (mid is None or mid[3] == 0), (edge, mid))
+    await pg.evaluate("() => { const B = window.__beta; B.toolOpts.shapeFill = true; B.setTool('ellipse'); }")
+    await pg.mouse.move(500, 250); await pg.mouse.down(); await pg.mouse.move(700, 450, steps=5); await pg.mouse.up()
+    c = await tile_px(pg, 0, 600, 350); corner = await tile_px(pg, 0, 505, 255)
+    check('filled Ellipse fills inside and leaves the corners empty', c and c[3] == 255 and (corner is None or corner[3] == 0), (c, corner))
+    await pg.evaluate("() => { window.__beta.setTool('line'); window.__beta.brush.opacity = 0.5; }")
+    await pg.mouse.move(100, 600); await pg.mouse.down(); await pg.mouse.move(700, 600, steps=5); await pg.mouse.up()
+    await pg.mouse.move(400, 500); await pg.mouse.down(); await pg.mouse.move(400, 700, steps=5); await pg.mouse.up()
+    l1 = await tile_px(pg, 0, 300, 600)
+    check('Line draws a straight stroke with the brush opacity', l1 and 125 <= l1[3] <= 130, l1)
+    n = await pg.evaluate('() => window.__beta.undoBytes > 0')
+    check('each shape is one undo step', n)
+
+async def test_selection_tools(pg):
+    await boot(pg, 'webgl2', 1000)
+    await place(pg, 1)
+    await paint_layer(pg, 0, 0, 0, 600, 600, (200, 50, 50))
+    await pg.evaluate("() => { const B = window.__beta; B.setTool('selrect'); B.toolOpts.selMode = 'new'; }")
+    await pg.mouse.move(200, 250); await pg.mouse.down(); await pg.mouse.move(300, 350, steps=4); await pg.mouse.up()
+    st = await pg.evaluate("() => { const s = window.__beta.sel; return [s.active, s.tiles.size, s.paths.length]; }")
+    ctx = await pg.evaluate("() => [...document.querySelectorAll('#ctxRow button')].map(b => b.textContent)")
+    check('Select drags a rectangle selection and shows the selection actions', st[0] and st[1] >= 1 and 'Deselect' in ctx and 'Delete' in ctx and 'Invert' in ctx, (st, ctx))
+    await pg.evaluate("() => window.__beta.selectionOp('delete')")
+    a = await tile_px(pg, 0, 250, 300); b = await tile_px(pg, 0, 150, 300)
+    check('Delete clears only the selected pixels', a[3] == 0 and b[3] == 255, (a, b))
+    await pg.evaluate("() => { window.__beta.undo(); window.__beta.setMode('pixel', false); window.__beta.brush.size = 40; window.__beta.brush.opacity = 1; }")
+    await pg.mouse.move(150, 300); await pg.mouse.down(); await pg.mouse.move(350, 300, steps=8); await pg.mouse.up()
+    inn = await tile_px(pg, 0, 250, 300); out = await tile_px(pg, 0, 170, 300)
+    check('painting is clipped to the selection', inn[:3] != [200, 50, 50] and out[:3] == [200, 50, 50], (inn, out))
+    await pg.evaluate("() => { const B = window.__beta; B.undo(); B.selectAllInvert(); }")
+    await pg.evaluate("() => window.__beta.selectionOp('delete')")
+    a2 = await tile_px(pg, 0, 250, 300); b2 = await tile_px(pg, 0, 150, 300)
+    check('Invert flips the selection (Delete then clears everything else)', a2[3] == 255 and b2[3] == 0, (a2, b2))
+    await pg.evaluate("() => { const B = window.__beta; B.undo(); B.clearSelection(); B.setTool('lasso'); }")
+    await pg.mouse.move(400, 300); await pg.mouse.down()
+    for (x, y) in [(500, 300), (500, 400), (400, 400), (400, 305)]: await pg.mouse.move(x, y, steps=4)
+    await pg.mouse.up()
+    inside = await pg.evaluate("() => { const B = window.__beta, s = B.sel, m = s.tiles.get(B.K(1, 1)); return [m ? m[(350 - 256) * 256 + (450 - 256)] : -1, s.paths.length]; }")
+    check('Lasso selects the freehand area', inside[0] == 255 and inside[1] == 1, inside)
+    await pg.evaluate("() => { const B = window.__beta; B.clearSelection(); B.toolOpts.wandTol = 10; B.toolOpts.contiguous = true; }")
+    await pg.evaluate('() => window.__beta.wandAt(100, 100)')
+    w = await pg.evaluate("() => { const B = window.__beta, s = B.sel; const v = (x, y) => { const m = s.tiles.get(B.K((x/256)|0, (y/256)|0)); return m ? m[(y%256)*256 + x%256] : 0; }; return [v(100, 100), v(590, 590), v(700, 700)]; }")
+    check('Wand selects the connected area of similar colour', w == [255, 255, 0], w)
+
+async def test_move_selected_pixels(pg):
+    await boot(pg, 'webgl2', 1000)
+    await place(pg, 1)
+    await paint_layer(pg, 0, 300, 300, 50, 50, (0, 0, 255))
+    await pg.evaluate("() => { const B = window.__beta; B.selectRect(300, 300, 350, 350); B.setTool('move'); }")
+    await pg.mouse.move(320, 320); await pg.mouse.down(); await pg.mouse.move(420, 370, steps=6); await pg.mouse.up()
+    old = await tile_px(pg, 0, 310, 310); new = await tile_px(pg, 0, 410, 360)
+    selm = await pg.evaluate("() => { const B = window.__beta, m = B.sel.tiles.get(B.K(1, 1)); return m ? m[(360 - 256) * 256 + (410 - 256)] : 0; }")
+    check('Move drags the selected pixels and the selection follows', (old is None or old[3] == 0) and new == [0, 0, 255, 255] and selm == 255, (old, new, selm))
+    await pg.evaluate('() => window.__beta.undo()')
+    back = await tile_px(pg, 0, 310, 310); gone = await tile_px(pg, 0, 410, 360)
+    check('one undo puts the moved pixels back', back == [0, 0, 255, 255] and (gone is None or gone[3] == 0), (back, gone))
+
+async def test_compact_ui(pg):
+    await pg.set_viewport_size({'width': 390, 'height': 844})
+    await boot(pg, 'webgl2', 1000)
+    top = await pg.evaluate("() => document.getElementById('top').getBoundingClientRect().height")
+    check('top bar stays two scrollable rows on a phone, even with all the new tools', top < 130, top)
+    await pg.evaluate("() => window.__beta.setLayersStrip(false)")
+    await pg.evaluate("() => window.__beta.setLayersOpen(true)")
+    foot = await pg.evaluate("() => [document.getElementById('layerFoot').getBoundingClientRect().height, [...document.querySelectorAll('#layerFoot button')].filter(b => b.offsetParent).map(b => b.textContent)]")
+    check('layers panel footer is one short row (+ Layer, Import…)', foot[0] < 70 and foot[1] == ['+ Layer', 'Import…'], foot)
+    await pg.click('#bAddMenu')
+    menu = await pg.evaluate("() => [...document.querySelectorAll('#addSheet button')].filter(b => b.offsetParent).map(b => b.textContent)")
+    check('Import… opens the image / 3D / demo choices', menu == ['Image', '3D model (GLB)', '3D demo', 'Cancel'], menu)
+    await pg.click('#addCancel')
+    await pg.evaluate("() => window.__beta.setLayersOpen(false)")
+    await pg.click('#bDrawer')
+    h1 = await pg.evaluate("() => document.getElementById('drawer').getBoundingClientRect().height")
+    hb = await pg.evaluate("() => { const r = document.getElementById('drawerHandle').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }")
+    await pg.mouse.move(*hb); await pg.mouse.down(); await pg.mouse.move(hb[0], hb[1] + 150, steps=5); await pg.mouse.up()
+    h2 = await pg.evaluate("() => document.getElementById('drawer').getBoundingClientRect().height")
+    saved = await pg.evaluate("() => JSON.parse(localStorage.getItem('pixelAppBeta.drawerVh'))")
+    check('the open Debug drawer can be dragged shorter by its handle, and remembers it', h2 < h1 - 40 and saved and saved < 22, (h1, h2, saved))
+    await pg.click('#hud')
+    comp = await pg.evaluate("() => document.getElementById('hud').getBoundingClientRect().height")
+    await pg.click('#hud')
+    check('tapping the readout folds it to one short line', comp <= 32, comp)
+    await pg.click('#bDrawer')
+    await pg.set_viewport_size({'width': 1200, 'height': 800})
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -795,6 +928,9 @@ GROUPS = {
     'layout': ('Side-by-side layers drawer (applySide, setLayersOpen, setLayersStrip, #layersEdge drag, layerThumb, renderStrip, resize from #stage rect).',
                ['test_layers_side_by_side', 'test_layers_phone_default_strip']),
     'memory': ('Memory probe (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking).', ['test_memory_probe']),
+    'tools': ('Fill / Line / Rect / Ellipse / Select / Lasso / Wand / Move pixels (flood, bucketFill, commitShape, selectRect, polyMask, applySelection, selF clipping, selectionOp, startFloat/dropFloat, syncCtx).',
+              ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels']),
+    'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 

@@ -14,7 +14,13 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px 
 #stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 #overlay{position:fixed;left:0;top:0;width:calc(100vw - var(--side,0px));height:100%;pointer-events:none;z-index:2;display:none}
 .glass{background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-#top{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px;z-index:5}
+#top{position:fixed;left:8px;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;flex-direction:column;gap:6px;padding:6px;z-index:5}
+.trow{display:flex;gap:6px;align-items:center;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;touch-action:pan-x}
+.trow::-webkit-scrollbar{display:none}
+.trow>*{flex:none}
+.trow input[type=range]{width:140px;min-width:110px;flex:none}
+#ctxRow:empty{display:none}
+#ctxRow .lbl{min-width:0}
 button,select{min-width:44px;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:var(--text);font-size:15px;font-family:inherit}
 button:active{filter:brightness(1.3)}
 button.on{background:var(--accent);border-color:var(--accent)}
@@ -24,10 +30,15 @@ input[type=number],input[type=text]{width:100px;min-height:44px;font-size:16px;b
 input[type=range]{height:44px;min-width:110px;flex:1;accent-color:var(--accent);touch-action:pan-x}
 input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-radius:10px;background:#2c2c2e;padding:4px}
 .lbl{color:var(--sub);font-size:13px;min-width:44px}
-#drawer{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:10;display:flex;flex-direction:column;max-height:60vh;overflow:hidden}
+#drawer{position:fixed;left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);z-index:10;display:flex;flex-direction:column;overflow:hidden}
+#drawerHandle{flex:none;height:44px;margin:-6px 0 -10px;position:relative;cursor:row-resize;touch-action:none;display:none}
+#drawerHandle::before{content:'';position:absolute;left:50%;top:14px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:#8e8e93}
+#drawerHandle.dragging::before{background:var(--accent)}
+#drawer:not(.closed) #drawerHandle{display:block}
+#hud.compact{max-height:30px;overflow:hidden}
 #drawerHead{display:flex;gap:8px;align-items:center;padding:6px}
 #hud{flex:1;min-width:0;font:11px/1.35 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:var(--sub)}
-#drawerBody{overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px;border-top:1px solid var(--line)}
+#drawerBody{flex:1 1 auto;min-height:0;height:var(--dbh,22vh);overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px;border-top:1px solid var(--line)}
 #drawer.closed #drawerBody{display:none}
 #layers{position:fixed;right:8px;top:130px;width:var(--lw,320px);height:50vh;z-index:8;display:none;flex-direction:column;overflow:hidden;background:rgba(30,30,34,.86)}
 #layers.strip{width:96px}
@@ -70,8 +81,9 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
 #orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
-#orbitBar{position:fixed;left:8px;right:calc(var(--side,0px) + 8px);bottom:150px;z-index:12;display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 6px 6px 14px}
+#orbitBar{position:fixed;left:8px;right:8px;bottom:150px;z-index:12;display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 6px 6px 14px}
 #orbitBar .note{flex:1 1 160px}
+@media (max-width:700px){#orbitBar .note{display:none}#orbitBar{justify-content:flex-end;padding:6px}}
 #orbitBar.show{display:flex}
 .lsub{color:var(--sub);font-size:12px;margin:8px 0 2px}
 </style>
@@ -82,14 +94,24 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 <input type="file" id="file" accept="image/*" style="display:none">
 <input type="file" id="file3d" style="display:none">
 <div id="orbitPad"></div>
-<div id="orbitBar" class="glass"><span class="note">Drag to orbit · two fingers pan/zoom · drag a glowing orb to move its light</span><button id="orbitLight">+ Light</button><button id="orbitReset">Reset view</button><button id="orbitDone" class="on">Done</button></div>
+<div id="orbitBar" class="glass"><span class="note">Drag to orbit · two fingers pan/zoom · drag a glowing orb to move its light</span><button id="orbitLight">+ Light</button><button id="orbitReset">Reset</button><button id="orbitDone" class="on">Done</button></div>
 
 <div id="top" class="glass">
+  <div class="trow" id="toolsRow">
   <button id="bPixel" class="on">Pixel</button>
   <button id="bSoft">Soft</button>
   <button id="bErase">Erase</button>
+  <button id="bFillT">Fill</button>
+  <button id="bLine">Line</button>
+  <button id="bRect">Rect</button>
+  <button id="bEllipse">Ellipse</button>
+  <button id="bSelR">Select</button>
+  <button id="bLasso">Lasso</button>
+  <button id="bWand">Wand</button>
   <button id="bPick">Pick</button>
   <button id="bMove">Move</button>
+  </div>
+  <div class="trow" id="ctlRow">
   <input type="color" id="color" value="#2b6cff">
   <span class="lbl" id="sizeLbl">4px</span>
   <input type="range" id="size" min="1" max="400" value="4">
@@ -100,6 +122,8 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   <button id="bRot" style="display:none">Rotation 0°</button>
   <button id="b3d" style="display:none">Orbit 3D</button>
   <button id="bLayers">Layers</button>
+  </div>
+  <div class="trow" id="ctxRow"></div>
 </div>
 
 <div id="layers" class="glass">
@@ -118,16 +142,21 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <button id="delYes" class="bad">Delete</button>
     <button id="delNo">Cancel</button>
   </div>
+  <div id="addSheet" class="inline">
+    <button id="bImport">Image</button>
+    <button id="bImport3d">3D model (GLB)</button>
+    <button id="bDemo3d">3D demo</button>
+    <button id="addCancel">Cancel</button>
+  </div>
   <div id="layerFoot">
     <button id="bAddLayerS" class="narrow">+</button>
-    <button id="bAddLayer" class="wide">+ Paint layer</button>
-    <button id="bImport" class="wide">Import image</button>
-    <button id="bImport3d" class="wide">Import 3D (GLB)</button>
-    <button id="bDemo3d" class="wide">3D demo model</button>
+    <button id="bAddLayer" class="wide">+ Layer</button>
+    <button id="bAddMenu" class="wide">Import…</button>
   </div>
 </div>
 
 <div id="drawer" class="glass closed">
+  <div id="drawerHandle"></div>
   <div id="drawerHead">
     <button id="bDrawer">Debug</button>
     <div id="hud"></div>
@@ -188,7 +217,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 7.4';
+const BUILD = 'tiled-engine beta 8';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -345,6 +374,7 @@ let rgb = hexRgb(brush.color);
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
 let tool = 'draw';
 
+
 const GRAIN = (() => {
   const N = 128, g = new Uint8Array(N * N), base = new Float32Array(32 * 32);
   let seed = 1234567;
@@ -372,6 +402,13 @@ function composePx(d, i, base, k) {
   d[i] = c[0] * k1 + br * k2; d[i + 1] = c[1] * k1 + bg * k2; d[i + 2] = c[2] * k1 + bb * k2; d[i + 3] = oA * 255;
 }
 
+const sel = { tiles: new Map(), inv: false, active: false, ver: 0, paths: [], tint: new Map() };
+function selF(sm, j) { let v = sm ? sm[j] : 0; if (sel.inv) v = 255 - v; return v / 255; }
+function selValAt(x, y) {
+  if (!sel.active) return 1;
+  const sm = sel.tiles.get(K((x / T) | 0, (y / T) | 0));
+  return selF(sm, (y % T) * T + (x % T));
+}
 function strokeTiles(x0, y0, x1, y1, fn) {
   const l = stroke.layer;
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(doc.w, x1); y1 = Math.min(doc.h, y1);
@@ -384,7 +421,7 @@ function strokeTiles(x0, y0, x1, y1, fn) {
     let m = stroke.mask.get(kk);
     if (!m) { m = new Uint8ClampedArray(T * T); stroke.mask.set(kk, m); }
     const bx = tx * T, by = ty * T;
-    fn(t.data, base, m, Math.max(x0, bx) - bx, Math.max(y0, by) - by, Math.min(x1, bx + T) - bx, Math.min(y1, by + T) - by, bx, by);
+    fn(t.data, base, m, Math.max(x0, bx) - bx, Math.max(y0, by) - by, Math.min(x1, bx + T) - bx, Math.min(y1, by + T) - by, bx, by, sel.active ? (sel.tiles.get(kk) || null) : undefined);
     t.ver++;
   }
   kick();
@@ -392,12 +429,15 @@ function strokeTiles(x0, y0, x1, y1, fn) {
 
 function fillRect(x0, y0, x1, y1) {
   const k = stroke.opacity;
-  strokeTiles(x0, y0, x1, y1, (d, base, m, lx0, ly0, lx1, ly1) => {
+  strokeTiles(x0, y0, x1, y1, (d, base, m, lx0, ly0, lx1, ly1, bx, by, sm) => {
+    const clip = sm !== undefined;
     for (let y = ly0; y < ly1; y++) {
       let j = y * T + lx0;
       for (let x = lx0; x < lx1; x++, j++) {
         if (m[j] === 255) continue;
-        m[j] = 255; composePx(d, j * 4, base, k);
+        const sv = clip ? selF(sm, j) : 1;
+        if (sv <= 0) continue;
+        m[j] = 255; composePx(d, j * 4, base, k * sv);
       }
     }
   });
@@ -417,7 +457,8 @@ function stampSoft(cx, cy, rad, p) {
   if (rad < 0.5) rad = 0.5;
   const hard = brush.hard, flow = brush.flow * (brush.pFlow ? p : 1), op = stroke.opacity, gr = brush.grain;
   const inv = 1 / rad, soft = 1 / Math.max(0.0001, 1 - hard);
-  strokeTiles(Math.floor(cx - rad), Math.floor(cy - rad), Math.ceil(cx + rad), Math.ceil(cy + rad), (d, base, m, lx0, ly0, lx1, ly1, bx, by) => {
+  strokeTiles(Math.floor(cx - rad), Math.floor(cy - rad), Math.ceil(cx + rad), Math.ceil(cy + rad), (d, base, m, lx0, ly0, lx1, ly1, bx, by, sm) => {
+    const clip = sm !== undefined;
     for (let y = ly0; y < ly1; y++) {
       const gy = by + y, dy = (gy + 0.5 - cy) * inv, dy2 = dy * dy, grow = (gy & 127) * 128;
       let j = y * T + lx0;
@@ -433,22 +474,29 @@ function stampSoft(cx, cy, rad, p) {
         if (old === 255 || a <= 0.002) continue;
         const nm = old + a * (255 - old);
         if (nm - old < 0.5) continue;
+        const sv = clip ? selF(sm, j) : 1;
+        if (sv <= 0) continue;
         m[j] = nm;
-        composePx(d, j * 4, base, (m[j] / 255) * op);
+        composePx(d, j * 4, base, (m[j] / 255) * op * sv);
       }
     }
   });
 }
 
-function strokeBegin(e, ix, iy, p) {
+function paintTarget() {
   const l = doc.active;
-  if (!l || l.kind !== 'paint') { toast('Pick a paint layer to draw on (reference and 3D layers can’t be painted)', true); return false; }
-  if (!l.visible) { toast('This layer is hidden', true); return false; }
+  if (!l || l.kind !== 'paint') { toast('Pick a paint layer to draw on (reference and 3D layers can’t be painted)', true); return null; }
+  if (!l.visible) { toast('This layer is hidden', true); return null; }
+  return l;
+}
+function strokeBegin(e, ix, iy, p, noDab, erase) {
+  const l = paintTarget();
+  if (!l) return false;
   stroke.active = true; stroke.id = e.pointerId; stroke.type = e.pointerType; stroke.start = performance.now();
-  stroke.layer = l; stroke.mask = new Map(); stroke.erase = brush.erase; stroke.opacity = brush.opacity; stroke.col = rgb.slice();
+  stroke.layer = l; stroke.mask = new Map(); stroke.erase = erase === undefined ? brush.erase : erase; stroke.opacity = brush.opacity; stroke.col = rgb.slice();
   rec = { layer: l, tiles: new Map() };
   stroke.lx = ix; stroke.ly = iy; stroke.lp = p; stroke.carry = 0; stroke.lastPix = null;
-  dab(ix, iy, p, true);
+  if (!noDab) dab(ix, iy, p, true);
   return true;
 }
 function dab(ix, iy, p, first) {
@@ -934,14 +982,50 @@ function resize() {
 
 const tileMarks = [];
 let showTiles = store.get('showTiles', false);
+function selTintCanvas(kk, sm) {
+  let e = sel.tint.get(kk);
+  if (e && e.ver === sm.ver) return e.cv;
+  if (!e) { const cv = document.createElement('canvas'); cv.width = cv.height = T; e = { cv, g: cv.getContext('2d'), ver: -1 }; sel.tint.set(kk, e); }
+  const im = e.g.createImageData(T, T), d = im.data;
+  for (let j = 0, i = 0; j < T * T; j++, i += 4) { const v = sm[j]; if (v) { d[i] = 10; d[i + 1] = 132; d[i + 2] = 255; d[i + 3] = v; } }
+  e.g.putImageData(im, 0, 0); e.ver = sm.ver;
+  return e.cv;
+}
 function drawOverlay(L, S, ss, tx0, ty0, tx1, ty1) {
-  const ov = $('overlay');
-  if (!showTiles) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
+  const ov = $('overlay'), need = showTiles || sel.active || shapeDrag || floatMove;
+  if (!need) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
   ov.style.display = 'block';
   if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
   const g = ov.getContext('2d'), m = camMatrix(), z = cam.z;
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
   if (cam.flip) g.setTransform(-m[0], m[3], -m[1], m[4], W - m[2], m[5]); else g.setTransform(m[0], m[3], m[1], m[4], m[2], m[5]);
+  const lv0 = doc.levels[0], S0 = T, X0v = Math.max(0, Math.floor(tx0 * S / S0)), X1v = Math.min(lv0.tw - 1, Math.floor(((tx1 + 1) * S - 1) / S0)), Y0v = Math.max(0, Math.floor(ty0 * S / S0)), Y1v = Math.min(lv0.th - 1, Math.floor(((ty1 + 1) * S - 1) / S0));
+  if (sel.active) {
+    g.imageSmoothingEnabled = false;
+    if (sel.inv) {
+      g.globalAlpha = 0.3; g.fillStyle = 'rgb(10,132,255)'; g.fillRect(0, 0, doc.w, doc.h);
+      g.globalAlpha = 1; g.globalCompositeOperation = 'destination-out';
+      for (const [kk, sm] of sel.tiles) { const tx = KX(kk), ty = KY(kk); if (tx < X0v || tx > X1v || ty < Y0v || ty > Y1v) continue; g.drawImage(selTintCanvas(kk, sm), tx * T, ty * T); }
+      g.globalCompositeOperation = 'source-over';
+    } else {
+      g.globalAlpha = 0.3;
+      for (const [kk, sm] of sel.tiles) { const tx = KX(kk), ty = KY(kk); if (tx < X0v || tx > X1v || ty < Y0v || ty > Y1v) continue; g.drawImage(selTintCanvas(kk, sm), tx * T, ty * T); }
+      g.globalAlpha = 1;
+    }
+    const lw = 1.5 * dpr / z;
+    for (const path of sel.paths) {
+      g.beginPath(); path.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+      g.lineWidth = lw * 2; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.setLineDash([]); g.stroke();
+      g.lineWidth = lw; g.strokeStyle = '#fff'; g.setLineDash([6 * dpr / z, 6 * dpr / z]); g.stroke();
+    }
+    g.setLineDash([]);
+  }
+  if (floatMove && floatMove.cv) {
+    g.imageSmoothingEnabled = cam.z < 1;
+    g.drawImage(floatMove.cv, floatMove.x0 + floatMove.dx, floatMove.y0 + floatMove.dy);
+  }
+  if (shapeDrag) drawShapePreview(g, shapeDrag, z);
+  if (!showTiles) return;
   const fills = ['rgba(48,209,88,0.3)', 'rgba(10,132,255,0.45)', 'rgba(255,159,10,0.45)', 'rgba(191,90,242,0.35)'];
   for (const [x, y, s2, kind, live] of tileMarks) { g.fillStyle = live ? 'rgba(255,69,58,0.3)' : fills[kind]; g.fillRect(x, y, Math.min(s2, doc.w - x), Math.min(s2, doc.h - y)); }
   const lv = doc.levels[L], X0 = tx0 * S, X1 = Math.min(doc.w, (tx1 + 1) * S), Y0 = ty0 * S, Y1 = Math.min(doc.h, (ty1 + 1) * S);
@@ -1180,6 +1264,8 @@ stageEl.addEventListener('pointerdown', e => {
     const touches = [...ptrs.values()].filter(p => p.type === 'touch').length;
     if (touches >= 2) {
       if (refDrag) refDrag = null;
+      if (shapeDrag && shapeDrag.type === 'touch') { if (performance.now() - shapeDrag.t0 < 250) { shapeDrag = null; startPinch(); } return; }
+      if (floatMove) return;
       if (stroke.active && stroke.type === 'touch') { if (performance.now() - stroke.start < 250) { strokeCancel(); startPinch(); } }
       else if (!stroke.active) startPinch();
       return;
@@ -1189,9 +1275,19 @@ stageEl.addEventListener('pointerdown', e => {
   if (gesture) return;
   const [ix, iy] = toImage(x, y);
   if (tool === 'pick') { pickAt(x, y); return; }
+  if (tool === 'fill') { bucketFill(ix, iy); return; }
+  if (tool === 'wand') { wandAt(ix, iy); return; }
+  if (SHAPES[tool]) {
+    if (tool !== 'selrect' && tool !== 'lasso' && !paintTarget()) return;
+    shapeDrag = { id: e.pointerId, type: e.pointerType, t0: performance.now(), kind: tool, x0: ix, y0: iy, x1: ix, y1: iy, pts: [[ix, iy]] };
+    kick(); return;
+  }
   if (tool === 'move') {
     const l = doc.active;
-    if (l.kind === 'paint') { toast('Move works on reference and 3D layers in this beta', true); return; }
+    if (l.kind === 'paint') {
+      if (!sel.active) { toast('Select something first (Select, Lasso or Wand), then Move drags those pixels', true); return; }
+      startFloat(e, ix, iy); return;
+    }
     refDrag = { id: e.pointerId, ix, iy, cx: l.tf.cx, cy: l.tf.cy };
     return;
   }
@@ -1204,6 +1300,16 @@ stageEl.addEventListener('pointermove', e => {
   const [x, y] = clientToDevice(e); p.x = x; p.y = y;
   if (panMouse && e.pointerType === 'mouse') { cam.ox = panMouse.ox + (cam.flip ? -(x - panMouse.x) : (x - panMouse.x)); cam.oy = panMouse.oy + (y - panMouse.y); kick(); return; }
   if (gesture) { if (gesture.ids.includes(e.pointerId)) updatePinch(); return; }
+  if (shapeDrag && shapeDrag.id === e.pointerId) {
+    const [ix, iy] = toImage(x, y);
+    shapeDrag.x1 = ix; shapeDrag.y1 = iy;
+    if (shapeDrag.kind === 'lasso') { const q = shapeDrag.pts[shapeDrag.pts.length - 1]; if (Math.hypot(ix - q[0], iy - q[1]) * cam.z > 3 * dpr) shapeDrag.pts.push([ix, iy]); }
+    kick(); return;
+  }
+  if (floatMove && floatMove.id === e.pointerId) {
+    const [ix, iy] = toImage(x, y);
+    floatMove.dx = Math.round(ix - floatMove.sx); floatMove.dy = Math.round(iy - floatMove.sy); kick(); return;
+  }
   if (refDrag && refDrag.id === e.pointerId) {
     const [ix, iy] = toImage(x, y), l = doc.active;
     l.tf.cx = refDrag.cx + ix - refDrag.ix; l.tf.cy = refDrag.cy + iy - refDrag.iy; kick(); return;
@@ -1220,6 +1326,17 @@ function pointerEnd(e) {
   ptrs.delete(e.pointerId);
   if (panMouse && e.pointerType === 'mouse') { panMouse = null; return; }
   if (refDrag && refDrag.id === e.pointerId) refDrag = null;
+  if (shapeDrag && shapeDrag.id === e.pointerId) {
+    const d = shapeDrag; shapeDrag = null;
+    if (e.type !== 'pointercancel') {
+      const [a, b, c, dd] = rectOf(d), tiny = Math.hypot(c - a, dd - b) * cam.z < 4 * dpr;
+      if (d.kind === 'selrect') { if (tiny) { if (sel.active && toolOpts.selMode === 'new') clearSelection(); } else selectRect(a, b, c, dd); }
+      else if (d.kind === 'lasso') { if (d.pts.length > 2) applySelection(polyMask(d.pts), d.pts.slice()); else if (sel.active && toolOpts.selMode === 'new') clearSelection(); }
+      else if (!tiny || d.kind === 'line') commitShape(d);
+    }
+    kick();
+  }
+  if (floatMove && floatMove.id === e.pointerId) dropFloat();
   if (stroke.active && stroke.id === e.pointerId) { if (e.type === 'pointercancel') strokeCancel(); else strokeEnd(); }
   if (gesture && gesture.ids.includes(e.pointerId)) {
     const quick = performance.now() - gesture.t0 < 250 && gesture.moved < 20 * dpr;
@@ -1256,6 +1373,367 @@ window.addEventListener('resize', () => { applySide(); if ($('layers').classList
 
 function toggleFlip() { cam.flip = !cam.flip; $('bFlip').classList.toggle('on', cam.flip); kick(); }
 
+
+let shapeDrag = null, floatMove = null, fillBusy = false;
+const toolOpts = { tol: store.get('fillTol', 10), contiguous: store.get('fillContig', true), shapeFill: store.get('shapeFill', false), selMode: 'new', wandTol: store.get('wandTol', 10) };
+const SHAPES = { line: 1, rect: 1, ellipse: 1, selrect: 1, lasso: 1 };
+
+function rectOf(d) { const x0 = Math.min(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), x1 = Math.max(d.x0, d.x1), y1 = Math.max(d.y0, d.y1); return [x0, y0, x1, y1]; }
+function ellipsePts(x0, y0, x1, y1) {
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.abs(x1 - x0) / 2, ry = Math.abs(y1 - y0) / 2;
+  const n = Math.max(32, Math.min(720, Math.round(Math.PI * (rx + ry) / 3))), out = [];
+  for (let k = 0; k <= n; k++) { const a = k / n * Math.PI * 2; out.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]); }
+  return out;
+}
+function drawShapePreview(g, d, z) {
+  const lw = Math.max(1.5 * dpr / z, d.kind === 'selrect' || d.kind === 'lasso' ? 0 : brush.size);
+  g.save();
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  const col = d.kind === 'selrect' || d.kind === 'lasso' ? '#fff' : brush.color;
+  g.strokeStyle = col; g.fillStyle = col; g.globalAlpha = d.kind === 'selrect' || d.kind === 'lasso' ? 1 : Math.max(0.35, brush.opacity * 0.8);
+  g.lineWidth = d.kind === 'selrect' || d.kind === 'lasso' ? 1.5 * dpr / z : lw;
+  if (d.kind === 'selrect' || d.kind === 'lasso') g.setLineDash([6 * dpr / z, 6 * dpr / z]);
+  g.beginPath();
+  if (d.kind === 'line') { g.moveTo(d.x0, d.y0); g.lineTo(d.x1, d.y1); g.stroke(); }
+  else if (d.kind === 'rect' || d.kind === 'selrect') { const [a, b, c, e] = rectOf(d); g.rect(a, b, c - a, e - b); if (d.kind === 'rect' && toolOpts.shapeFill) g.fill(); else g.stroke(); }
+  else if (d.kind === 'ellipse') { const [a, b, c, e] = rectOf(d); g.ellipse((a + c) / 2, (b + e) / 2, Math.max(0.01, (c - a) / 2), Math.max(0.01, (e - b) / 2), 0, 0, Math.PI * 2); if (toolOpts.shapeFill) g.fill(); else g.stroke(); }
+  else if (d.kind === 'lasso') { d.pts.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
+  g.restore();
+}
+function commitShape(d) {
+  const fake = { pointerId: -7, pointerType: 'mouse' };
+  const [x0, y0, x1, y1] = rectOf(d);
+  if (d.kind === 'line') {
+    if (!strokeBegin(fake, d.x0, d.y0, 1, false, false)) return;
+    strokeMove(d.x1, d.y1, 1); strokeEnd(); return;
+  }
+  if (toolOpts.shapeFill) {
+    if (!strokeBegin(fake, x0, y0, 1, true, false)) return;
+    if (d.kind === 'rect') fillRect(Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1));
+    else {
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+      for (let y = Math.floor(y0); y < Math.ceil(y1); y++) {
+        const t = (y + 0.5 - cy) / Math.max(0.5, ry); if (Math.abs(t) > 1) continue;
+        const hw = rx * Math.sqrt(1 - t * t); fillRect(Math.round(cx - hw), y, Math.round(cx + hw), y + 1);
+      }
+    }
+    strokeEnd(); return;
+  }
+  const pts = d.kind === 'rect' ? [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]] : ellipsePts(x0, y0, x1, y1);
+  if (!strokeBegin(fake, pts[0][0], pts[0][1], 1, false, false)) return;
+  for (let k = 1; k < pts.length; k++) strokeMove(pts[k][0], pts[k][1], 1);
+  strokeEnd();
+}
+
+function selChanged() { sel.ver++; sel.active = sel.inv || sel.tiles.size > 0; if (!sel.active) sel.paths = []; syncCtx(); kick(); }
+function clearSelection() { sel.tiles.clear(); sel.tint.clear(); sel.inv = false; sel.paths = []; selChanged(); }
+function maskTile(map, kk) { let m = map.get(kk); if (!m) { m = new Uint8ClampedArray(T * T); m.ver = 0; map.set(kk, m); } return m; }
+function maskSpan(map, y, xa, xb) {
+  xa = Math.max(0, xa); xb = Math.min(doc.w, xb);
+  if (y < 0 || y >= doc.h || xb <= xa) return;
+  const ty = (y / T) | 0, ly = y % T;
+  for (let tx = (xa / T) | 0; tx <= ((xb - 1) / T | 0); tx++) {
+    const m = maskTile(map, K(tx, ty)), a = Math.max(xa, tx * T) - tx * T, b = Math.min(xb, tx * T + T) - tx * T;
+    m.fill(255, ly * T + a, ly * T + b);
+  }
+}
+function polyMask(pts) {
+  const map = new Map();
+  let y0 = Infinity, y1 = -Infinity;
+  for (const [, y] of pts) { y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  y0 = Math.max(0, Math.floor(y0)); y1 = Math.min(doc.h - 1, Math.ceil(y1));
+  const n = pts.length;
+  for (let y = y0; y <= y1; y++) {
+    const yc = y + 0.5, xs = [];
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > yc) !== (yj > yc)) xs.push(xi + (yc - yi) / (yj - yi) * (xj - xi));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) maskSpan(map, y, Math.round(xs[k]), Math.round(xs[k + 1]));
+  }
+  return map;
+}
+function materializeInverse() {
+  if (!sel.inv) return;
+  const lv = doc.levels[0], out = new Map();
+  for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) {
+    const kk = K(tx, ty), sm = sel.tiles.get(kk), m = new Uint8ClampedArray(T * T);
+    for (let j = 0; j < T * T; j++) m[j] = 255 - (sm ? sm[j] : 0);
+    m.ver = 0; out.set(kk, m);
+  }
+  sel.tiles = out; sel.inv = false; sel.tint.clear();
+}
+function applySelection(map, path) {
+  const mode = toolOpts.selMode;
+  if (mode === 'new' || !sel.active) { sel.tiles = map; sel.inv = false; sel.tint.clear(); sel.paths = path ? [path] : []; }
+  else {
+    materializeInverse();
+    for (const [kk, m] of map) {
+      const cur = sel.tiles.get(kk);
+      if (mode === 'add') { if (!cur) sel.tiles.set(kk, m); else { for (let j = 0; j < T * T; j++) if (m[j] > cur[j]) cur[j] = m[j]; cur.ver = (cur.ver || 0) + 1; } }
+      else if (cur) { for (let j = 0; j < T * T; j++) cur[j] = cur[j] * (255 - m[j]) / 255; cur.ver = (cur.ver || 0) + 1; }
+    }
+    for (const [kk, m] of sel.tiles) { let any = false; for (let j = 0; j < T * T; j += 1) if (m[j]) { any = true; break; } if (!any) { sel.tiles.delete(kk); sel.tint.delete(kk); } }
+    if (path) sel.paths.push(path);
+  }
+  for (const m of sel.tiles.values()) m.ver = (m.ver || 0) + 1;
+  selChanged();
+}
+function selectRect(x0, y0, x1, y1) {
+  const map = new Map(), a = Math.round(x0), b = Math.round(y0), c = Math.round(x1), d = Math.round(y1);
+  for (let y = Math.max(0, b); y < Math.min(doc.h, d); y++) maskSpan(map, y, a, c);
+  applySelection(map, [[a, b], [c, b], [c, d], [a, d]]);
+}
+function selectAllInvert() { sel.inv = !sel.inv; for (const m of sel.tiles.values()) m.ver = (m.ver || 0) + 1; sel.tint.clear(); selChanged(); }
+
+function pxAt(l, x, y, cache) {
+  const kk = K((x / T) | 0, (y / T) | 0);
+  let t = cache.kk === kk ? cache.t : (cache.kk = kk, cache.t = l.levels[0].map.get(kk) || null);
+  return t ? t.data : null;
+}
+async function flood(l, sx, sy, tolPct, contiguous, onPx, onTile) {
+  const tol = Math.round(tolPct * 255 / 100), W0 = doc.w, H0 = doc.h, map = l.levels[0].map;
+  const sd = map.get(K((sx / T) | 0, (sy / T) | 0)), si = ((sy % T) * T + (sx % T)) * 4;
+  const tr = sd ? sd.data[si] : 0, tg = sd ? sd.data[si + 1] : 0, tb = sd ? sd.data[si + 2] : 0, ta = sd ? sd.data[si + 3] : 0;
+  const emptyOk = ta <= tol;
+  const selOk = (x, y) => !sel.active || selValAt(x, y) > 0;
+  const match = (d, i) => Math.abs(d[i] - tr) <= tol && Math.abs(d[i + 1] - tg) <= tol && Math.abs(d[i + 2] - tb) <= tol && Math.abs(d[i + 3] - ta) <= tol;
+  const matchEmpty = () => ta <= tol;
+  const FULL = 1, visited = new Map();
+  const vis = kk => { let v = visited.get(kk); if (!v) { v = new Uint8Array(T * T); visited.set(kk, v); } return v; };
+  let count = 0, t0 = performance.now();
+  const tick = async () => { if (performance.now() - t0 > 30) { busy('Filling… ' + count.toLocaleString() + ' px'); await nextFrame(); t0 = performance.now(); } };
+  const tileWhole = (tx, ty) => {
+    const kk = K(tx, ty); visited.set(kk, FULL);
+    const bx = tx * T, by = ty * T, w = Math.min(T, W0 - bx), h = Math.min(T, H0 - by);
+    onTile(tx, ty, w, h); count += w * h;
+  };
+  if (!contiguous) {
+    const lv = l.levels[0];
+    for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) {
+      const kk = K(tx, ty), t = map.get(kk), bx = tx * T, by = ty * T, w = Math.min(T, W0 - bx), h = Math.min(T, H0 - by);
+      if (!t) { if (emptyOk) tileWhole(tx, ty); continue; }
+      const d = t.data;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * T + x) * 4; if (match(d, i) && selOk(bx + x, by + y)) { onPx(bx + x, by + y, kk); count++; } }
+      await tick();
+    }
+    return count;
+  }
+  const stack = [sx, sy], cache = {};
+  const ok = (x, y) => {
+    const kk = K((x / T) | 0, (y / T) | 0), v = visited.get(kk);
+    if (v === FULL) return false;
+    const j = (y % T) * T + (x % T);
+    if (v && v[j]) return false;
+    const d = pxAt(l, x, y, cache);
+    if (!d) return false;
+    return match(d, j * 4) && selOk(x, y);
+  };
+  while (stack.length) {
+    const y = stack.pop(), x = stack.pop();
+    if (x < 0 || y < 0 || x >= W0 || y >= H0) continue;
+    const tx = (x / T) | 0, ty = (y / T) | 0, kk = K(tx, ty);
+    if (visited.get(kk) === FULL) continue;
+    if (!map.has(kk)) {
+      if (!emptyOk || (sel.active && !sel.inv && !sel.tiles.has(kk))) continue;
+      if (sel.active) {
+        const sm = sel.tiles.get(kk), v = vis(kk), bx = tx * T, by = ty * T, w = Math.min(T, W0 - bx), h = Math.min(T, H0 - by);
+        const st = [x - bx, y - by];
+        while (st.length) {
+          const ly = st.pop(), lx = st.pop();
+          if (lx < 0 || ly < 0 || lx >= w || ly >= h) { const gx = bx + lx, gy = by + ly; if (gx >= 0 && gy >= 0 && gx < W0 && gy < H0) stack.push(gx, gy); continue; }
+          const j = ly * T + lx; if (v[j] || selF(sm, j) <= 0) continue;
+          v[j] = 1; onPx(bx + lx, by + ly, kk); count++;
+          st.push(lx + 1, ly, lx - 1, ly, lx, ly + 1, lx, ly - 1);
+        }
+        await tick(); continue;
+      }
+      tileWhole(tx, ty);
+      const bx = tx * T, by = ty * T, w = Math.min(T, W0 - bx), h = Math.min(T, H0 - by);
+      for (let k = 0; k < w; k++) { stack.push(bx + k, by - 1); stack.push(bx + k, by + h); }
+      for (let k = 0; k < h; k++) { stack.push(bx - 1, by + k); stack.push(bx + w, by + k); }
+      await tick(); continue;
+    }
+    if (!ok(x, y)) continue;
+    let xa = x, xb = x;
+    const rowOk = xx => ((xx / T) | 0) === tx ? ok(xx, y) : (map.has(K((xx / T) | 0, ty)) ? ok(xx, y) : (stack.push(xx, y), false));
+    while (xa - 1 >= 0 && rowOk(xa - 1)) xa--;
+    while (xb + 1 < W0 && rowOk(xb + 1)) xb++;
+    for (let xx = xa; xx <= xb; xx++) {
+      const k2 = K((xx / T) | 0, ty); vis(k2)[(y % T) * T + (xx % T)] = 1; onPx(xx, y, k2); count++;
+    }
+    for (const ny of [y - 1, y + 1]) {
+      if (ny < 0 || ny >= H0) continue;
+      let run = false;
+      for (let xx = xa; xx <= xb; xx++) {
+        const nkk = K((xx / T) | 0, (ny / T) | 0);
+        if (!map.has(nkk)) { if (!run) stack.push(xx, ny); run = true; continue; }
+        const good = ok(xx, ny);
+        if (good && !run) { stack.push(xx, ny); run = true; } else if (!good) run = false;
+      }
+    }
+    if ((count & 4095) === 0) await tick();
+  }
+  return count;
+}
+async function bucketFill(ix, iy) {
+  const l = paintTarget(); if (!l || fillBusy) return;
+  const x = Math.floor(ix), y = Math.floor(iy);
+  if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return;
+  if (sel.active && selValAt(x, y) <= 0) { toast('That spot is outside the selection'); return; }
+  fillBusy = true;
+  rec = { layer: l, tiles: new Map() };
+  const col = rgb.slice(), op = brush.opacity, touched = new Set();
+  const put = (d, i, k) => {
+    const ba = d[i + 3] / 255, oA = k + ba * (1 - k);
+    if (oA <= 0) return;
+    const k1 = k / oA, k2 = ba * (1 - k) / oA;
+    d[i] = col[0] * k1 + d[i] * k2; d[i + 1] = col[1] * k1 + d[i + 1] * k2; d[i + 2] = col[2] * k1 + d[i + 2] * k2; d[i + 3] = oA * 255;
+  };
+  let lastKK = -1, lastT = null;
+  const tileOf = (kk) => { if (kk === lastKK) return lastT; lastKK = kk; lastT = tileForWrite(l, KX(kk), KY(kk)); touched.add(lastT); return lastT; };
+  const onPx = (gx, gy, kk) => { const t = tileOf(kk), j = (gy % T) * T + (gx % T); put(t.data, j * 4, op * (sel.active ? selValAt(gx, gy) : 1)); };
+  const onTile = (tx, ty, w, h) => {
+    const t = tileOf(K(tx, ty)), d = t.data, sm = sel.active ? sel.tiles.get(K(tx, ty)) : null;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const j = yy * T + xx, k = op * (sel.active ? selF(sm, j) : 1); if (k > 0) put(d, j * 4, k); }
+  };
+  try { await flood(l, x, y, toolOpts.tol, toolOpts.contiguous, onPx, onTile); }
+  finally {
+    for (const t of touched) t.ver++;
+    const c = compact(rec); rec = null;
+    if (c.tiles.size) pushUndo(c);
+    busy(''); fillBusy = false; flushMips(99); scheduleLayers(); kick();
+  }
+}
+async function wandAt(ix, iy) {
+  const l = doc.active; if (!l || l.kind !== 'paint' || fillBusy) { if (l && l.kind !== 'paint') toast('Wand reads paint layers', true); return; }
+  const x = Math.floor(ix), y = Math.floor(iy);
+  if (x < 0 || y < 0 || x >= doc.w || y >= doc.h) return;
+  fillBusy = true;
+  const map = new Map(), was = { active: sel.active, inv: sel.inv, tiles: sel.tiles };
+  sel.active = false;
+  try {
+    await flood(l, x, y, toolOpts.wandTol, toolOpts.contiguous, (gx, gy, kk) => { maskTile(map, kk)[(gy % T) * T + (gx % T)] = 255; },
+      (tx, ty, w, h) => { const m = maskTile(map, K(tx, ty)); for (let yy = 0; yy < h; yy++) m.fill(255, yy * T, yy * T + w); });
+  } finally { sel.active = was.active; busy(''); fillBusy = false; }
+  applySelection(map, null);
+}
+function selectionOp(kind) {
+  if (!sel.active) return;
+  const l = paintTarget(); if (!l) return;
+  rec = { layer: l, tiles: new Map() };
+  const lv = l.levels[0], keys = [];
+  if (sel.inv || kind === 'fill') { for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) keys.push(K(tx, ty)); }
+  else for (const kk of sel.tiles.keys()) keys.push(kk);
+  const col = rgb.slice(), op = brush.opacity;
+  for (const kk of keys) {
+    const sm = sel.tiles.get(kk) || null;
+    if (!sel.inv && !sm) continue;
+    if (kind === 'delete' && !lv.map.has(kk)) continue;
+    const tx = KX(kk), ty = KY(kk), w = Math.min(T, doc.w - tx * T), h = Math.min(T, doc.h - ty * T);
+    let any = false;
+    for (let j = 0; j < T * T && !any; j += 7) if (selF(sm, j) > 0) any = true;
+    if (!any && !sm) { if (!sel.inv) continue; }
+    const t = tileForWrite(l, tx, ty), d = t.data;
+    for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
+      const j = yy * T + xx, sv = selF(sm, j); if (sv <= 0) continue;
+      const i = j * 4;
+      if (kind === 'delete') d[i + 3] = d[i + 3] * (1 - sv);
+      else { const k = op * sv, ba = d[i + 3] / 255, oA = k + ba * (1 - k); if (oA <= 0) continue; const k1 = k / oA, k2 = ba * (1 - k) / oA; d[i] = col[0] * k1 + d[i] * k2; d[i + 1] = col[1] * k1 + d[i + 1] * k2; d[i + 2] = col[2] * k1 + d[i + 2] * k2; d[i + 3] = oA * 255; }
+    }
+    t.ver++;
+  }
+  const c = compact(rec); rec = null;
+  if (c.tiles.size) pushUndo(c);
+  flushMips(99); scheduleLayers(); kick();
+}
+function selBounds() {
+  if (sel.inv) return [0, 0, doc.w, doc.h];
+  let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+  for (const [kk, m] of sel.tiles) {
+    const bx = KX(kk) * T, by = KY(kk) * T;
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) if (m[y * T + x]) { if (bx + x < x0) x0 = bx + x; if (bx + x > x1) x1 = bx + x; if (by + y < y0) y0 = by + y; if (by + y > y1) y1 = by + y; }
+  }
+  return x1 < 0 ? null : [x0, y0, x1 + 1, y1 + 1];
+}
+function startFloat(e, ix, iy) {
+  const l = paintTarget(); if (!l) return false;
+  const b = selBounds(); if (!b) return false;
+  const [x0, y0, x1, y1] = b, w = x1 - x0, h = y1 - y0;
+  if (w * h > 4096 * 4096) { toast('Selection is too big to move (over 4096×4096)', true); return false; }
+  rec = { layer: l, tiles: new Map() };
+  const buf = new Uint8ClampedArray(w * h * 4), map = l.levels[0].map;
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const kk = K((x / T) | 0, (y / T) | 0), sv = selValAt(x, y);
+    if (sv <= 0 || !map.has(kk)) continue;
+    const t = tileForWrite(l, KX(kk), KY(kk)), i = (((y % T) * T) + (x % T)) * 4, o = ((y - y0) * w + (x - x0)) * 4;
+    buf[o] = t.data[i]; buf[o + 1] = t.data[i + 1]; buf[o + 2] = t.data[i + 2]; buf[o + 3] = t.data[i + 3] * sv;
+    t.data[i + 3] = t.data[i + 3] * (1 - sv); t.ver++;
+  }
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  cv.getContext('2d').putImageData(new ImageData(buf, w, h), 0, 0);
+  floatMove = { id: e.pointerId, l, buf, w, h, x0, y0, dx: 0, dy: 0, sx: ix, sy: iy, cv };
+  flushMips(99); kick();
+  return true;
+}
+function dropFloat() {
+  const f = floatMove; if (!f) return;
+  floatMove = null;
+  const l = f.l, ox = f.x0 + f.dx, oy = f.y0 + f.dy;
+  for (let y = 0; y < f.h; y++) {
+    const gy = oy + y; if (gy < 0 || gy >= doc.h) continue;
+    for (let x = 0; x < f.w; x++) {
+      const gx = ox + x; if (gx < 0 || gx >= doc.w) continue;
+      const o = (y * f.w + x) * 4, a = f.buf[o + 3] / 255; if (a <= 0) continue;
+      const t = tileForWrite(l, (gx / T) | 0, (gy / T) | 0), i = ((gy % T) * T + (gx % T)) * 4, d = t.data, ba = d[i + 3] / 255, oA = a + ba * (1 - a);
+      const k1 = a / oA, k2 = ba * (1 - a) / oA;
+      d[i] = f.buf[o] * k1 + d[i] * k2; d[i + 1] = f.buf[o + 1] * k1 + d[i + 1] * k2; d[i + 2] = f.buf[o + 2] * k1 + d[i + 2] * k2; d[i + 3] = oA * 255; t.ver++;
+    }
+  }
+  const c = compact(rec); rec = null;
+  if (c.tiles.size) pushUndo(c);
+  if (f.dx || f.dy) {
+    materializeInverse();
+    const out = new Map();
+    for (const [kk, m] of sel.tiles) {
+      const bx = KX(kk) * T, by = KY(kk) * T;
+      for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const v = m[y * T + x]; if (!v) continue; const gx = bx + x + f.dx, gy = by + y + f.dy; if (gx < 0 || gy < 0 || gx >= doc.w || gy >= doc.h) continue; maskTile(out, K((gx / T) | 0, (gy / T) | 0))[(gy % T) * T + (gx % T)] = v; }
+    }
+    sel.tiles = out; sel.tint.clear(); sel.paths = sel.paths.map(p => p.map(([x, y]) => [x + f.dx, y + f.dy]));
+    for (const m of sel.tiles.values()) m.ver = (m.ver || 0) + 1;
+    selChanged();
+  }
+  flushMips(99); scheduleLayers(); kick();
+}
+
+const TOOL_BTNS = { bFillT: 'fill', bLine: 'line', bRect: 'rect', bEllipse: 'ellipse', bSelR: 'selrect', bLasso: 'lasso', bWand: 'wand', bPick: 'pick', bMove: 'move' };
+function ctxEl(...kids) { return kids; }
+function syncCtx() {
+  const row = $('ctxRow'); if (!row) return;
+  row.innerHTML = '';
+  const add = n => row.appendChild(n);
+  const slider = (label, val, min, max, on) => { const lb = el('span', { cls: 'lbl', textContent: label + ' ' + val }); add(lb); add(el('input', { type: 'range', min, max, value: val, on: { input: e => { lb.textContent = label + ' ' + e.target.value; on(+e.target.value); } } })); };
+  const toggle = (text, on, fn) => add(el('button', { textContent: text, cls: on ? 'on' : '', on: { click: () => { fn(); syncCtx(); } } }));
+  if (sel.active && tool !== 'line') {
+    add(el('span', { cls: 'lbl', textContent: 'Selection:' }));
+    add(el('button', { textContent: 'Deselect', on: { click: clearSelection } }));
+    add(el('button', { textContent: 'Invert', on: { click: selectAllInvert } }));
+    add(el('button', { textContent: 'Delete', cls: 'bad', on: { click: () => selectionOp('delete') } }));
+    add(el('button', { textContent: 'Fill', on: { click: () => selectionOp('fill') } }));
+    if (tool !== 'move') add(el('button', { textContent: 'Move pixels', on: { click: () => setTool('move') } }));
+  }
+  if (tool === 'fill') {
+    slider('Tolerance', toolOpts.tol, 0, 100, v => { toolOpts.tol = v; store.set('fillTol', v); });
+    toggle(toolOpts.contiguous ? 'Contiguous' : 'All matching', true, () => { toolOpts.contiguous = !toolOpts.contiguous; store.set('fillContig', toolOpts.contiguous); });
+  }
+  if (tool === 'rect' || tool === 'ellipse') toggle(toolOpts.shapeFill ? 'Filled' : 'Outline', true, () => { toolOpts.shapeFill = !toolOpts.shapeFill; store.set('shapeFill', toolOpts.shapeFill); });
+  if (tool === 'selrect' || tool === 'lasso' || tool === 'wand') {
+    for (const [m, t] of [['new', 'New'], ['add', 'Add'], ['sub', 'Subtract']]) toggle(t, toolOpts.selMode === m, () => { toolOpts.selMode = m; });
+    if (tool === 'wand') { slider('Tolerance', toolOpts.wandTol, 0, 100, v => { toolOpts.wandTol = v; store.set('wandTol', v); }); toggle(toolOpts.contiguous ? 'Contiguous' : 'All matching', true, () => { toolOpts.contiguous = !toolOpts.contiguous; store.set('fillContig', toolOpts.contiguous); }); }
+  }
+}
+
 function sync3DButton() {
   const b = $('b3d'), l = doc.active, on = !!(l && l.kind === '3d');
   b.style.display = on || edit3D ? '' : 'none';
@@ -1266,8 +1744,8 @@ function syncToolButtons() {
   $('bPixel').classList.toggle('on', tool === 'draw' && brush.mode === 'pixel' && !brush.erase);
   $('bSoft').classList.toggle('on', tool === 'draw' && brush.mode === 'soft' && !brush.erase);
   $('bErase').classList.toggle('on', tool === 'draw' && brush.erase);
-  $('bPick').classList.toggle('on', tool === 'pick');
-  $('bMove').classList.toggle('on', tool === 'move');
+  for (const id in TOOL_BTNS) $(id).classList.toggle('on', tool === TOOL_BTNS[id]);
+  syncCtx();
 }
 function setMode(m, erase) { tool = 'draw'; brush.mode = m; brush.erase = !!erase; store.set('mode', m); syncToolButtons(); }
 function setTool(t) { tool = t; syncToolButtons(); }
@@ -1277,8 +1755,7 @@ function syncToggle(id, on) { $(id).classList.toggle('on', on); }
 $('bPixel').onclick = () => setMode('pixel', false);
 $('bSoft').onclick = () => setMode('soft', false);
 $('bErase').onclick = () => setMode(brush.mode, !(tool === 'draw' && brush.erase));
-$('bPick').onclick = () => setTool(tool === 'pick' ? 'draw' : 'pick');
-$('bMove').onclick = () => setTool(tool === 'move' ? 'draw' : 'move');
+for (const id in TOOL_BTNS) $(id).onclick = () => setTool(tool === TOOL_BTNS[id] ? 'draw' : TOOL_BTNS[id]);
 $('size').value = brush.size; $('size').oninput = syncSize;
 $('color').value = brush.color; $('color').oninput = e => { brush.color = e.target.value; rgb = hexRgb(brush.color); store.set('color', brush.color); };
 $('opacity').value = Math.round(brush.opacity * 100); $('opacityLbl').textContent = Math.round(brush.opacity * 100) + '%';
@@ -1291,6 +1768,22 @@ $('bPSize').onclick = () => { brush.pSize = !brush.pSize; store.set('pSize', bru
 $('bPFlow').onclick = () => { brush.pFlow = !brush.pFlow; store.set('pFlow', brush.pFlow); syncToggle('bPFlow', brush.pFlow); };
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 $('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView; $('bRot').onclick = resetRotation;
+(() => {
+  const h = $('drawerHandle'), set = v => { document.documentElement.style.setProperty('--dbh', v + 'vh'); };
+  const saved = store.get('drawerVh', 22); set(Math.max(15, Math.min(70, saved)));
+  let dr = null;
+  h.addEventListener('pointerdown', e => { e.preventDefault(); try { h.setPointerCapture(e.pointerId); } catch (_) {} dr = { id: e.pointerId }; h.classList.add('dragging'); });
+  h.addEventListener('pointermove', e => {
+    if (!dr || dr.id !== e.pointerId) return;
+    const body = $('drawerBody'), drawerBottom = $('drawer').getBoundingClientRect().bottom, headH = $('drawerHead').getBoundingClientRect().height;
+    const px = drawerBottom - e.clientY - headH - 30, vh = Math.max(15, Math.min(70, px / innerHeight * 100));
+    dr.vh = vh; set(vh); if ($('layers').classList.contains('show')) placeLayersPanel();
+  });
+  const fin = e => { if (!dr || dr.id !== e.pointerId) return; if (dr.vh) store.set('drawerVh', Math.round(dr.vh)); dr = null; h.classList.remove('dragging'); };
+  h.addEventListener('pointerup', fin); h.addEventListener('pointercancel', fin);
+  $('hud').classList.toggle('compact', store.get('hudCompact', false));
+  $('hud').addEventListener('click', () => { const c = !$('hud').classList.contains('compact'); $('hud').classList.toggle('compact', c); store.set('hudCompact', c); if ($('layers').classList.contains('show')) placeLayersPanel(); });
+})();
 $('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); if ($('orbitBar').classList.contains('show')) placeOrbitBar(); };
 $('bLayers').onclick = () => setLayersOpen(!$('layers').classList.contains('show'));
 $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
@@ -1449,6 +1942,9 @@ function deleteLayer(l) {
 $('delYes').onclick = () => { $('delSheet').classList.remove('show'); if (pendingDelete) deleteLayer(pendingDelete); pendingDelete = null; };
 $('delNo').onclick = () => { $('delSheet').classList.remove('show'); pendingDelete = null; };
 $('bAddLayer').onclick = () => addPaintLayer();
+$('bAddMenu').onclick = () => $('addSheet').classList.toggle('show');
+$('addCancel').onclick = () => $('addSheet').classList.remove('show');
+for (const id of ['bImport', 'bImport3d', 'bDemo3d']) $(id).addEventListener('click', () => $('addSheet').classList.remove('show'));
 $('bAddLayerS').onclick = () => addPaintLayer();
 $('bLayerMode').onclick = () => setLayersStrip(!layersStrip());
 $('bLayerClose').onclick = () => setLayersOpen(false);
@@ -2359,7 +2855,7 @@ probeShow('');
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
