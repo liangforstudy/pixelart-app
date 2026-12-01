@@ -91,6 +91,28 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 .pinfo{flex:1;min-width:0}
 .pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pcard .inline{padding:0}
+#brushDrawer{position:fixed;left:8px;width:min(440px,calc(100vw - 16px));z-index:9;display:none;flex-direction:column;overflow:hidden;max-height:60vh}
+#brushDrawer.show{display:flex}
+#brushHead{flex:none;display:flex;gap:6px;align-items:center;padding:6px 6px 6px 14px;border-bottom:1px solid var(--line)}
+#brushHead .ttl{flex:1;font-weight:600;font-size:14px}
+#brushBody{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 8px 8px}
+#drawer.closed{right:auto}
+#drawer.closed #hud{display:none}
+#drawer.closed #drawerHead{padding:4px}
+details.dsect{border-bottom:1px solid var(--line)}
+details.dsect>summary{list-style:none;min-height:44px;display:flex;align-items:center;cursor:pointer;margin:0}
+details.dsect>summary::-webkit-details-marker{display:none}
+details.dsect>summary::after{content:'›';margin-left:auto;font-size:20px;transition:transform .15s}
+details.dsect[open]>summary::after{transform:rotate(90deg)}
+.lmain{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:44px;padding:0 4px;border:0;background:none;text-align:left}
+.lmain .lname{flex:none;width:100%;font-size:15px;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lrow .lthumb{width:36px;height:36px}
+#brushBody .lbl{min-width:48px}
+.lmain .ltag{font-size:11px;color:var(--sub)}
+.leye{padding:0;width:44px}
+.leye svg{width:22px;height:22px;display:block;margin:auto}
+.lmore{padding:0;width:44px;font-size:20px}
+.lctl input[type=text]{flex:1;width:auto;min-width:0}
 #orbitPad{position:fixed;inset:0;z-index:3;display:none;touch-action:none}
 #orbitBar{position:fixed;left:8px;right:8px;bottom:150px;z-index:12;display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 6px 6px 14px}
 #orbitBar .note{flex:1 1 160px}
@@ -124,6 +146,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
   </div>
   <div class="trow" id="ctlRow">
   <input type="color" id="color" value="#2b6cff">
+  <button id="bBrush">Brush</button>
   <span class="lbl" id="sizeLbl">4px</span>
   <input type="range" id="size" min="1" max="400" value="4">
   <button id="bUndo">Undo</button>
@@ -155,15 +178,26 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <button id="delNo">Cancel</button>
   </div>
   <div id="addSheet" class="inline">
+    <button id="bAddLayer">New layer</button>
     <button id="bImport">Image</button>
     <button id="bImport3d">3D model (GLB)</button>
     <button id="bDemo3d">3D demo</button>
     <button id="addCancel">Cancel</button>
   </div>
   <div id="layerFoot">
-    <button id="bAddLayerS" class="narrow">+</button>
-    <button id="bAddLayer" class="wide">+ Layer</button>
-    <button id="bAddMenu" class="wide">Import…</button>
+    <button id="bAddMenu" aria-label="Add layer">+ Add</button>
+  </div>
+</div>
+
+<div id="brushDrawer" class="glass">
+  <div id="brushHead"><span class="ttl">Brush</span><button id="bBrushClose">Close</button></div>
+  <div id="brushBody">
+    <div class="row"><span class="lbl">Opacity</span><input type="range" id="opacity" min="1" max="100" value="100"><span class="lbl" id="opacityLbl">100%</span></div>
+    <div class="row"><span class="lbl">Flow</span><input type="range" id="flow" min="2" max="100" value="35"></div>
+    <div class="row"><span class="lbl">Hard</span><input type="range" id="hard" min="0" max="95" value="40"></div>
+    <div class="row"><span class="lbl">Grain</span><input type="range" id="grain" min="0" max="100" value="0"></div>
+    <div class="row"><span class="lbl">Pen</span><button id="bPSize">Pressure → size</button><button id="bPFlow">Pressure → flow</button></div>
+    <p class="note">Opacity caps the whole stroke. Flow is how much each Soft dab adds. Grain is paper texture.</p>
   </div>
 </div>
 
@@ -174,12 +208,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
     <div id="hud"></div>
   </div>
   <div id="drawerBody">
-    <div class="sect">Brush</div>
-    <div class="row"><span class="lbl">Opacity</span><input type="range" id="opacity" min="1" max="100" value="100"><span class="lbl" id="opacityLbl">100%</span></div>
-    <div class="row"><span class="lbl">Flow</span><input type="range" id="flow" min="2" max="100" value="35"><span class="lbl">Hard</span><input type="range" id="hard" min="0" max="95" value="40"></div>
-    <div class="row"><span class="lbl">Grain</span><input type="range" id="grain" min="0" max="100" value="0"><button id="bPSize">Pressure → size</button><button id="bPFlow">Pressure → flow</button></div>
-    <p class="note">Opacity caps the whole stroke, so a stroke never gets darker where it crosses itself. Flow is how much each dab adds (Soft only), so slow scribbles build up to the Opacity cap. Grain is a paper texture fixed to the canvas. Pressure needs a pen.</p>
-    <div class="sect">Renderer</div>
+    <details class="dsect"><summary class="sect">Renderer</summary>
     <div class="row">
       <select id="backend">
         <option value="auto">Auto (WebGL2 → WebGL1 → Canvas2D)</option>
@@ -195,7 +224,8 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
       </select>
     </div>
     <p class="note" id="tileKey" style="display:none">Tile view: every square is one 256×256 tile slot at the zoom level in use (L0 = full size, each level up is half size). Green = drawn from the GPU, blue = just sent to the GPU this frame, purple = layers blended into one cached tile, orange = stand-in from another level while it loads, red = changed by the stroke in progress. Empty areas have no tile and use no memory. Pixel lines appear at 400% and up.</p>
-    <div class="sect">Canvas</div>
+    </details>
+    <details class="dsect"><summary class="sect">Canvas</summary>
     <div class="row">
       <input type="number" id="cw" min="1" max="20000" value="11000" inputmode="numeric">
       <span class="lbl">×</span>
@@ -212,15 +242,18 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
       <button id="bFill">Fill test canvas</button>
     </div>
     <div id="confirm" class="inline"><span class="note" id="confirmText"></span><button id="confirmYes" class="bad">Yes, replace</button><button id="confirmNo">Cancel</button></div>
-    <div class="sect">History</div>
+    </details>
+    <details class="dsect"><summary class="sect">History</summary>
     <div class="row"><span class="lbl">Undo budget</span><input type="range" id="budget" min="16" max="1024" step="16" value="512"><span class="lbl" id="budgetLbl">512 MB</span></div>
-    <div class="sect">Memory probe</div>
+    </details>
+    <details class="dsect"><summary class="sect">Memory probe</summary>
     <div class="row"><button id="bProbe">Start probe</button><button id="bProbeStop">Stop and free</button></div>
     <div class="row"><span class="lbl">Hold at</span><input type="number" id="probeHold" value="0" min="0" max="16384" step="64" inputmode="numeric"><span class="lbl">MB (0 = keep growing until the page dies)</span></div>
     <p class="note" id="probeOut"></p>
     <p class="note">The probe fills memory with real undo-sized blocks (32 MB every quarter second) and writes how far it got after every step, so if iOS kills the page the result is shown here when it reloads. Run it once with Hold at 0 to find the crash point. Then set Hold at to about half of that, start again, switch to other apps for a minute and come back: it tells you whether the page survived being in the background with that much held.</p>
     <p class="note">Test build of the tiled engine. It has its own storage (localStorage keys and the pixelAppBeta database) and only ever reads the main app’s projects, never changes them. Projects save themselves a couple of seconds after each change and when you switch apps; File has the project list, PNG export and project files. Test fills aren’t saved unless you tap Save now. Two fingers pinch to zoom and twist to rotate (snaps near 0°/90°/180°/270°); the Rotation button or R key resets it. Two-finger tap = undo. A second finger within 250 ms of starting a stroke cancels the stroke and starts a pinch; after that, extra fingers are ignored until all are lifted. Pen strokes ignore touches. Move tool on a reference layer: one finger drags it, two fingers scale and rotate it. Undo covers strokes only, not layer changes. Import 3D (GLB) downloads three.js from jsDelivr the first time; a 3D layer is placed and scaled with Move, turned with Orbit 3D (top bar button when a 3D layer is selected).</p>
-    <p class="note" id="buildInfo"></p>
+        </details>
+<p class="note" id="buildInfo"></p>
   </div>
 </div>
 
@@ -241,7 +274,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 9';
+const BUILD = 'tiled-engine beta 9.1';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -1842,6 +1875,11 @@ $('bFlip').onclick = toggleFlip; $('bFit').onclick = fitView; $('bRot').onclick 
 })();
 $('bDrawer').onclick = () => { $('drawer').classList.toggle('closed'); $('bDrawer').classList.toggle('on', !$('drawer').classList.contains('closed')); if ($('layers').classList.contains('show')) placeLayersPanel(); if ($('orbitBar').classList.contains('show')) placeOrbitBar(); };
 $('bLayers').onclick = () => setLayersOpen(!$('layers').classList.contains('show'));
+function placeBrushDrawer() { $('brushDrawer').style.top = ($('top').getBoundingClientRect().bottom + 8) + 'px'; }
+function setBrushOpen(on) { $('brushDrawer').classList.toggle('show', on); $('bBrush').classList.toggle('on', on); if (on) placeBrushDrawer(); store.set('brushOpen', on); }
+$('bBrush').onclick = () => setBrushOpen(!$('brushDrawer').classList.contains('show'));
+$('bBrushClose').onclick = () => setBrushOpen(false);
+addEventListener('resize', () => { if ($('brushDrawer').classList.contains('show')) placeBrushDrawer(); });
 $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none';
 $('bTiles').onclick = () => { showTiles = !showTiles; store.set('showTiles', showTiles); $('bTiles').classList.toggle('on', showTiles); $('tileKey').style.display = showTiles ? '' : 'none'; kick(); };
 $('backend').value = backendPref;
@@ -1867,7 +1905,7 @@ function placeLayersPanel() {
   const bot = (ob.classList.contains('show') ? ob.getBoundingClientRect().top : $('drawer').getBoundingClientRect().top) - 8;
   p.style.top = top + 'px'; p.style.height = Math.max(200, bot - top) + 'px';
 }
-const layersUI = { w: store.get('layersW', 0), strip: store.get('layersStrip', null) };
+const layersUI = { w: store.get('layersW', 0), strip: store.get('layersStrip', null), more: false };
 function layersMaxW() { return Math.max(160, Math.min(480, innerWidth - 140)); }
 function layersFullW() { const w = layersUI.w || Math.min(320, Math.round(innerWidth * 0.5)); return Math.max(160, Math.min(layersMaxW(), w)); }
 function layersStrip() { return layersUI.strip === null ? innerWidth < 600 : layersUI.strip; }
@@ -1936,16 +1974,20 @@ function renderLayers() {
     const l = doc.layers[i], act = l.id === doc.activeId, th = layerThumb(l, 40);
     th.onclick = () => selectLayer(l);
     th.style.opacity = l.visible ? '1' : '0.35';
-    list.appendChild(el('div', { cls: 'lrow' + (act ? ' act' : '') }, [
-      th,
-      el('button', { textContent: l.visible ? 'Hide' : 'Show', cls: l.visible ? '' : 'on', on: { click: () => { l.visible = !l.visible; touchLayer(l); renderLayers(); } } }),
-      el('button', { cls: 'lname', textContent: l.name, on: { click: () => selectLayer(l) } }),
-      el('span', { cls: 'ltag', textContent: l.kind === 'ref' ? 'REF ' + l.w + '×' + l.h : l.kind === '3d' ? '3D' + (l.s3 && l.s3.clips.length ? ' · ' + l.s3.clips.length + ' anim' : '') : (BLEND_LABEL[l.blend] + ' ' + Math.round(l.opacity * 100) + '%') })
-    ]));
-    if (!act) continue;
+    const tag = l.kind === 'ref' ? 'Reference' : l.kind === '3d' ? '3D' + (l.s3 && l.s3.clips.length ? ' · ' + l.s3.clips.length + ' anim' : '') : (l.blend !== 'normal' || l.opacity < 1 ? BLEND_LABEL[l.blend] + ' ' + Math.round(l.opacity * 100) + '%' : '');
+    const main = el('button', { cls: 'lmain', on: { click: () => selectLayer(l) } }, [el('span', { cls: 'lname', textContent: l.name })].concat(tag ? [el('span', { cls: 'ltag', textContent: tag })] : []));
+    const eye = el('button', { cls: 'leye' + (l.visible ? '' : ' off'), title: l.visible ? 'Hide layer' : 'Show layer', on: { click: () => { l.visible = !l.visible; touchLayer(l); renderLayers(); } } });
+    eye.setAttribute('aria-label', l.visible ? 'Hide layer' : 'Show layer');
+    eye.innerHTML = l.visible ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><path d="M3 3l18 18"/></svg>';
+    const kids = [th, main, eye];
+    if (act) kids.push(el('button', { cls: 'lmore' + (layersUI.more ? ' on' : ''), textContent: '⋯', title: 'Layer settings', on: { click: () => { layersUI.more = !layersUI.more; renderLayers(); } } }));
+    list.appendChild(el('div', { cls: 'lrow' + (act ? ' act' : '') }, kids));
+    if (!act || !layersUI.more) continue;
     const opL = el('span', { cls: 'lbl', textContent: Math.round(l.opacity * 100) + '%' });
     const opR = el('input', { type: 'range', min: 0, max: 100, value: Math.round(l.opacity * 100), on: { input: e => { l.opacity = e.target.value / 100; opL.textContent = e.target.value + '%'; touchLayer(l); } } });
-    const ctl = [el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Opacity' }), opR, opL])];
+    const nm = el('input', { type: 'text', value: l.name, maxLength: 60, on: { change: e => { l.name = e.target.value.trim() || l.name; renderLayers(); } } });
+    nm.setAttribute('aria-label', 'Layer name');
+    const ctl = [el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Name' }), nm]), el('div', { cls: 'row' }, [el('span', { cls: 'lbl', textContent: 'Opacity' }), opR, opL])];
     const second = [];
     if (l.kind === 'paint') {
       const sel = el('select', { on: { change: e => { l.blend = e.target.value; touchLayer(l); renderLayers(); } } }, BLENDS.map(b => el('option', { value: b, textContent: BLEND_LABEL[b] })));
@@ -2000,8 +2042,7 @@ $('delNo').onclick = () => { $('delSheet').classList.remove('show'); pendingDele
 $('bAddLayer').onclick = () => addPaintLayer();
 $('bAddMenu').onclick = () => $('addSheet').classList.toggle('show');
 $('addCancel').onclick = () => $('addSheet').classList.remove('show');
-for (const id of ['bImport', 'bImport3d', 'bDemo3d']) $(id).addEventListener('click', () => $('addSheet').classList.remove('show'));
-$('bAddLayerS').onclick = () => addPaintLayer();
+for (const id of ['bAddLayer', 'bImport', 'bImport3d', 'bDemo3d']) $(id).addEventListener('click', () => $('addSheet').classList.remove('show'));
 $('bLayerMode').onclick = () => setLayersStrip(!layersStrip());
 $('bLayerClose').onclick = () => setLayersOpen(false);
 (() => {
@@ -3453,7 +3494,7 @@ setInterval(syncFileStatus, 15000);
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }, saveNow, openProject, listProjects, deleteProject, exportPNG, encodePNG, projectFileBlob, openProjectFile, openMainProject, listMainProjects, docChanged, autoSave, newBlankProject, setFileOpen, get lastExport() { return lastExport; }, get lastSaveInfo() { return lastSaveInfo; }, get saving() { return saving; }, get opening() { return openingProject; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }, saveNow, openProject, listProjects, deleteProject, exportPNG, encodePNG, projectFileBlob, openProjectFile, openMainProject, listMainProjects, docChanged, autoSave, newBlankProject, setFileOpen, get lastExport() { return lastExport; }, get lastSaveInfo() { return lastSaveInfo; }, get saving() { return saving; }, get opening() { return openingProject; }, setBrushOpen
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];
