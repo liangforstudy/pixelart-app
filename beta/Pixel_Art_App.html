@@ -217,7 +217,7 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 8.1';
+const BUILD = 'tiled-engine beta 8.2';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -402,7 +402,7 @@ function composePx(d, i, base, k) {
   d[i] = c[0] * k1 + br * k2; d[i + 1] = c[1] * k1 + bg * k2; d[i + 2] = c[2] * k1 + bb * k2; d[i + 3] = oA * 255;
 }
 
-const sel = { tiles: new Map(), inv: false, active: false, ver: 0, paths: [], tint: new Map() };
+const sel = { tiles: new Map(), inv: false, active: false, ver: 0, paths: [], tint: new Map(), pathOnly: false, prev: null };
 function selF(sm, j) { let v = sm ? sm[j] : 0; if (sel.inv) v = 255 - v; return v / 255; }
 function selValAt(x, y) {
   if (!sel.active) return 1;
@@ -991,6 +991,23 @@ function selTintCanvas(kk, sm) {
   e.g.putImageData(im, 0, 0); e.ver = sm.ver;
   return e.cv;
 }
+function selPreview() {
+  if (sel.prev && sel.prev.ver === sel.ver) return sel.prev;
+  const f = Math.max(1, Math.ceil(Math.max(doc.w, doc.h) / 2048)), pw = Math.ceil(doc.w / f), ph = Math.ceil(doc.h / f);
+  const cv = sel.prev && sel.prev.cv.width === pw && sel.prev.cv.height === ph ? sel.prev.cv : document.createElement('canvas');
+  cv.width = pw; cv.height = ph;
+  const g = cv.getContext('2d'), im = g.createImageData(pw, ph), d = im.data;
+  for (const [kk, m] of sel.tiles) {
+    const bx = KX(kk) * T, by = KY(kk) * T, px0 = Math.ceil(bx / f), px1 = Math.min(pw - 1, Math.floor((bx + T - 1) / f)), py0 = Math.ceil(by / f), py1 = Math.min(ph - 1, Math.floor((by + T - 1) / f));
+    for (let py = py0; py <= py1; py++) {
+      const ly = py * f - by;
+      for (let px = px0; px <= px1; px++) { const v = m[ly * T + (px * f - bx)]; if (v) { const i = (py * pw + px) * 4; d[i] = 10; d[i + 1] = 132; d[i + 2] = 255; d[i + 3] = v; } }
+    }
+  }
+  g.putImageData(im, 0, 0);
+  sel.prev = { ver: sel.ver, cv, f };
+  return sel.prev;
+}
 function drawOverlay(L, S, ss, tx0, ty0, tx1, ty1) {
   const ov = $('overlay'), need = showTiles || sel.active || shapeDrag || floatMove;
   if (!need) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
@@ -1000,18 +1017,26 @@ function drawOverlay(L, S, ss, tx0, ty0, tx1, ty1) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H);
   if (cam.flip) g.setTransform(-m[0], m[3], -m[1], m[4], W - m[2], m[5]); else g.setTransform(m[0], m[3], m[1], m[4], m[2], m[5]);
   const lv0 = doc.levels[0], S0 = T, X0v = Math.max(0, Math.floor(tx0 * S / S0)), X1v = Math.min(lv0.tw - 1, Math.floor(((tx1 + 1) * S - 1) / S0)), Y0v = Math.max(0, Math.floor(ty0 * S / S0)), Y1v = Math.min(lv0.th - 1, Math.floor(((ty1 + 1) * S - 1) / S0));
-  if (sel.active) {
+  if (sel.active && sel.pathOnly) {
+    g.globalAlpha = 0.3; g.fillStyle = 'rgb(10,132,255)'; g.beginPath();
+    if (sel.inv) g.rect(0, 0, doc.w, doc.h);
+    for (const path of sel.paths) { path.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); }
+    g.fill(sel.inv ? 'evenodd' : 'nonzero'); g.globalAlpha = 1;
+  } else if (sel.active) {
     g.imageSmoothingEnabled = false;
+    let vis = 0;
+    for (const kk of sel.tiles.keys()) { const tx = KX(kk), ty = KY(kk); if (tx >= X0v && tx <= X1v && ty >= Y0v && ty <= Y1v) vis++; }
+    const pv = vis > 40 ? selPreview() : null;
+    const drawSel = () => {
+      if (pv) { g.drawImage(pv.cv, 0, 0, pv.cv.width * pv.f, pv.cv.height * pv.f); return; }
+      for (const [kk, sm] of sel.tiles) { const tx = KX(kk), ty = KY(kk); if (tx < X0v || tx > X1v || ty < Y0v || ty > Y1v) continue; g.drawImage(selTintCanvas(kk, sm), tx * T, ty * T); }
+    };
     if (sel.inv) {
       g.globalAlpha = 0.3; g.fillStyle = 'rgb(10,132,255)'; g.fillRect(0, 0, doc.w, doc.h);
-      g.globalAlpha = 1; g.globalCompositeOperation = 'destination-out';
-      for (const [kk, sm] of sel.tiles) { const tx = KX(kk), ty = KY(kk); if (tx < X0v || tx > X1v || ty < Y0v || ty > Y1v) continue; g.drawImage(selTintCanvas(kk, sm), tx * T, ty * T); }
-      g.globalCompositeOperation = 'source-over';
-    } else {
-      g.globalAlpha = 0.3;
-      for (const [kk, sm] of sel.tiles) { const tx = KX(kk), ty = KY(kk); if (tx < X0v || tx > X1v || ty < Y0v || ty > Y1v) continue; g.drawImage(selTintCanvas(kk, sm), tx * T, ty * T); }
-      g.globalAlpha = 1;
-    }
+      g.globalAlpha = 1; g.globalCompositeOperation = 'destination-out'; drawSel(); g.globalCompositeOperation = 'source-over';
+    } else { g.globalAlpha = 0.3; drawSel(); g.globalAlpha = 1; }
+  }
+  if (sel.active) {
     const lw = 1.5 * dpr / z;
     for (const path of sel.paths) {
       g.beginPath(); path.forEach(([x, y], k) => k ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
@@ -1426,7 +1451,7 @@ function commitShape(d) {
 }
 
 function selChanged() { sel.ver++; sel.active = sel.inv || sel.tiles.size > 0; if (!sel.active) sel.paths = []; syncCtx(); kick(); }
-function clearSelection() { sel.tiles.clear(); sel.tint.clear(); sel.inv = false; sel.paths = []; selChanged(); }
+function clearSelection() { sel.tiles.clear(); sel.tint.clear(); sel.inv = false; sel.paths = []; sel.pathOnly = false; selChanged(); }
 function maskTile(map, kk) { let m = map.get(kk); if (!m) { m = new Uint8ClampedArray(T * T); m.ver = 0; map.set(kk, m); } return m; }
 function maskSpan(map, y, xa, xb) {
   xa = Math.max(0, xa); xb = Math.min(doc.w, xb);
@@ -1462,12 +1487,13 @@ function materializeInverse() {
     for (let j = 0; j < T * T; j++) m[j] = 255 - (sm ? sm[j] : 0);
     m.ver = 0; out.set(kk, m);
   }
-  sel.tiles = out; sel.inv = false; sel.tint.clear();
+  sel.tiles = out; sel.inv = false; sel.tint.clear(); sel.pathOnly = false;
 }
 function applySelection(map, path) {
   const mode = toolOpts.selMode;
-  if (mode === 'new' || !sel.active) { sel.tiles = map; sel.inv = false; sel.tint.clear(); sel.paths = path ? [path] : []; }
+  if (mode === 'new' || !sel.active) { sel.tiles = map; sel.inv = false; sel.tint.clear(); sel.paths = path ? [path] : []; sel.pathOnly = !!path; }
   else {
+    sel.pathOnly = mode === 'add' && sel.pathOnly && !!path && !sel.inv;
     materializeInverse();
     for (const [kk, m] of map) {
       const cur = sel.tiles.get(kk);
@@ -1619,9 +1645,13 @@ async function wandAt(ix, iy) {
   } finally { sel.active = was.active; busy(''); fillBusy = false; }
   applySelection(map, null);
 }
-function selectionOp(kind) {
+async function selectionOp(kind) {
   if (!sel.active) return;
   const l = paintTarget(); if (!l) return;
+  busy(kind === 'delete' ? 'Deleting the selected pixels…' : 'Filling the selection…'); await nextFrame();
+  try { selectionOpNow(kind, l); } finally { busy(''); }
+}
+function selectionOpNow(kind, l) {
   rec = { layer: l, tiles: new Map() };
   const lv = l.levels[0], keys = [];
   if (sel.inv || kind === 'fill') { for (let ty = 0; ty < lv.th; ty++) for (let tx = 0; tx < lv.tw; tx++) keys.push(K(tx, ty)); }
@@ -2855,7 +2885,7 @@ probeShow('');
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];

@@ -844,7 +844,7 @@ async def test_selection_tools(pg):
     st = await pg.evaluate("() => { const s = window.__beta.sel; return [s.active, s.tiles.size, s.paths.length]; }")
     ctx = await pg.evaluate("() => [...document.querySelectorAll('#ctxRow button')].map(b => b.textContent)")
     check('Select drags a rectangle selection and shows the selection actions', st[0] and st[1] >= 1 and 'Deselect' in ctx and 'Delete' in ctx and 'Invert' in ctx, (st, ctx))
-    await pg.evaluate("() => window.__beta.selectionOp('delete')")
+    await pg.evaluate("async () => await window.__beta.selectionOp('delete')")
     a = await tile_px(pg, 0, 250, 300); b = await tile_px(pg, 0, 150, 300)
     check('Delete clears only the selected pixels', a[3] == 0 and b[3] == 255, (a, b))
     await pg.evaluate("() => { window.__beta.undo(); window.__beta.setMode('pixel', false); window.__beta.brush.size = 40; window.__beta.brush.opacity = 1; }")
@@ -852,7 +852,7 @@ async def test_selection_tools(pg):
     inn = await tile_px(pg, 0, 250, 300); out = await tile_px(pg, 0, 170, 300)
     check('painting is clipped to the selection', inn[:3] != [200, 50, 50] and out[:3] == [200, 50, 50], (inn, out))
     await pg.evaluate("() => { const B = window.__beta; B.undo(); B.selectAllInvert(); }")
-    await pg.evaluate("() => window.__beta.selectionOp('delete')")
+    await pg.evaluate("async () => await window.__beta.selectionOp('delete')")
     a2 = await tile_px(pg, 0, 250, 300); b2 = await tile_px(pg, 0, 150, 300)
     check('Invert flips the selection (Delete then clears everything else)', a2[3] == 255 and b2[3] == 0, (a2, b2))
     await pg.evaluate("() => { const B = window.__beta; B.undo(); B.clearSelection(); B.setTool('lasso'); }")
@@ -916,6 +916,18 @@ async def test_undo_budget_range(pg):
     r2 = await pg.evaluate("() => document.getElementById('budgetLbl').textContent")
     check('an old saved budget above 1 GB is clamped to 1024 MB', r2 == '1024 MB', r2)
 
+async def test_selection_overlay_speed(pg):
+    await boot(pg, 'webgl2', 512)
+    await pg.evaluate('() => window.__beta.fillTest(11000, 11000, 0.25)')
+    await pg.evaluate('() => window.__beta.fitView()')
+    t = await pg.evaluate("() => { const B = window.__beta; B.selectRect(1000, 1000, 9000, 9000); const t0 = performance.now(); B.render(); const a = performance.now() - t0; const t1 = performance.now(); for (let i = 0; i < 5; i++) B.render(); return [a, (performance.now() - t1) / 5, B.sel.pathOnly]; }")
+    check('a huge rectangle selection draws its tint in a few ms (outline fill, no per-tile images)', t[2] is True and t[0] < 60 and t[1] < 30, t)
+    await pg.evaluate("() => { const B = window.__beta; B.clearSelection(); B.toolOpts.wandTol = 100; B.toolOpts.contiguous = false; }")
+    await pg.evaluate('() => window.__beta.wandAt(5000, 5000)')
+    w = await pg.evaluate("() => { const B = window.__beta; const t0 = performance.now(); B.render(); const a = performance.now() - t0; const t1 = performance.now(); for (let i = 0; i < 5; i++) B.render(); return [a, (performance.now() - t1) / 5, B.sel.pathOnly, B.sel.tiles.size, !!B.sel.prev]; }")
+    check('a whole-canvas wand selection zoomed out uses one preview image (fast after the first frame)', w[2] is False and w[3] > 1000 and w[4] and w[1] < 30, w)
+    print(f'      selection tint: rect first/next {t[0]:.1f}/{t[1]:.1f} ms · wand first/next {w[0]:.1f}/{w[1]:.1f} ms')
+
 GROUPS = {
     'static': ('File-level rules: no dialogs, own storage keys, 16px inputs.', ['test_static']),
     'render': ('Renderers (makeGL, makeC2D, setupRenderer, render, chooseLevel, nearestNow, part stand-ins, kick/frame idle loop): backends, crisp zoom-in, smooth mip zoom-out, flip, no flicker, idle.',
@@ -938,7 +950,7 @@ GROUPS = {
                ['test_layers_side_by_side', 'test_layers_phone_default_strip']),
     'memory': ('Memory probe and undo budget (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking, budget range).', ['test_memory_probe', 'test_undo_budget_range']),
     'tools': ('Fill / Line / Rect / Ellipse / Select / Lasso / Wand / Move pixels (flood, bucketFill, commitShape, selectRect, polyMask, applySelection, selF clipping, selectionOp, startFloat/dropFloat, syncCtx).',
-              ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels']),
+              ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels', 'test_selection_overlay_speed']),
     'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
