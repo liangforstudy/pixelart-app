@@ -887,10 +887,10 @@ async def test_compact_ui(pg):
     await pg.evaluate("() => window.__beta.setLayersStrip(false)")
     await pg.evaluate("() => window.__beta.setLayersOpen(true)")
     foot = await pg.evaluate("() => [document.getElementById('layerFoot').getBoundingClientRect().height, [...document.querySelectorAll('#layerFoot button')].filter(b => b.offsetParent).map(b => b.textContent)]")
-    check('layers panel footer is one short row (+ Layer, Import…)', foot[0] < 70 and foot[1] == ['+ Layer', 'Import…'], foot)
+    check('layers panel footer is one short row with a single + Add', foot[0] < 70 and foot[1] == ['+ Add'], foot)
     await pg.click('#bAddMenu')
     menu = await pg.evaluate("() => [...document.querySelectorAll('#addSheet button')].filter(b => b.offsetParent).map(b => b.textContent)")
-    check('Import… opens the image / 3D / demo choices', menu == ['Image', '3D model (GLB)', '3D demo', 'Cancel'], menu)
+    check('+ Add opens new layer / image / 3D / demo choices', menu == ['New layer', 'Image', '3D model (GLB)', '3D demo', 'Cancel'], menu)
     await pg.click('#addCancel')
     await pg.evaluate("() => window.__beta.setLayersOpen(false)")
     await pg.click('#bDrawer')
@@ -905,6 +905,36 @@ async def test_compact_ui(pg):
     await pg.click('#hud')
     check('tapping the readout folds it to one short line', comp <= 32, comp)
     await pg.click('#bDrawer')
+    await pg.set_viewport_size({'width': 1200, 'height': 800})
+
+async def test_phone_panels_tidy(pg):
+    await pg.set_viewport_size({'width': 390, 'height': 844})
+    await boot(pg, 'webgl2', 1000)
+    closed = await pg.evaluate("() => { const d = document.getElementById('drawer').getBoundingClientRect(); return [d.width, d.height, getComputedStyle(document.getElementById('hud')).display]; }")
+    check('closed Debug drawer is a small pill with no readout', closed[0] < 140 and closed[1] < 70 and closed[2] == 'none', closed)
+    await pg.evaluate("() => { window.__beta.setLayersStrip(false); window.__beta.addPaintLayer('Ink'); window.__beta.setLayersOpen(true); }")
+    row = await pg.evaluate("() => [document.querySelectorAll('#layerList .lrow').length, document.querySelectorAll('#layerList .lctl').length, [...document.querySelectorAll('#layerList .lrow.act button')].map(b => b.className), [...document.querySelectorAll('#layerList .lname')].map(n => n.scrollWidth <= n.clientWidth + 1)]")
+    check('layer rows are thumbnail + name + eye (+ ⋯ on the active one), settings hidden, names not cut off', row[0] == 2 and row[1] == 0 and row[2] == ['lmain', 'leye', 'lmore'] and all(row[3]), row)
+    await pg.click('#layerList .lmore')
+    st = await pg.evaluate("() => [document.querySelectorAll('#layerList .lctl').length, getComputedStyle(document.querySelector('#layerList .lctl input[type=text]')).fontSize]")
+    check('⋯ opens the active layer settings (with a 16px name field)', st == [1, '16px'], st)
+    await pg.fill('#layerList .lctl input[type=text]', 'Lines'); await pg.press('#layerList .lctl input[type=text]', 'Enter')
+    nm = await pg.evaluate("() => window.__beta.doc.active.name")
+    check('renaming a layer from its settings works', nm == 'Lines', nm)
+    await pg.click('#layerList .leye')
+    vis = await pg.evaluate("() => window.__beta.doc.active.visible")
+    check('the eye button hides the layer', vis is False, vis)
+    await pg.click('#bDrawer')
+    ov = await pg.evaluate("() => { const a = document.getElementById('layers').getBoundingClientRect(), b = document.getElementById('drawer').getBoundingClientRect(); return [a.bottom, b.top, [...document.querySelectorAll('#drawerBody details')].filter(d => d.open).length, !!document.querySelector('#drawerBody #opacity')]; }")
+    check('open Debug drawer does not overlap Layers, its sections start closed, and brush settings are no longer in it', ov[0] <= ov[1] and ov[2] == 0 and not ov[3], ov)
+    await pg.click('#bDrawer')
+    await pg.evaluate("() => window.__beta.setLayersOpen(false)")
+    await pg.click('#bBrush')
+    br = await pg.evaluate("() => { const d = document.getElementById('brushDrawer').getBoundingClientRect(), t = document.getElementById('top').getBoundingClientRect(); return [d.top >= t.bottom, d.right <= innerWidth, !!document.querySelector('#brushDrawer #opacity'), !!document.querySelector('#brushDrawer #bPSize')]; }")
+    check('Brush button opens its own drawer under the top bar with opacity, flow, grain and pressure', all(br), br)
+    await pg.click('#bBrushClose')
+    gone = await pg.evaluate("() => getComputedStyle(document.getElementById('brushDrawer')).display")
+    check('Close hides the brush drawer', gone == 'none', gone)
     await pg.set_viewport_size({'width': 1200, 'height': 800})
 
 async def test_undo_budget_range(pg):
@@ -1050,7 +1080,7 @@ GROUPS = {
     'memory': ('Memory probe and undo budget (probeStart/probeStep/probeStop, crash detection on reload, app-switch tracking, budget range).', ['test_memory_probe', 'test_undo_budget_range']),
     'tools': ('Fill / Line / Rect / Ellipse / Select / Lasso / Wand / Move pixels (flood, bucketFill, commitShape, selectRect, polyMask, applySelection, selF clipping, selectionOp, startFloat/dropFloat, syncCtx).',
               ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels', 'test_selection_overlay_speed']),
-    'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui']),
+    'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui', 'test_phone_panels_tidy']),
     'save': ('Save, load and export (saveNow, pendingWork, packTile/unpackTile, openProject, autoSave, deleteProject, encodePNG/composeStrip, projectFileBlob/openProjectFile, openMainProject, save3D/restore3D, File sheet).',
              ['test_save_reload_tiles_and_layers', 'test_save_undo_erase_and_delete_layer', 'test_scratch_not_autosaved', 'test_project_list_open_delete', 'test_export_png_strips', 'test_project_file_roundtrip', 'test_3d_layer_saved', 'test_open_main_app_project']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
