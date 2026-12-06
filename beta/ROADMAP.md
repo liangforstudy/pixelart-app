@@ -8,31 +8,23 @@ What's already built is in [done.md](done.md). This file is only what's left bef
 - Watch memory with several layers + a 3D layer at once
 - Fix whatever breaks before adding more features
 
-## 2. Main-app features the beta doesn't have yet
-Ported in roughly this order, most-used first:
-- **Colour**: swatches / palette, eyedropper "open this menu after selecting a colour"
-- **Mirror mode** (per layer, between 2 pixels or on a pixel, vertical / horizontal / 4-way)
-- **Gradients**
-- **Canvas profiles** (Portrait, Sprite, Mapart) and the mapart grid lines
-- **Mapart colour matching on 2D reference layers** (chunked with progress, per-layer method) — the 3D layer already has it
-- **Resize / crop screen** (drag rectangle, SketchUp-style edge numbers, pinch to resize new canvas) and the New Canvas flow
-- **Transform** for paint layers (the beta only has it for references, 3D and selected pixels)
-- **Gallery home screen** (2-column cards, long-press menus, fly-to-card)
-- **Cloud sync** (GitHub token, opt-in Save to Cloud, "decide later" on conflicts, share-as-link)
-- **Settle delay** after pinch/pan before drawing
-- Drawer glass + spring motion to match the main app
+## 2. Put the tiled engine under the main app (decided)
+The main app keeps every feature and its UI exactly as they are. Only what's underneath changes:
+- The main app's drawing, layers, undo, rendering, import and save go through the tiled engine
+- Pixel layers vs photo layers are merged into one layer type, and the size guards and raster gate go away
+- Beta-only parts get added to the main app as they are: 3D layer (incl. map colours), canvas rotation, memory probe, undo budget, `.pxtiles` / big PNG export
+- Beta-only UI (compact top bar, beta layers drawer, beta File sheet) is dropped in favour of the main app's UI
 
 ## 3. Moving over (decided)
-- The `tiled-engine` changes get rebased on top of `main`; the tiled engine becomes `Pixel_Art_App.html`
-- The old app is discarded — it can be rebuilt from its commits if ever needed
-- Port the main app's test groups that still apply to `run_beta_tests.py`; bump `BUILD_VERSION`
+- The beta is a separate rewritten file, so a plain `git rebase` won't merge it into `Pixel_Art_App.html`; the engine has to be ported into the main file, feature by feature
+- The old app is discarded once ported — it can be rebuilt from its commits
+- Run both test suites (`run_tests.py` for the main app's features, `run_beta_tests.py` for the engine); bump `BUILD_VERSION`
 
 ## 4. After the move (from the main roadmap)
 - Layer groups / folders
 - Bucket / Wand feather
 - Nudge
 - Undo per spline point
-- Pinch-to-zoom CSS transform refactor — probably not needed any more with the new renderer; check before dropping
 - 3D: decide whether to keep OrbitControls on iPhone or replace it
 
 ## Open questions
