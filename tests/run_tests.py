@@ -88,6 +88,8 @@ GROUPS = {
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
     'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu).',
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
+    'pdn': ('paint.net import (Load Project accepts .pdn): parsePdn (PDN3 + BinaryFormatter + gzip chunks), pdnInflateGzip, encodePngExact, pdnToSaveData, importPdnFile, loadProjectFile routing, #projectInput accept; reference folders: enforceRefFolders (via syncActiveLayersFromTree), isRefFolderNode, groupRefFlags (history, save/load), refFolder/refSourceFolder group fields; Copy as: copyReferencesAs, copySelectedReferencesAs, buildReferenceCopyAsRow, #copyRefsAsSelect.',
+            ['test_pdn_parse_matches_thumbnail', 'test_pdn_import_pixel_art', 'test_pdn_import_mapart_ref_folder', 'test_pdn_ref_folder_rules', 'test_pdn_copy_refs_as', 'test_pdn_fallbacks']),
 }
 # Editing any of these can break every group: run them all.
 SHARED_CODE = 'PixelLayer / ImageLayer classes, plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
@@ -1950,6 +1952,140 @@ async def test_transform_live_preview(pg):
     keep = await pg.evaluate("() => { xfOpen(); const d = xfLiveComposite().getContext('2d').getImageData(12, 12, 1, 1).data; xfCancel(); return Array.from(d); }")
     check('xf live: the layer keeps its opacity and blend mode in the preview (50% multiply, not plain red)', keep[0] < 120 and keep[2] > 60, keep)
     check('xf live: opacity and blend mode untouched after Done', await pg.evaluate("() => { xfOpen(); XF.st.cx += 1; xfDone(); const l = activeLayer(); return l.opacity === 0.5 && l.blendMode === 'multiply'; }"))
+
+# ---------------------------------------------------------------- paint.net (.pdn)
+FIX = os.path.join(ROOT, 'tests', 'fixtures')
+PDN_FILES = {'m1': 'Buizeltaur_mapart.pdn', 'm2': 'Buizeltaur_mapart_2.pdn', 'm4': 'Buizeltaur_mapart_4.pdn'}
+PDN_LOAD_BYTES = """async (f) => { const r = await fetch('tests/fixtures/' + f); return new Uint8Array(await r.arrayBuffer()); }"""
+
+async def load_pdn(pg, key, profile=None):
+    if profile: await pg.evaluate("(p) => { selectedProfile = p; }", profile)
+    with open(os.path.join(FIX, PDN_FILES[key]), 'rb') as fh: buf = fh.read()
+    await pg.locator('#projectInput').set_input_files({'name': PDN_FILES[key], 'mimeType': 'application/octet-stream', 'buffer': buf})
+    for _ in range(40):
+        await pg.wait_for_timeout(150)
+        if await pg.evaluate("(n) => currentProjectName === n", PDN_FILES[key][:-4]): break
+    await pg.wait_for_timeout(300)
+
+async def test_pdn_parse_matches_thumbnail(pg):
+    # paint.net stores its own flattened thumbnail; compositing our layers (bottom first) must match it.
+    for key, want in (('m1', 12), ('m2', 3), ('m4', 13)):
+        res = await pg.evaluate("""async (f) => { const r = await fetch('tests/fixtures/' + f); const b = new Uint8Array(await r.arrayBuffer());
+            const d = await parsePdn(b, pdnInflateGzip); const W = d.width, H = d.height;
+            const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+            for (const L of d.layers) { if (!L.visible) continue; const t = document.createElement('canvas'); t.width = W; t.height = H; t.getContext('2d').putImageData(new ImageData(L.rgba, W, H), 0, 0); x.globalAlpha = L.opacity; x.drawImage(t, 0, 0); }
+            const m = new TextDecoder('latin1').decode(b.subarray(0, 40000)).match(/png="([^"]+)"/); const img = new Image(); img.src = 'data:image/png;base64,' + m[1]; await img.decode();
+            const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const x2 = c2.getContext('2d'); x2.fillStyle = '#fff'; x2.fillRect(0, 0, W, H); x2.drawImage(img, 0, 0);
+            const a = x.getImageData(0, 0, W, H).data, t2 = x2.getImageData(0, 0, W, H).data; let sum = 0; for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - t2[i]);
+            return { n: d.layers.length, w: W, h: H, mean: sum / a.length, hidden: d.layers.filter(l => !l.visible).length }; }""", PDN_FILES[key])
+        check(f'pdn parse {key}: {want} layers, 128 x 128, composite matches paint.net thumbnail', res['n'] == want and res['w'] == 128 and res['h'] == 128 and res['mean'] < 1.5, res)
+    bad = await pg.evaluate("async () => { try { await parsePdn(new Uint8Array([1,2,3,4,5,6,7,8]), pdnInflateGzip); return 'no error'; } catch (e) { return e.message; } }")
+    check('pdn parse: a non-paint.net file is refused with a message', 'PDN3' in bad, bad)
+    png = await pg.evaluate("""async () => { const rgba = new Uint8ClampedArray([10,20,30,7, 200,100,50,255, 0,0,0,0, 1,2,3,128]);
+        const url = await encodePngExact(rgba, 2, 2); const b = Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0));
+        const bmp = await createImageBitmap(new Blob([b], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+        const c = new OffscreenCanvas(2, 2); const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); return [url.startsWith('data:image/png;base64,iVBOR'), Array.from(x.getImageData(0, 0, 2, 2).data).filter((_, i) => i % 4 === 3)]; }""")
+    check('pdn: exact PNG encoder writes a valid PNG keeping every alpha value', png[0] and png[1] == [7, 255, 0, 128], png)
+
+async def test_pdn_import_pixel_art(pg):
+    check('pdn: Load Project picker accepts .pdn', '.pdn' in await pg.evaluate("() => document.getElementById('projectInput').accept"))
+    await load_pdn(pg, 'm1', 'pixelArt')
+    info = await pg.evaluate("() => ({ prof: selectedProfile, w: gridW, h: gridH, id: currentProjectId, layers: layers.map(l => [l.type, l.name, l.visible, Math.round(l.opacity * 255), l.blendMode]) })")
+    names = [l[1] for l in info['layers']]
+    check('pdn pixel art: opens as an unsaved Pixel Art project, 128 x 128', info['prof'] == 'pixelArt' and info['w'] == 128 and info['h'] == 128 and info['id'] is None, info)
+    check('pdn pixel art: 12 pixel layers in paint.net order (bottom first)', names == ['Background', 'sketch', 'Sketch', 'Layer 6', 'Layer 4', 'Layer 4', 'Layer 9', 'Layer 9', 'Layer 8', 'Layer 8', 'Layer 5', 'Layer 7'] and all(l[0] == 'pixel' for l in info['layers']), names)
+    check('pdn pixel art: hidden layers stay hidden in place', [l[2] for l in info['layers']] == [False, True, True, False, False, True, False, True, True, True, False, False], [l[2] for l in info['layers']])
+    check('pdn pixel art: layer opacity kept', [l[3] for l in info['layers']] == [94, 58, 51, 255, 101, 101, 76, 255, 86, 255, 255, 255], [l[3] for l in info['layers']])
+    check('pdn pixel art: blend mode normal', all(l[4] == 'source-over' for l in info['layers']))
+    same = await pg.evaluate("""async () => { const r = await fetch('tests/fixtures/Buizeltaur_mapart.pdn'); const d = await parsePdn(new Uint8Array(await r.arrayBuffer()), pdnInflateGzip);
+        let bad = 0, n = 0; d.layers.forEach((L, li) => { const pd = layers[li].pixelData; for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) { const i = (y * 128 + x) * 4; if (L.rgba[i + 3] !== 255) continue; n++; if (pd[x][y] !== rgbToHexBytes(L.rgba[i], L.rgba[i + 1], L.rgba[i + 2])) bad++; } }); return [n, bad]; }""")
+    check('pdn pixel art: every opaque pixel lands exactly', same[0] > 20000 and same[1] == 0, same)
+    check('pdn pixel art: undo history starts empty', await pg.evaluate("() => undoStack.length === 0"))
+
+async def test_pdn_import_mapart_ref_folder(pg):
+    await mapart_canvas(pg)
+    await load_pdn(pg, 'm4')
+    info = await pg.evaluate("""() => { const t = frames[0].layerTree; return { prof: selectedProfile, top: t.map(n => n.kind === 'group' ? ['group', n.name, !!n.refFolder, n.children.length] : ['layer', n.layer.type, n.layer.name]),
+        refs: t[0].children.map(n => [n.layer.type, n.layer.name, n.layer.visible, n.layer.gx, n.layer.gy, n.layer.gw, n.layer.gh]), active: activeLayer() && activeLayer().name }; }""")
+    check('pdn mapart: opens as Mapart', info['prof'] == 'mapart', info['prof'])
+    check('pdn mapart: a reference folder at the bottom, an empty pixel layer above it', info['top'] == [['group', 'Buizeltaur_mapart_4', True, 13], ['layer', 'pixel', 'Layer 1']] and info['active'] == 'Layer 1', info['top'])
+    check('pdn mapart: every .pdn layer is a full-canvas reference layer, same order and hidden state',
+          [r[1] for r in info['refs']] == ['Layer 4', 'Layer 12', 'Layer 9', 'Layer 8', 'Layer 6', 'Layer 11', 'Layer 5', 'Layer 10', 'Layer 7', 'Layer 13', 'Colour', 'Background', 'Layer 3']
+          and all(r[0] == 'reference' and r[3:] == [0, 0, 128, 128] for r in info['refs']) and [r[2] for r in info['refs']] == [True, True, True, False, False, True, True, True, True, True, True, True, True], info['refs'])
+    alpha = await pg.evaluate("""async () => { const r = await fetch('tests/fixtures/Buizeltaur_mapart_4.pdn'); const d = await parsePdn(new Uint8Array(await r.arrayBuffer()), pdnInflateGzip);
+        const refs = frames[0].layerTree[0].children.map(n => n.layer); let bad = 0, semi = 0;
+        for (let li = 0; li < refs.length; li++) { const src = d.layers[li].rgba;
+            const b = Uint8Array.from(atob(refs[li].image.src.split(',')[1]), c => c.charCodeAt(0));
+            const bmp = await createImageBitmap(new Blob([b], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+            const c = new OffscreenCanvas(128, 128); const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); const a = x.getImageData(0, 0, 128, 128).data;
+            for (let i = 3; i < a.length; i += 4) { if (src[i] > 0 && src[i] < 255) semi++; if (a[i] !== src[i]) bad++; } }
+        return [semi, bad]; }""")
+    check('pdn mapart: references keep every partial-alpha value', alpha[0] > 1000 and alpha[1] == 0, alpha)
+    data = await pg.evaluate("() => JSON.parse(JSON.stringify(currentProjectSaveData('x')))")
+    check('pdn mapart: reference folder flag is saved', data['frames'][0]['layerTree'][0].get('refFolder') is True)
+    await pg.evaluate("(d) => new Promise(r => openProjectFromSaveData(d, { name: 'again' }, r))", data)
+    check('pdn mapart: reference folder survives save + reopen', await pg.evaluate("() => isRefFolderNode(frames[0].layerTree[0]) && frames[0].layerTree[0].children.length === 13 && layers[0].type === 'reference'"))
+
+async def test_pdn_ref_folder_rules(pg):
+    await mapart_canvas(pg)
+    await load_pdn(pg, 'm2')
+    TOP = "() => frames[0].layerTree.map(n => n.kind === 'group' ? (n.refFolder ? 'FOLDER' : 'group') : n.layer.name)"
+    await pg.evaluate("() => { setActiveLayer(1); addPixelLayer(); }")
+    check('ref folder: a new layer added while a reference is active lands above the folder', (await pg.evaluate(TOP))[0] == 'FOLDER' and (await pg.evaluate(TOP))[1].startswith('Layer ') and (await pg.evaluate(TOP))[2] == 'Layer 1' and await pg.evaluate("() => frames[0].layerTree[0].children.every(n => n.layer.type === 'reference')"), await pg.evaluate(TOP))
+    await pg.evaluate("() => reorderLayerTreeNode(frames[0].layerTree[0], 1)")
+    check('ref folder: cannot be moved up off the bottom', (await pg.evaluate(TOP))[0] == 'FOLDER', await pg.evaluate(TOP))
+    await pg.evaluate("() => { const f = frames[0]; const fd = f.layerTree.shift(); const g = makeGroupNode('G'); g.children.push(fd); f.layerTree.push(g); syncActiveLayersFromTree(); reindexDom(); }")
+    check('ref folder: dropped inside another group, it goes back to the bottom of the top level', (await pg.evaluate(TOP))[0] == 'FOLDER' and await pg.evaluate("() => frames[0].layerTree.slice(1).every(n => n.kind !== 'group' || !collectTreeNodes(n.children).some(isRefFolderNode))"), await pg.evaluate(TOP))
+    await pg.evaluate("() => { const f = frames[0]; const n = f.layerTree.find(x => x.kind === 'layer' && x.layer.name === 'Layer 1'); f.layerTree.splice(f.layerTree.indexOf(n), 1); f.layerTree[0].children.push(n); syncActiveLayersFromTree(); reindexDom(); }")
+    check('ref folder: a pixel layer put inside is moved out to just above the folder', await pg.evaluate("() => frames[0].layerTree[1].kind === 'layer' && frames[0].layerTree[1].layer.name === 'Layer 1' && frames[0].layerTree[0].children.length === 3"), await pg.evaluate(TOP))
+    btn = await pg.evaluate("""() => { activeGroupId = frames[0].layerTree[0].id; activeLayerId = null; activeLayerIndex = -1; openPanel('layers'); renderLayersPanel();
+        const row = document.querySelector('.group-row'); const bs = [...row.parentNode.querySelectorAll('.group-row')].length; return [document.querySelector('#layersList').textContent.includes('Buizeltaur_mapart_2'), bs]; }""")
+    check('ref folder: shown in the Layers panel', btn[0], btn)
+    order = await pg.evaluate("() => layers.map(l => l.name)")
+    check('ref folder: drawing order = tree order (references at the bottom)', order[:3] == ['Background', 'Layer 2', 'Layer 3'], order)
+
+async def test_pdn_copy_refs_as(pg):
+    await mapart_canvas(pg)
+    await load_pdn(pg, 'm4')
+    allowed = await pg.evaluate("() => mapartAllowedHexes()")
+    await pg.evaluate("""() => { const kids = frames[0].layerTree[0].children; clearLayerTreeSelection(); selectTreeNode(kids[10], true); selectTreeNode(kids[2], true); copySelectedReferencesAs('pixel'); }""")
+    info = await pg.evaluate("""() => { const t = frames[0].layerTree; const g = t[1]; return { top: t.map(n => n.kind === 'group' ? [n.name, !!n.refFolder, n.refSourceFolder === t[0].id] : n.layer.name),
+        kids: g.children ? g.children.map(n => [n.layer.type, n.layer.name, n.layer.visible]) : null, refs: t[0].children.length }; }""")
+    check('copy as: copies go into a group above the folder named after it', info['top'][0] == ['Buizeltaur_mapart_4', True, False] and info['top'][1] == ['Buizeltaur_mapart_4', False, True] and info['refs'] == 13, info['top'])
+    check('copy as: pixel copies in folder order, references left in place', info['kids'] == [['pixel', 'Layer 9', True], ['pixel', 'Colour', True]], info['kids'])
+    snap = await pg.evaluate("""(allowed) => { const A = new Set(allowed); const g = frames[0].layerTree[1]; let off = 0, n = 0; g.children.forEach(c => { const pd = c.layer.pixelData; for (let x = 0; x < 128; x++) for (let y = 0; y < 128; y++) { const v = pd[x][y]; if (v == null) continue; n++; if (!A.has(String(v).toUpperCase())) off++; } }); return [n, off]; }""", allowed)
+    check('copy as: Mapart copies are snapped to map colours', snap[0] > 1000 and snap[1] == 0, snap)
+    await pg.evaluate("() => { const kids = frames[0].layerTree[0].children; copyReferencesAs([kids[4].layer], 'pixel'); }")
+    check('copy as: a later copy joins the same group in folder order', await pg.evaluate("() => frames[0].layerTree[1].children.map(n => n.layer.name)") == ['Layer 9', 'Layer 6', 'Colour'])
+    check('copy as: hidden reference gives a hidden copy', await pg.evaluate("() => frames[0].layerTree[1].children[1].layer.visible === false"))
+    await pg.evaluate("() => undo()")
+    check('copy as: undo removes the last copy', await pg.evaluate("() => frames[0].layerTree[1].children.map(n => n.layer.name)") == ['Layer 9', 'Colour'])
+    await pg.evaluate("() => { const kids = frames[0].layerTree[0].children; copyReferencesAs([kids[12].layer], 'clip'); }")
+    clip = await pg.evaluate("() => { const g = frames[0].layerTree[1]; const top = g.children[g.children.length - 1].layer; return [top.type, top.name, layers.find(l => l.id === top.hookedTo)?.name || null]; }")
+    check('copy as: clip copy lands above its sibling copies and hooks to the layer below', clip == ['clip', 'Layer 3', 'Colour'], clip)
+    data = await pg.evaluate("() => JSON.parse(JSON.stringify(currentProjectSaveData('x')))")
+    await pg.evaluate("(d) => new Promise(r => openProjectFromSaveData(d, { name: 'again' }, r))", data)
+    check('copy as: copy group keeps its link to the folder after save + reopen', await pg.evaluate("() => frames[0].layerTree[1].refSourceFolder === frames[0].layerTree[0].id && frames[0].layerTree[1].children.length === 3"))
+    await pg.evaluate("() => { setActiveLayer(layers.findIndex(l => l.type === 'reference')); openPanel('layers'); renderLayersPanel(); }")
+    check('copy as: PIXEL / MASK / CLIP buttons show for an active reference layer', await pg.evaluate("() => { const t = document.getElementById('layerSettingsPane').textContent; return t.includes('copy as') && t.includes('MASK') && t.includes('CLIP'); }"))
+    check('copy as: selection toolbar has the COPY REFS AS menu', await pg.evaluate("() => !!document.getElementById('copyRefsAsSelect')"))
+    # any reference layer, outside a folder: copy goes directly above it
+    await new_canvas(pg)
+    await pg.evaluate("() => { const c = document.createElement('canvas'); c.width = 32; c.height = 32; const x = c.getContext('2d'); x.fillStyle = 'rgba(255,0,0,0.6)'; x.fillRect(0,0,4,4); const img = new Image(); img.src = c.toDataURL(); return img.decode().then(() => { addLayer(new ReferenceLayer('R', img)); reindexDom(); setActiveLayer(layers.length - 1); }); }")
+    await pg.evaluate("() => copyReferencesAs([activeLayer()], 'pixel')")
+    check('copy as: a loose reference gets its pixel copy directly above it', await pg.evaluate("() => layers.map(l => l.type + ':' + l.name).slice(-2).join(',') === 'reference:R,pixel:R' && activeLayer().pixelData[1][1] != null && activeLayer().pixelData[8][8] == null"), await pg.evaluate("() => layers.map(l => l.type + ':' + l.name)"))
+
+async def test_pdn_fallbacks(pg):
+    res = await pg.evaluate("""async () => { const rgba = new Uint8ClampedArray(4 * 4 * 4).fill(255);
+        const fake = { width: 4, height: 4, layers: [{ name: 'A', visible: true, opacity: 1, pdnBlend: 'Normal', blendMode: 'source-over', width: 4, height: 4, rgba }, { name: 'X', visible: false, opacity: 0.5, pdnBlend: 'Xor', blendMode: null, width: 4, height: 4, rgba }, { name: 'M', visible: true, opacity: 1, pdnBlend: 'Multiply', blendMode: 'multiply', width: 4, height: 4, rgba }] };
+        const r = await pdnToSaveData(fake, 'f', false); return [r.unsupported, r.data.frames[0].layers.map(l => [l.type, l.blendMode || null, l.visible])]; }""")
+    check('pdn fallback: a blend mode the app lacks keeps the pixels as a reference layer in place', res[0] == ['X (Xor)'] and res[1] == [['pixel', 'source-over', True], ['reference', None, False], ['pixel', 'multiply', True]], res)
+    await mapart_canvas(pg)
+    await pg.evaluate("""() => { const real = parsePdn; window.__realParse = real; parsePdn = async (b, inf) => { const d = await real(b, inf); d.width = 100; d.height = 100; d.layers = d.layers.map(L => ({ ...L, width: 100, height: 100, rgba: new Uint8ClampedArray(100 * 100 * 4) })); return d; }; }""")
+    await load_pdn(pg, 'm2')
+    check('pdn fallback: Mapart with a non-whole-map size opens as Pixel Art', await pg.evaluate("() => selectedProfile === 'pixelArt' && gridW === 100 && layers.every(l => l.type === 'pixel')"), await pg.evaluate("() => [selectedProfile, gridW, layers.map(l => l.type)]"))
+    check('pdn fallback: explains why in a toast', await pg.evaluate("() => /whole maps/.test(document.body.textContent)"))
+    await pg.evaluate("() => { parsePdn = window.__realParse; }")
 
 # ---------------------------------------------------------------- runner
 BASE_URL = ''

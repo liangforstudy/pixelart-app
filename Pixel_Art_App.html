@@ -1580,6 +1580,7 @@
                 <button class="btn" onclick="uiAction(duplicateSelectedItems)">📋 DUPLICATE</button>
                 <button class="btn" id="deleteSelectedItemsBtn" onclick="uiAction(confirmDeleteSelectedItems)">🗑️ DELETE</button>
                 <button class="btn" onclick="uiAction(ungroupSelected)">↪️ UNGROUP</button>
+                <select class="num-input" id="copyRefsAsSelect" aria-label="Copy selected reference layers as" onchange="const v=this.value; this.value=''; if(v) uiAction(() => copySelectedReferencesAs(v));"><option value="">🧱 COPY REFS AS…</option><option value="pixel">PIXEL LAYERS</option><option value="mask">MASK LAYERS</option><option value="clip">CLIP LAYERS</option></select>
                 <button class="btn" onclick="uiAction(mergeSelectedGroups)">🗂️ MERGE GROUPS</button>
 
             </div>
@@ -1693,7 +1694,7 @@
                 <button class="btn" onclick="uiAction(saveProject)">💾 SAVE PROJECT</button>
                 <button class="btn" onclick="uiAction(() => projectInput.click())">📂 LOAD PROJECT</button>
             </div>
-            <input type="file" id="projectInput" accept="application/json,.json" style="display:none">
+            <input type="file" id="projectInput" accept="application/json,.json,.pdn,application/octet-stream" style="display:none">
             <div class="row">
                 <button class="btn" id="fileResizeBtn" onclick="uiAction(() => openResizeFor(resizePrefs.both ? 'screen' : 'auto', 'editor'))">📐 RESIZE CANVAS</button>
                 <button class="btn" id="fileResizeNumbersBtn" style="display:none;" onclick="uiAction(() => openResizeFor('sheet', 'editor'))">🔢 RESIZE (NUMBERS)</button>
@@ -1820,7 +1821,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_20';
+const BUILD_VERSION = 'V2_8_21';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -3195,6 +3196,7 @@ function syncActiveLayersFromTree() {
     const f = frames[activeFrameIndex];
     if (!f) return;
     ensureFrameLayerTree(f);
+    enforceRefFolders(f.layerTree);
     f.layers = flattenLayerTree(f.layerTree);
     layers = f.layers;
     if (activeLayerId != null) {
@@ -3289,7 +3291,7 @@ function captureTreeState(){
     const f=frames[activeFrameIndex];
     if(!f) return null;
     const cloneNodes=nodes=>(nodes||[]).map(n=>n.kind==='group'
-        ? {kind:'group', id:n.id, name:n.name, color:n.color||null, visible:n.visible, opacity:n.opacity, collapsed:n.collapsed, blendMode:n.blendMode||'source-over', children:cloneNodes(n.children)}
+        ? groupRefFlags({kind:'group', id:n.id, name:n.name, color:n.color||null, visible:n.visible, opacity:n.opacity, collapsed:n.collapsed, blendMode:n.blendMode||'source-over', children:cloneNodes(n.children)}, n)
         : {kind:'layer', id:nodeId(n), layer:cloneLayerForHistory(n.layer)});
     return {
         frameIndex:activeFrameIndex,
@@ -3306,7 +3308,7 @@ function restoreTreeState(state){
     frames.forEach(fr=>(fr.layers||[]).forEach(l=>l.el.remove()));
     const rebuild=items=>(items||[]).map(x=>{
         if(x.kind==='group'){
-            return {kind:'group', id:x.id, name:x.name, color:x.color||null, visible:x.visible!==false, opacity:x.opacity==null?1:x.opacity, collapsed:!!x.collapsed, blendMode:x.blendMode||'source-over', children:rebuild(x.children)};
+            return groupRefFlags({kind:'group', id:x.id, name:x.name, color:x.color||null, visible:x.visible!==false, opacity:x.opacity==null?1:x.opacity, collapsed:!!x.collapsed, blendMode:x.blendMode||'source-over', children:rebuild(x.children)}, x);
         }
         return {kind:'layer', id:x.id, layer:x.layer};
     });
@@ -7534,7 +7536,7 @@ function renderLayersPanel() {
         const downSkipTarget = pos>=2 ? arr[pos-2] : null;
         const downTargetIsMaskable = isMaskable(downSkipTarget);
         if (isMaskOrClip) { down.classList.toggle('soft-disabled', !downTargetIsMaskable); const downTip = downTargetIsMaskable ? ('Move down onto ' + downSkipTarget.layer.name) : 'Nothing valid below to move onto'; attachLongPressTooltip(down, downTip); }
-        else down.disabled=pos<=0;
+        else down.disabled=pos<=0||(layer.type!=='reference'&&isRefFolderNode(arr[pos-1]));
         const clr=mkLayerIconBtn('\u{1F9F9}',e=>{e.stopPropagation();clearLayerAt(i);}); clr.style.display=layer.type!=='reference'?'flex':'none';
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
@@ -7548,7 +7550,7 @@ function renderLayersPanel() {
             // (flattenLayersToCanvas, flattenGroupSubtreeToCanvas), so a
             // blend mode on either wouldn't have a coherent meaning.
             if(layer.type==='pixel'||layer.type==='image'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=v.toUpperCase();if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
-            settings.appendChild(opRow);if(isPixelLike(layer)||layer.type==='reference')settings.appendChild(buildTransformOpenRow());if(layer.type==='reference')settings.appendChild(buildReferenceTransformUI(layer));}
+            settings.appendChild(opRow);if(isPixelLike(layer)||layer.type==='reference')settings.appendChild(buildTransformOpenRow());if(layer.type==='reference'){settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(buildReferenceTransformUI(layer));}}
     };
     const renderGroupRow=(node,depth)=>{
         const row=document.createElement('div'); row.className='layer-row group-row'+(activeGroupId===node.id?' active-layer':'')+(layerSelectionMode&&isNodeSelected(node)?' selected-layer':''); row.dataset.nodeId=nodeId(node); row.style.paddingLeft=(depth*18)+'px';
@@ -7556,11 +7558,11 @@ function renderLayersPanel() {
         const sel=document.createElement('input'); sel.type='checkbox'; sel.checked=isNodeSelected(node); sel.style.display=layerSelectionMode?'block':'none'; sel.disabled=layerSelectionMode&&selectionContainsDescendantOfSelected(node); sel.onclick=e=>{e.stopPropagation();selectTreeNode(node,sel.checked);renderLayersPanel();};
         const vis=document.createElement('button'); vis.className='layer-icon-btn layer-vis'+(node.visible?'':' off'); vis.innerText=node.visible?'\u{1F441}\uFE0F':'\u{1F6AB}'; vis.onclick=e=>{e.stopPropagation();node.visible=!node.visible;applyGroupVisualState(node);renderLayersPanel();};
         const colorTag=document.createElement('button'); colorTag.className='layer-color-tag'+(node.color?'':' no-color'); colorTag.style.background=node.color||'transparent'; colorTag.title='Group colour tag'; colorTag.setAttribute('aria-label','Change group colour tag'); colorTag.onclick=e=>{e.stopPropagation();cycleGroupColor(node.id);};
-        const icon=document.createElement('span'); icon.innerText='\u{1F5C2}\uFE0F'; icon.style.fontSize='18px';
+        const icon=document.createElement('span'); icon.innerText=node.refFolder?'\u{1F5BC}\uFE0F':'\u{1F5C2}\uFE0F'; if(node.refFolder) attachLongPressTooltip(icon,'Reference folder: stays at the bottom and only holds reference layers'); icon.style.fontSize='18px';
         const name=document.createElement('div'); name.className='layer-name'; name.innerText=node.name; name.onclick=e=>{e.stopPropagation();if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();return;}activeGroupId=node.id;activeLayerId=null;activeLayerIndex=-1;renderLayersPanel();};
         const gf=findNode(f.layerTree,node.id); const arr=gf&&gf.parent?gf.parent.children:f.layerTree; const pos=arr.indexOf(node);
-        const up=mkLayerIconBtn('\u2B06\uFE0F',e=>{e.stopPropagation();reorderLayerTreeNode(node,1);});up.disabled=pos>=arr.length-1;
-        const down=mkLayerIconBtn('\u2B07\uFE0F',e=>{e.stopPropagation();reorderLayerTreeNode(node,-1);});down.disabled=pos<=0;
+        const up=mkLayerIconBtn('\u2B06\uFE0F',e=>{e.stopPropagation();reorderLayerTreeNode(node,1);});up.disabled=pos>=arr.length-1||!!node.refFolder;
+        const down=mkLayerIconBtn('\u2B07\uFE0F',e=>{e.stopPropagation();reorderLayerTreeNode(node,-1);});down.disabled=pos<=0||!!node.refFolder||isRefFolderNode(arr[pos-1]);
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteGroup(node,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=e=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && activeGroupId===node.id){setLayersDrawerMode('full');return;}if(e.target===exp||e.target===sel||e.target===vis||e.target===name)return;if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else{activeGroupId=node.id;activeLayerId=null;activeLayerIndex=-1;renderLayersPanel();}};
         row.append(colorTag,exp,sel,vis,icon,name); list.appendChild(row);
@@ -12878,7 +12880,7 @@ function serializeLayerCore(l) {
 
 function serializeLayerTree(nodes, frameLayers) {
     return (nodes || []).map(n => {
-        if (n.kind === 'group' || n.kind === 'folder') { const g = { kind: 'group', id: n.id, name: n.name, color: n.color, visible: n.visible, opacity: n.opacity, collapsed: n.collapsed, blendMode: n.blendMode || 'source-over', children: serializeLayerTree(n.children, frameLayers) }; if (typeof n.thumbOpacity === 'number' && n.thumbOpacity !== 1) g.thumbOpacity = n.thumbOpacity; return g; }
+        if (n.kind === 'group' || n.kind === 'folder') { const g = { kind: 'group', id: n.id, name: n.name, color: n.color, visible: n.visible, opacity: n.opacity, collapsed: n.collapsed, blendMode: n.blendMode || 'source-over', children: serializeLayerTree(n.children, frameLayers) }; groupRefFlags(g, n); if (typeof n.thumbOpacity === 'number' && n.thumbOpacity !== 1) g.thumbOpacity = n.thumbOpacity; return g; }
         const idx = frameLayers.indexOf(n.layer);
         return { kind: 'layer', layerIndex: idx };
     });
@@ -12965,7 +12967,7 @@ function buildFramesFromSaveData(data, onDone) {
             const f = { name: fd.name };
             if (Array.isArray(fd.layerTree)) {
                 const buildTree = nodes => (nodes || []).map(n => {
-                    if (n.kind === 'group' || n.kind === 'folder') return { kind: 'group', id: n.id || ('group-' + (nextGroupId++)), name: n.name || 'Group', color: n.color || null, visible: n.visible !== false, opacity: typeof n.opacity === 'number' ? n.opacity : 1, collapsed: !!n.collapsed, blendMode: n.blendMode || 'source-over', thumbOpacity: typeof n.thumbOpacity === 'number' ? n.thumbOpacity : undefined, children: buildTree(n.children) };
+                    if (n.kind === 'group' || n.kind === 'folder') return { kind: 'group', id: n.id || ('group-' + (nextGroupId++)), name: n.name || 'Group', color: n.color || null, visible: n.visible !== false, opacity: typeof n.opacity === 'number' ? n.opacity : 1, collapsed: !!n.collapsed, blendMode: n.blendMode || 'source-over', thumbOpacity: typeof n.thumbOpacity === 'number' ? n.thumbOpacity : undefined, children: buildTree(n.children), refFolder: !!n.refFolder || undefined, refSourceFolder: n.refSourceFolder || undefined };
                     return slot[n.layerIndex] ? makeLayerNode(slot[n.layerIndex]) : null;
                 }).filter(Boolean);
                 f.layerTree = buildTree(fd.layerTree);
@@ -13091,6 +13093,7 @@ function openProjectFromSaveData(data, opts, onDone) {
 
 // File import: always becomes a new, not-yet-saved gallery project.
 function loadProjectFile(file) {
+    if (/\.pdn$/i.test(file.name || '')) { importPdnFile(file); return; }
     const reader = new FileReader();
     reader.onload = () => {
         let data;
@@ -13098,6 +13101,275 @@ function loadProjectFile(file) {
         openProjectFromSaveData(data, { name: data.name || file.name.replace(/\.[^.]+$/, ''), projectId: null });
     };
     reader.readAsText(file);
+}
+
+/* ============================================================
+   PAINT.NET (.pdn) IMPORT + REFERENCE FOLDERS
+   A .pdn picked in Load Project opens as a new, unsaved project.
+   Reader: PDN3 header (XML + thumbnail), then a .NET BinaryFormatter
+   stream (Document -> LayerList -> BitmapLayer -> Surface -> MemoryBlock),
+   then each MemoryBlock's pixels as gzip chunks in serialization order.
+   Pixels are BGRA, straight alpha, layer 0 = bottom.
+   Pixel Art: one pixel layer per .pdn layer (name, hidden state, opacity,
+   blend mode). A blend mode the app has no CSS equivalent for (Additive,
+   Reflect, Glow, Negation, Xor) keeps its pixels as a reference layer in
+   place instead of being silently changed.
+   Mapart (chosen on the hub, whole maps): every .pdn layer becomes a
+   reference layer inside a locked reference folder at the bottom, plus an
+   empty pixel layer to draw on. "Copy as" turns references into
+   pixel/mask/clip copies placed above the folder in a group named after it.
+   Reference folder rules (enforceRefFolders, run by every tree change via
+   syncActiveLayersFromTree): top level only, below everything else, and
+   only reference layers inside; anything else is moved out to just above.
+   Partial alpha: reference layers keep it exactly (their PNG is encoded
+   here, not through a premultiplied canvas); pixel layers still flatten
+   alpha > 0 to opaque like every other import (left for the rewrite).
+   ============================================================ */
+const PDN_BLEND_TO_CSS = { Normal: 'source-over', Multiply: 'multiply', ColorBurn: 'color-burn', ColorDodge: 'color-dodge', Overlay: 'overlay', Difference: 'difference', Lighten: 'lighten', Darken: 'darken', Screen: 'screen', HardLight: 'hard-light', SoftLight: 'soft-light', Hue: 'hue', Saturation: 'saturation', Color: 'color', Luminosity: 'luminosity', Exclusion: 'exclusion' };
+const PDN_BLEND_BY_ENUM = ['Normal', 'Multiply', 'ColorBurn', 'ColorDodge', 'Reflect', 'Glow', 'Overlay', 'Difference', 'Negation', 'Lighten', 'Darken', 'Screen', 'Xor', 'HardLight', 'SoftLight', 'Color', 'Luminosity', 'Hue', 'Saturation'];
+async function pdnInflateGzip(bytes) {
+    if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot unpack .pdn files (needs iOS 16.4 / Safari 16.4 or newer).');
+    const out = new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')));
+    return new Uint8Array(await out.arrayBuffer());
+}
+// Returns { width, height, layers:[{ name, visible, opacity 0-1, pdnBlend, blendMode (CSS name or null), rgba }] }, bottom layer first.
+async function parsePdn(bytes, inflate) {
+    const fail = m => { throw new Error('PDN: ' + m); };
+    if (!(bytes[0] === 0x50 && bytes[1] === 0x44 && bytes[2] === 0x4E && bytes[3] === 0x33)) fail('not a paint.net file (no PDN3 header)');
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let p = 7 + (bytes[4] | (bytes[5] << 8) | (bytes[6] << 16));
+    if (bytes[p] !== 0x00 || bytes[p + 1] !== 0x01) fail('unsupported container');
+    p += 2;
+    const td = new TextDecoder('utf-8');
+    const need = n => { if (p + n > bytes.length) fail('file is truncated'); };
+    const u8 = () => { need(1); return bytes[p++]; };
+    const i32 = () => { need(4); const v = dv.getInt32(p, true); p += 4; return v; };
+    const str = () => { let len = 0, shift = 0, b; do { b = u8(); len |= (b & 0x7f) << shift; shift += 7; } while ((b & 0x80) && shift < 35); need(len); const s = td.decode(bytes.subarray(p, p + len)); p += len; return s; };
+    const num = (n, get) => { need(n); const v = get(p); p += n; return v; };
+    const prim = t => {
+        switch (t) {
+            case 1: return u8() !== 0;
+            case 2: return u8();
+            case 3: { const b = bytes[p]; const n = b < 0x80 ? 1 : b < 0xE0 ? 2 : b < 0xF0 ? 3 : 4; need(n); const s = td.decode(bytes.subarray(p, p + n)); p += n; return s; }
+            case 5: case 18: return str();
+            case 6: return num(8, q => dv.getFloat64(q, true));
+            case 7: return num(2, q => dv.getInt16(q, true));
+            case 8: return i32();
+            case 9: case 12: case 13: case 16: return num(8, q => Number(dv.getBigInt64(q, true)));
+            case 10: return num(1, q => dv.getInt8(q));
+            case 11: return num(4, q => dv.getFloat32(q, true));
+            case 14: return num(2, q => dv.getUint16(q, true));
+            case 15: return num(4, q => dv.getUint32(q, true));
+            case 17: return null;
+            default: fail('unknown primitive type ' + t);
+        }
+    };
+    const objs = new Map(), classes = new Map(), memoryBlocks = [];
+    let nullRun = 0;
+    const classInfo = () => { const id = i32(), name = str(), n = i32(), names = []; for (let i = 0; i < n; i++) names.push(str()); return { id, name, names }; };
+    const typeInfo = n => { const kinds = []; for (let i = 0; i < n; i++) kinds.push(u8()); const extra = kinds.map(k => { if (k === 0 || k === 7) return u8(); if (k === 3) return str(); if (k === 4) { const s = str(); i32(); return s; } return null; }); return { kinds, extra }; };
+    const members = (ci, ti) => {
+        const o = { $class: ci.name }; objs.set(ci.id, o);
+        if (/MemoryBlock$/.test(ci.name)) memoryBlocks.push(o);
+        ci.names.forEach((nm, i) => { o[nm] = (ti && ti.kinds[i] === 0) ? prim(ti.extra[i]) : value(); });
+        return o;
+    };
+    const arrayOf = (id, len, readOne) => { const o = { $class: 'array', $items: new Array(len) }; objs.set(id, o); for (let i = 0; i < len; i++) o.$items[i] = readOne(); return o; };
+    function value() {
+        if (nullRun > 0) { nullRun--; return null; }
+        const t = u8();
+        switch (t) {
+            case 1: { const id = i32(), base = classes.get(i32()); if (!base) fail('missing class metadata'); const ci = { id, name: base.ci.name, names: base.ci.names }; classes.set(id, { ci, ti: base.ti }); return members(ci, base.ti); }
+            case 2: case 3: { const ci = classInfo(); if (t === 3) i32(); classes.set(ci.id, { ci, ti: null }); return members(ci, null); }
+            case 4: case 5: { const ci = classInfo(), ti = typeInfo(ci.names.length); if (t === 5) i32(); classes.set(ci.id, { ci, ti }); return members(ci, ti); }
+            case 6: { const id = i32(), s = str(); objs.set(id, s); return s; }
+            case 7: { const id = i32(), kind = u8(), rank = i32(); let len = 1; for (let i = 0; i < rank; i++) len *= i32(); if (kind >= 3) for (let i = 0; i < rank; i++) i32(); const ti = typeInfo(1); return arrayOf(id, len, ti.kinds[0] === 0 ? () => prim(ti.extra[0]) : value); }
+            case 8: return prim(u8());
+            case 9: return { $ref: i32() };
+            case 10: return null;
+            case 12: { i32(); str(); return value(); }
+            case 13: nullRun = u8() - 1; return null;
+            case 14: nullRun = i32() - 1; return null;
+            case 15: { const id = i32(), len = i32(), pt = u8(); return arrayOf(id, len, () => prim(pt)); }
+            case 16: case 17: { const id = i32(), len = i32(); return arrayOf(id, len, value); }
+            default: fail('unsupported record type ' + t);
+        }
+    }
+    if (u8() !== 0) fail('missing serialization header');
+    const rootId = i32(); i32(); i32(); i32();
+    for (;;) { need(1); if (bytes[p] === 11) { p++; break; } value(); }
+    const deref = v => { for (let g = 0; v && typeof v === 'object' && '$ref' in v && g < 64; g++) v = objs.get(v.$ref); return v; };
+    const doc = deref({ $ref: rootId });
+    if (!doc || !/Document$/.test(doc.$class || '')) fail('no Document');
+    const u32be = () => num(4, q => dv.getUint32(q, false));
+    for (const mb of memoryBlocks) {
+        if (mb.hasParent || !mb.deferred) continue;
+        const len = Number(mb.length64), out = new Uint8Array(len);
+        const fmt = u8();
+        if (fmt !== 0) fail('unsupported pixel data format ' + fmt);
+        const chunkSize = u32be(), count = Math.ceil(len / chunkSize);
+        for (let c = 0; c < count; c++) {
+            const idx = u32be(), size = u32be(); need(size);
+            const raw = await inflate(bytes.subarray(p, p + size)); p += size;
+            const off = idx * chunkSize; if (off >= len) fail('chunk out of range');
+            out.set(raw.subarray(0, Math.min(raw.length, len - off)), off);
+        }
+        mb.$data = out;
+    }
+    const list = deref(doc.layers) || {};
+    const items = deref(list['ArrayList+_items'] || list._items);
+    const size = list['ArrayList+_size'] != null ? list['ArrayList+_size'] : list._size;
+    if (!items || !items.$items) fail('layer list missing');
+    const layersOut = items.$items.slice(0, size != null ? size : undefined).map((ref, i) => {
+        const L = deref(ref) || {}, props = deref(L['Layer+properties']) || {}, surf = deref(L.surface) || {}, mb = deref(surf.scan0);
+        if (!mb || !mb.$data) fail('layer ' + (i + 1) + ' has no pixels');
+        const w = surf.width, h = surf.height, stride = surf.stride, src = mb.$data, rgba = new Uint8ClampedArray(w * h * 4);
+        for (let y = 0; y < h; y++) for (let x = 0, s = y * stride, d = y * w * 4; x < w; x++, s += 4, d += 4) { rgba[d] = src[s + 2]; rgba[d + 1] = src[s + 1]; rgba[d + 2] = src[s]; rgba[d + 3] = src[s + 3]; }
+        const op = deref((deref(L.properties) || {}).blendOp), bm = deref(props.blendMode);
+        let pdnBlend = op && op.$class ? ((op.$class.match(/\+(\w+?)BlendOp$/) || [])[1] || null) : null;
+        if (!pdnBlend && bm && typeof bm.value__ === 'number') pdnBlend = PDN_BLEND_BY_ENUM[bm.value__] || null;
+        pdnBlend = pdnBlend || 'Normal';
+        return { name: String(deref(props.name) || ('Layer ' + (i + 1))), visible: props.visible !== false, opacity: typeof props.opacity === 'number' ? Math.max(0, Math.min(255, props.opacity)) / 255 : 1, pdnBlend, blendMode: PDN_BLEND_TO_CSS[pdnBlend] || null, width: w, height: h, rgba };
+    });
+    return { width: doc.width, height: doc.height, layers: layersOut };
+}
+// Exact PNG of straight-alpha RGBA (a canvas premultiplies, which loses colour on faint pixels).
+async function encodePngExact(rgba, w, h) {
+    if (typeof CompressionStream === 'undefined') { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0); return c.toDataURL(); }
+    const raw = new Uint8Array((w * 4 + 1) * h);
+    for (let y = 0; y < h; y++) raw.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
+    const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    const crcT = encodePngExact.t || (encodePngExact.t = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; }));
+    const chunk = (type, data) => { const b = new Uint8Array(12 + data.length), v = new DataView(b.buffer); v.setUint32(0, data.length); for (let i = 0; i < 4; i++) b[4 + i] = type.charCodeAt(i); b.set(data, 8); let c = 0xFFFFFFFF; for (let i = 4; i < 8 + data.length; i++) c = crcT[(c ^ b[i]) & 255] ^ (c >>> 8); v.setUint32(8 + data.length, (c ^ 0xFFFFFFFF) >>> 0); return b; };
+    const ihdr = new Uint8Array(13), iv = new DataView(ihdr.buffer); iv.setUint32(0, w); iv.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6;
+    const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', z), chunk('IEND', new Uint8Array(0))];
+    let bin = ''; parts.forEach(a => { for (let i = 0; i < a.length; i += 0x8000) bin += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); });
+    return 'data:image/png;base64,' + btoa(bin);
+}
+// Builds save data (same shape as .pxproj.json) from a parsed .pdn. Exported for tests.
+async function pdnToSaveData(pdn, name, asMapart) {
+    const w = pdn.width, h = pdn.height, out = [], unsupported = [];
+    for (const L of pdn.layers) {
+        if (L.width !== w || L.height !== h) throw new Error('PDN: layer "' + L.name + '" size differs from the image');
+        const dataURL = await encodePngExact(L.rgba, w, h);
+        const base = { name: L.name, color: null, visible: L.visible, opacity: L.opacity, dataURL };
+        const ref = () => ({ ...base, type: 'reference', gx: 0, gy: 0, gw: w, gh: h, rotation: 0, flipH: false, flipV: false, sampling: 'pixel', mapartMatch: false, mapartScaling: 'pixel', mapartMethod: null });
+        if (asMapart) out.push(ref());
+        else if (!L.blendMode) { unsupported.push(L.name + ' (' + L.pdnBlend + ')'); out.push(ref()); }
+        else out.push({ ...base, type: shouldUseImageMode(w, h) ? 'image' : 'pixel', blendMode: L.blendMode });
+    }
+    let layerTree = out.map((_, i) => ({ kind: 'layer', layerIndex: i })), activeLayerIndex = Math.max(0, out.length - 1);
+    if (asMapart) {
+        const c = document.createElement('canvas'); c.width = w; c.height = h;
+        out.push({ type: 'pixel', name: 'Layer 1', color: null, visible: true, opacity: 1, blendMode: 'source-over', dataURL: c.toDataURL() });
+        layerTree = [{ kind: 'group', name: name || 'paint.net', refFolder: true, visible: true, opacity: 1, collapsed: false, blendMode: 'source-over', children: layerTree }, { kind: 'layer', layerIndex: out.length - 1 }];
+        activeLayerIndex = out.length - 1;
+    }
+    return { data: { version: PROJECT_SAVE_VERSION, name: name || 'Untitled', gridW: w, gridH: h, profile: asMapart ? 'mapart' : 'pixelArt', activeFrameIndex: 0, activeLayerIndex, frames: [{ name: 'Frame 1', layers: out, layerTree }], backgroundColor: null }, unsupported };
+}
+function importPdnFile(file) {
+    const name = (file.name || '').replace(/\.[^.]+$/, '').trim() || 'Untitled';
+    const reader = new FileReader();
+    reader.onerror = () => alert('Could not read that file.');
+    reader.onload = async () => {
+        try {
+            const pdn = await parsePdn(new Uint8Array(reader.result), pdnInflateGzip);
+            traceLog('PDN import: ' + name + ' ' + pdn.width + '×' + pdn.height + ', ' + pdn.layers.length + ' layers');
+            let asMapart = selectedProfile === 'mapart', note = null;
+            if (asMapart && !mapartDimensionsCompatible(pdn.width, pdn.height)) { asMapart = false; note = 'Mapart needs whole maps: both sides a multiple of 128 px, up to ' + (MAPART_MAP_SIZE * MAPART_MAX_MAPS) + ' px. Opened as Pixel Art instead.'; }
+            const { data, unsupported } = await pdnToSaveData(pdn, name, asMapart);
+            if (unsupported.length) note = (note ? note + ' ' : '') + 'Blend modes this app lacks were kept as reference layers: ' + unsupported.join(', ') + '.';
+            openProjectFromSaveData(data, { name, projectId: null }, () => { if (note) showAppToast(note, 8000); });
+        } catch (e) {
+            console.error('PDN import failed:', e && e.message);
+            alert('Could not open that paint.net file: ' + ((e && e.message) || 'unknown error'));
+        }
+    };
+    reader.readAsArrayBuffer(file);
+}
+
+function isRefFolderNode(n) { return !!(n && n.kind === 'group' && n.refFolder); }
+// Copies the reference-folder flags onto a cloned/serialized group node.
+function groupRefFlags(g, src) { if (src && src.refFolder) g.refFolder = true; if (src && src.refSourceFolder) g.refSourceFolder = src.refSourceFolder; return g; }
+// Keeps reference folders at the bottom of the top level, holding only reference layers.
+function enforceRefFolders(tree) {
+    if (!Array.isArray(tree) || !collectTreeNodes(tree).some(isRefFolderNode)) return;
+    const folders = [], evicted = [];
+    const pull = nodes => { for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i]; if (n.kind !== 'group') continue; if (n.refFolder) { nodes.splice(i, 1); folders.unshift(n); } else pull(n.children || (n.children = [])); } };
+    pull(tree);
+    for (let i = 0; i < folders.length; i++) { const fd = folders[i]; fd.children = (fd.children || []).filter(ch => { if (ch.kind === 'layer' && ch.layer && ch.layer.type === 'reference') return true; if (isRefFolderNode(ch)) folders.push(ch); else evicted.push(ch); return false; }); }
+    tree.splice(0, 0, ...folders, ...evicted);
+}
+function buildReferenceCopyAsRow(layer) {
+    const row = document.createElement('div'); row.className = 'row'; row.style.flexWrap = 'wrap';
+    const cap = document.createElement('span'); cap.className = 'layer-opacity-caption'; cap.innerText = 'copy as'; row.append(cap);
+    [['pixel', 'PIXEL'], ['mask', 'MASK'], ['clip', 'CLIP']].forEach(([t, label]) => { const b = document.createElement('button'); b.className = 'btn'; b.style.fontSize = '10px'; b.innerText = label; b.onclick = e => { e.stopPropagation(); copyReferencesAs([layer], t); }; row.append(b); });
+    return row;
+}
+function copySelectedReferencesAs(type) {
+    const refs = layers.filter(l => l.type === 'reference' && selectedNodeIds.has('layer-' + l.id));
+    if (!refs.length) { showAppToast('Select one or more reference layers first.', 3000); return; }
+    copyReferencesAs(refs, type);
+}
+const refCopySource = new WeakMap(); // copy layer -> source reference (orders later copies; this session only)
+// Copies reference layers as pixel/mask/clip layers (one undo). Copies of a
+// reference-folder layer go into a group above the folder named after it,
+// in the folder's order; any other reference gets its copy directly above it.
+function copyReferencesAs(refs, type) {
+    const f = frames[activeFrameIndex]; if (!f || !refs.length) return;
+    const before = captureTreeState();
+    const mapart = selectedProfile === 'mapart';
+    const made = [];
+    const order = flattenLayerTree(f.layerTree);
+    refs = refs.slice().sort((a, b) => order.indexOf(a) - order.indexOf(b));
+    for (const ref of refs) {
+        const found = findLayerNode(f.layerTree, ref.id); if (!found) continue;
+        const c = document.createElement('canvas'); c.width = gridW; c.height = gridH;
+        const cx = c.getContext('2d', { willReadFrequently: true });
+        ref.drawInto(cx, false);
+        if (mapart || type !== 'mask') {
+            const id = cx.getImageData(0, 0, gridW, gridH), d = id.data;
+            if (mapart) for (let i = 3; i < d.length; i += 4) d[i] = d[i] < 128 ? 0 : 255; // Mapart rule: alpha < 0.5 is empty
+            cx.putImageData(id, 0, 0);
+        }
+        const l = type === 'mask' ? new MaskLayer(ref.name, gridW, gridH) : type === 'clip' ? new ClipLayer(ref.name, gridW, gridH)
+            : (!mapart && shouldUseImageMode(gridW, gridH) && window.ImageLayer) ? new ImageLayer(ref.name, gridW, gridH) : new PixelLayer(ref.name, gridW, gridH);
+        l.loadFromImage(c);
+        if (mapart && type !== 'mask' && l instanceof PixelLayer) mapartSnapLayerInPlace(l);
+        l.visible = ref.visible; l.opacity = ref.opacity; l.color = ref.color || null;
+        refCopySource.set(l, ref);
+        const node = makeLayerNode(l);
+        if (isRefFolderNode(found.parent)) {
+            const folder = found.parent, fi = f.layerTree.indexOf(folder);
+            let g = f.layerTree.find(n => n.kind === 'group' && n.refSourceFolder === folder.id);
+            if (!g) { g = makeGroupNode(folder.name); g.refSourceFolder = folder.id; f.layerTree.splice(fi + 1, 0, g); }
+            const rank = r => folder.children.findIndex(ch => ch.layer === r);
+            const srcRank = rank(ref);
+            let at = g.children.length;
+            for (let i = 0; i < g.children.length; i++) {
+                const ch = g.children[i], src = ch.kind === 'layer' && ch.layer ? (refCopySource.get(ch.layer) || (folder.children.find(x => x.layer.name === ch.layer.name) || {}).layer) : null;
+                if (src && rank(src) > srcRank) { at = i; break; }
+            }
+            g.children.splice(at, 0, node);
+        } else {
+            const arr = found.parent ? found.parent.children : f.layerTree;
+            arr.splice(arr.indexOf(found.node) + 1, 0, node);
+        }
+        made.push(l);
+    }
+    if (!made.length) return;
+    syncActiveLayersFromTree();
+    made.forEach(l => {
+        const fl = findLayerNode(f.layerTree, l.id), arr = fl.parent ? fl.parent.children : f.layerTree, below = arr[fl.index - 1];
+        if (l.type === 'mask' || l.type === 'clip') l.hookedTo = below && below.kind === 'layer' && below.layer && ['pixel', 'image', 'vector'].includes(below.layer.type) ? below.layer.id : null;
+        if (!l.el.parentNode) container.appendChild(l.el);
+        l.layoutCSS(); l.applyVisualState();
+    });
+    reindexDom(); refreshHookedComposites();
+    if (made.length) setActiveLayer(layers.indexOf(made[made.length - 1]));
+    pushTreeOperation('Copy reference as ' + type + ' layer', before);
+    renderLayersPanel();
+    if (made.length > 1) showAppToast('Copied ' + made.length + ' reference layers as ' + type + ' layers.', 3000);
 }
 
 /* ============================================================
@@ -13776,7 +14048,7 @@ function openImportSheet() {
     // project file has nothing in common with the image-decoding path
     // hubImageInput's onchange takes, so this deliberately isn't folded
     // into pendingImportKind/hubImageInput at all.
-    const loadProjBtn=document.createElement('button'); loadProjBtn.className='btn-start'; loadProjBtn.style.cssText='width:100%; height:46px; background:#3a3a3a; margin-top:6px;'; loadProjBtn.textContent='📂 Load Project (.pxproj.json)'; loadProjBtn.onclick=()=>{ closeNewCanvasModal(); document.getElementById('projectInput').click(); }; sheet.appendChild(loadProjBtn);
+    const loadProjBtn=document.createElement('button'); loadProjBtn.className='btn-start'; loadProjBtn.style.cssText='width:100%; height:46px; background:#3a3a3a; margin-top:6px;'; loadProjBtn.textContent='📂 Load Project (.pxproj.json / .pdn)'; loadProjBtn.onclick=()=>{ closeNewCanvasModal(); document.getElementById('projectInput').click(); }; sheet.appendChild(loadProjBtn);
 
     const cancelBtn = document.createElement('button');
     cancelBtn.id = 'ncm-cancel';
