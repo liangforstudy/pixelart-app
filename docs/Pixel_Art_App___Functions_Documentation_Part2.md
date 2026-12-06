@@ -36,13 +36,23 @@
 - `currentProjectSaveData(name)` Save data (v7) for the open project, incl. Portrait palettes, active tile and isolation. The one serializer for file export and the gallery.
 - `downloadProjectData(data, fileBase)` Downloads save data as `<name>.pxproj.json`.
 - `importAsNewProjectFromImage(img, file)` Imports a picked image as a brand-new project.
-- `loadProjectFile(file)` Reads a .pxproj.json and opens it via openProjectFromSaveData as a new, unsaved gallery project.
+- `loadProjectFile(file)` Reads a .pxproj.json and opens it via openProjectFromSaveData as a new, unsaved gallery project; a `.pdn` name goes to importPdnFile.
+- `importPdnFile(file)` paint.net import: parsePdn, then pdnToSaveData (Mapart when chosen on the hub and whole maps, else Pixel Art + toast), then openProjectFromSaveData as a new unsaved project.
+- `parsePdn(bytes, inflate)` Reads PDN3: XML header, .NET BinaryFormatter records (Document/LayerList/BitmapLayer/Surface/MemoryBlock), then each MemoryBlock's gzip chunks in serialization order. Returns straight RGBA layers, bottom first, with name/visible/opacity/blend.
+- `pdnInflateGzip(bytes)` gzip via DecompressionStream (Safari 16.4+).
+- `encodePngExact(rgba, w, h)` Straight-alpha PNG data URL via CompressionStream (a canvas premultiplies and loses faint colours); falls back to toDataURL.
+- `pdnToSaveData(pdn, name, asMapart)` Save data from a parsed .pdn. Pixel Art: pixel/image layers; a blend mode with no CSS equivalent keeps its pixels as a reference layer in place. Mapart: all layers as references in a reference folder, plus empty `Layer 1`.
 - `openProjectFromSaveData(data, opts, onDone)` Replaces the open project with one built from save data: restores profile, Portrait palettes/active tile/isolation, resets history.
 - `openProjectFromStore(id, onDone)` Loads a gallery project (memory or IndexedDB) and opens it; sets the opening guard for the duration; optional onDone.
 - `saveProject()` File panel Save: downloads currentProjectSaveData() as `project.pxproj.json`.
 - `serializeFramesForSave(framesArr)` Frames -> save shape: serialized layers (hooks as frame-relative indexes) plus serialized layer tree.
 
 ## Reference Layer
+
+- `enforceRefFolders(tree)` Run by syncActiveLayersFromTree: groups with `refFolder` go to the bottom of the top level; anything but a reference layer inside one is moved to just above.
+- `isRefFolderNode(n)` / `groupRefFlags(g, src)` Test / copy the `refFolder` and `refSourceFolder` group fields (history capture/restore and save).
+- `copyReferencesAs(refs, type)` Copies references as pixel/mask/clip layers (one tree undo). Reference-folder copies go into a group above the folder (`refSourceFolder` = folder id) in folder order; others go directly above their source. Mapart: alpha < 0.5 empty, pixel/clip snapped.
+- `copySelectedReferencesAs(type)` / `buildReferenceCopyAsRow(layer)` Selection-toolbar menu and the active reference's PIXEL / MASK / CLIP row.
 
 - `buildReferenceTransformUI(layer)` Reference layer extras under its row: reset transform, 1:1 actual size, display sampling, mapart colours (old TRANSFORM toggle/fields removed V2_8_5). `xfUndo/xfRedo/xfPushHist/xfSyncHistBtns` Transform-screen undo stack.
 
