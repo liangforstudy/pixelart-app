@@ -63,3 +63,6 @@ Goal: canvases up to ~11000 px a side, crisp when zoomed in, smooth when zoomed 
 - Copy-in of main-app projects
 - 3D layers saved with their GLB
 - Tidier phone panels: Brush drawer, layer rows (thumbnail + name + eye, ⋯ for settings and rename), single + Add menu, Debug closes to a pill
+
+## iPhone stress test
+- Done on a real iPhone: fast strokes, pinch-zoom, flips and rotation — response and gesture feel signed off
