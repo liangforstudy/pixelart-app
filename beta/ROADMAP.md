@@ -22,11 +22,10 @@ Ported in roughly this order, most-used first:
 - **Settle delay** after pinch/pan before drawing
 - Drawer glass + spring motion to match the main app
 
-## 3. Moving over
-- Open main-app projects fully (today they're copied in once); decide one-way convert vs. reading both formats
-- Keep `pixelArtMapartPrefs` and other shared settings working for both while they live side by side
-- Port the main app's test groups that still apply to `run_beta_tests.py`
-- Swap: tiled engine becomes `Pixel_Art_App.html`, old one kept in git history; bump `BUILD_VERSION`
+## 3. Moving over (decided)
+- The `tiled-engine` changes get rebased on top of `main`; the tiled engine becomes `Pixel_Art_App.html`
+- The old app is discarded — it can be rebuilt from its commits if ever needed
+- Port the main app's test groups that still apply to `run_beta_tests.py`; bump `BUILD_VERSION`
 
 ## 4. After the move (from the main roadmap)
 - Layer groups / folders
@@ -37,5 +36,4 @@ Ported in roughly this order, most-used first:
 - 3D: decide whether to keep OrbitControls on iPhone or replace it
 
 ## Open questions
-- Does the beta keep its own project store after the swap, or migrate main-app projects in place?
 - Minimum device: WebGL1 / Canvas2D fallbacks — how big a canvas should they allow?
