@@ -31,6 +31,7 @@ Each test prints how long it took, each group (static, browser) prints its total
 | Group | Covers |
 |---|---|
 | `core` | boot, New Canvas, pencil, `plot()`, undo/redo |
+| `tiles` | tiled layer storage, tile undo, partial alpha, old photo-layer saves (`pixel_beta.html` only; skipped on the main app) |
 | `layout` | floating bars, panels and drawers |
 | `fill` | bucket fill and its gestures |
 | `resize` | resize engine and the number sheet |
@@ -64,6 +65,10 @@ Add an `async def test_something(pg):` function in `run_tests.py` that uses `che
 - Run the groups for the code you changed; run everything after changing shared code, and before pushing a new version.
 - **Feature deleted or changed on request:** the agent deletes or updates that feature's tests (and empty groups) itself, without asking again. It lists in its report which tests it removed or changed and why. A test failing in a feature nobody asked to change is a regression: fix the app, don't edit the test.
 - Run the tests before every commit; add a test with each new feature.
+
+## pixel_beta.html
+
+The engine move build runs the same suite: `APP=pixel_beta.html python3 tests/run_tests.py`.
 
 ## Tiled engine beta
 

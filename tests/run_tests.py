@@ -25,7 +25,9 @@ check(...), and add its name to a group in GROUPS. Every test gets a fresh
 import asyncio, functools, http.server, os, re, shutil, subprocess, sys, threading, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(ROOT, 'Pixel_Art_App.html')
+APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
+APP = os.path.join(ROOT, APP_FILE)
+TILED = 'class ImageLayer' not in open(APP, encoding='utf-8').read()
 results = []
 
 def fmt(sec):
@@ -61,6 +63,8 @@ GROUPS = {
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
+    'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
+              ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -90,7 +94,7 @@ GROUPS = {
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
 }
 # Editing any of these can break every group: run them all.
-SHARED_CODE = 'PixelLayer / ImageLayer classes, plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
+SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
 
 # ---------------------------------------------------------------- static
 # getElementById targets that are looked up but intentionally missing
@@ -124,7 +128,7 @@ def static_checks():
 
 # ---------------------------------------------------------------- browser helpers
 async def new_canvas(pg):
-    await pg.goto(BASE_URL + 'Pixel_Art_App.html')
+    await pg.goto(BASE_URL + APP_FILE)
     await pg.wait_for_timeout(1200)
     await pg.get_by_text('NEW CANVAS').click()
     await pg.wait_for_timeout(600)
@@ -326,6 +330,84 @@ async def test_pinch_rebases_live(pg):
     await t('touchEnd', []); await pg.wait_for_timeout(200)
     check('pinch: release snaps to a zoom step with camera scale 1', await pg.evaluate("() => ZOOM_STEPS.includes(scale) && cameraScale === 1"))
 
+TILE_OPEN = "([w, h]) => new Promise(r => { const d = currentProjectSaveData('t'); d.gridW = w; d.gridH = h; d.frames.forEach(f => f.layers.forEach(l => l.dataURL = (() => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.toDataURL(); })())); openProjectFromSaveData(d, {}, () => r()); })"
+TILE_HASH = "() => { const u = activeLayer().toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; }"
+TILE_EL_MATCHES = "() => { const l = activeLayer(), d = l.el.getContext('2d').getImageData(0, 0, gridW, gridH).data, r = l.toRGBA(); for (let i = 3; i < d.length; i += 4) if (Math.abs(d[i] - r[i]) > 1) return false; return true; }"
+
+async def open_tiles(pg, w, h):
+    await pg.evaluate(TILE_OPEN, [w, h]); await pg.wait_for_timeout(500)
+
+async def test_tiles_undo_across_edges(pg):
+    await open_tiles(pg, 600, 520)
+    r = await pg.evaluate("() => { selectedColor = '#FF0000'; const s = beginEdit(); for (let x = 250; x < 262; x++) plot(x, 255); for (let y = 250; y < 262; y++) plot(256, y); plot(599, 519); commitEdit(s); return [activeLayer().tiles.size, undoStack.length, undoStack[0].tiles.length]; }")
+    check('tiles: a stroke over a tile corner touches only those tiles', r == [4, 1, 4], r)
+    await pg.evaluate("() => undo()")
+    check('tiles: undo empties every tile', await pg.evaluate("() => activeLayer().tiles.size") == 0)
+    check('tiles: undo repaints', await pg.evaluate(TILE_EL_MATCHES))
+    await pg.evaluate("() => redo()")
+    check('tiles: redo restores', [await px(pg, 255, 255), await px(pg, 256, 261), await px(pg, 599, 519)] == ['#FF0000'] * 3)
+    check('tiles: redo repaints', await pg.evaluate(TILE_EL_MATCHES))
+
+async def test_tiles_random_undo(pg):
+    await open_tiles(pg, 400, 300)
+    r = await pg.evaluate("""() => {
+        let seed = 7; const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+        const hash = () => { const u = activeLayer().toU32(); let h = 0; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h; };
+        const l = activeLayer(), hs = [hash()];
+        for (let n = 0; n < 40; n++) {
+            const s = beginEdit(), kind = rnd(6);
+            if (kind === 0) l.flipHorizontal(); else if (kind === 1) l.flipVertical(); else if (kind === 2 && n % 4 === 0) l.clear();
+            bulkPixelWrite(() => { for (let i = 0; i < 300; i++) l.plot(rnd(400), rnd(300), rnd(4) ? 'rgba(' + rnd(256) + ',' + rnd(256) + ',9,0.' + (1 + rnd(9)) + ')' : null); });
+            const before = undoStack.length; commitEdit(s); if (undoStack.length > before) hs.push(hash());
+        }
+        const n = undoStack.length;
+        for (let pass = 0; pass < 2; pass++) {
+            for (let i = n - 1; i >= 0; i--) { undo(); if (hash() !== hs[i]) return 'undo ' + i; }
+            for (let i = 1; i <= n; i++) { redo(); if (hash() !== hs[i]) return 'redo ' + i; }
+        }
+        const sum = undoStack.reduce((a, e) => a + e.__historyBytes, 0);
+        return sum === historyMemoryBytes ? 'ok' : 'bytes ' + sum + ' vs ' + historyMemoryBytes;
+    }""")
+    check('tiles: 40 random edits undo and redo exactly, twice, and the byte count stays right', r == 'ok', r)
+    check('tiles: canvas matches the data afterwards', await pg.evaluate(TILE_EL_MATCHES))
+
+async def test_tiles_alpha_survives_save(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, 'rgba(255,0,0,0.5020)'); l.plot(4, 4, '#00FF00');
+        openProjectFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('t'))), {}, () => res([activeLayer().pixelData[3][3], activeLayer().pixelData[4][4], activeLayer().pixelData[5][5]])); })""")
+    check('tiles: half-transparent pixels survive save and reopen', r == ['rgba(255,0,0,0.5020)', '#00FF00', None], r)
+
+async def test_tiles_large_canvas_and_old_saves(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); d.gridW = 1300; d.gridH = 1100;
+        const c = document.createElement('canvas'); c.width = 1300; c.height = 1100; const x = c.getContext('2d'); x.fillStyle = '#123456'; x.fillRect(1200, 1000, 50, 50);
+        d.frames[0].layers = [{ ...d.frames[0].layers[0], type: 'image', blendMode: 'multiply', dataURL: c.toDataURL() }];
+        openProjectFromSaveData(d, {}, () => { addPixelLayer(); res([layers.map(l => l.type), layers[0].pixelData[1210][1010], layers[0].blendMode, layers[0].tiles.size, currentProjectSaveData('t').frames[0].layers[0].type]); }); })""")
+    check('tiles: an old photo-layer save opens as a normal layer', r[0] == ['pixel', 'pixel'] and r[1] == '#123456' and r[2] == 'multiply' and r[4] == 'pixel', r)
+    check('tiles: only painted tiles take memory', r[3] <= 2, r)
+
+async def test_tiles_masked_layer_saves_unmasked(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, '#FF0000'); addHookedLayer('mask');
+        const m = activeLayer(); const s = beginEdit(); m.plot(3, 3, '#000000'); commitEdit(s); refreshHookedComposites();
+        const shown = l.el.getContext('2d').getImageData(3, 3, 1, 1).data[3];
+        openProjectFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('t'))), {}, () => res([m.type, shown, layers[0].pixelData[3][3]])); })""")
+    check('tiles: saving a masked layer keeps the hidden pixels', r == ['mask', 0, '#FF0000'], r)
+
+async def test_tiles_wand(pg):
+    r = await pg.evaluate("""() => { const l = activeLayer(); for (let x = 2; x < 8; x++) l.plot(x, 2, '#FF0000'); l.plot(5, 2, 'rgba(255,0,0,0.5020)'); l.plot(20, 20, '#FF0000'); l.plot(8, 2, '#F00000');
+        const run = (f, t, g) => { wandFuzzy = f; wandTolerance = t; wandGlobal = g; pixelSelectionMode = 'replace'; performWandSelection(2, 2); return wandSelectionCount; };
+        return [run(false, 0, false), run(false, 0, true), run(true, 10, true), run(true, 60, false)]; }""")
+    check('tiles: wand exact/global/tolerance, with part-transparent pixels', r == [3, 6, 7, 7], r)
+
+async def test_tiles_resize_undo(pg):
+    await open_tiles(pg, 300, 300)
+    await pg.evaluate("() => { selectedColor = '#0000FF'; const s = beginEdit(); plot(0, 0); plot(299, 299); plot(150, 150); commitEdit(s); }")
+    h = await pg.evaluate(TILE_HASH)
+    await pg.evaluate("() => applyCanvasResizeOffset(700, 500, 130, -100)")
+    check('tiles: resize moves pixels across tiles and crops', [await px(pg, 280, 50), await px(pg, 429, 199), await pg.evaluate("() => { let n = 0; activeLayer().eachCell(() => n++); return n; }")] == ['#0000FF', '#0000FF', 2])
+    await pg.evaluate("() => undo()")
+    check('tiles: resize undo is exact', await pg.evaluate(TILE_HASH) == h)
+    await pg.evaluate("() => undo()")
+    check('tiles: the stroke before the resize still undoes', await pg.evaluate("() => activeLayer().tiles.size") == 0)
+
 async def test_boot_and_canvas(pg):
     check('boot: 32x32 pixel canvas created', await pg.evaluate("() => gridW === 32 && gridH === 32 && activeLayer().type === 'pixel'"))
 
@@ -505,7 +587,7 @@ async def second_device(pg, gh):
     p2 = await ctx.new_page()
     errs = []
     p2.on('pageerror', lambda e: errs.append(str(e)))
-    await p2.goto(BASE_URL + 'Pixel_Art_App.html'); await p2.wait_for_timeout(1000)
+    await p2.goto(BASE_URL + APP_FILE); await p2.wait_for_timeout(1000)
     return ctx, p2, errs
 
 STORED_PIXEL = """async ([id, x, y]) => { const d = await getProjectDataP(id); const img = new Image(); img.src = d.frames[0].layers[0].dataURL; await img.decode(); const c = document.createElement('canvas'); c.width = d.gridW; c.height = d.gridH; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return Array.from(g.getImageData(x, y, 1, 1).data).slice(0, 3).join(','); }"""
@@ -668,10 +750,10 @@ async def test_cloud_share_links(pg):
         check('share: recipient gets their own copy with the pixels', await px(p2, 3, 4) == '#00FF00' and await p2.evaluate("() => currentProjectId === null && currentProjectName === 'Green dot' && !location.hash"))
         await p2.evaluate("() => goToMainMenu()"); await p2.wait_for_timeout(500)
         check('share: the copy joins the recipient gallery', await p2.evaluate("() => projectStore.length === 1 && projectStore[0].name === 'Green dot'"))
-        await p2.goto(BASE_URL + 'Pixel_Art_App.html#p=AAAA'); await p2.wait_for_timeout(900)
+        await p2.goto(BASE_URL + APP_FILE + '#p=AAAA'); await p2.wait_for_timeout(900)
         check('share: a broken or cut-off link shows an in-page message', 'cut off' in (await p2.locator('#cloud-box .cloud-err').inner_text()))
         bad = '#p=' + await p2.evaluate("async () => shareCompress(JSON.stringify({version: 7, gridW: 2, gridH: 2, frames: [{layers: [{type: 'pixel', dataURL: 'https://example.com/x.png'}]}]}))")
-        await p2.goto(BASE_URL + 'Pixel_Art_App.html' + bad); await p2.wait_for_timeout(900)
+        await p2.goto(BASE_URL + APP_FILE + bad); await p2.wait_for_timeout(900)
         check('share: links whose images point at other websites are refused', await p2.locator('#cloud-box .cloud-err').count() == 1 and await p2.locator('#cloud-box button', has_text='OPEN MY COPY').count() == 0)
         await cloud_connect_ui(pg); await cloud_wait_idle(pg)
         await pg.evaluate("(id) => openShareSheet(id)", pid)
@@ -1260,7 +1342,7 @@ async def test_gallery_thumbnail_privacy(pg):
 
 # ---------------------------------------------------------------- new canvas (V2_1)
 async def open_new_canvas_sheet(pg):
-    await pg.goto(BASE_URL + 'Pixel_Art_App.html'); await pg.wait_for_timeout(1200)
+    await pg.goto(BASE_URL + APP_FILE); await pg.wait_for_timeout(1200)
     await pg.get_by_text('NEW CANVAS').click(); await pg.wait_for_timeout(500)
 
 async def test_new_canvas_size_on_screen(pg):
@@ -1878,12 +1960,12 @@ async def test_transform_selection_and_kinds(pg):
     g = await pg.evaluate(LAYER_GRID)
     check('xf: bicubic rotate/scale makes smooth edges (partial alpha), valid colours', any(v.startswith('rgba(') for v in g.values()) and all(v.startswith('#') or v.startswith('rgba(') for v in g.values()) and 'NaN' not in ''.join(g.values()), list(g.values())[:3])
     await pg.evaluate("() => undo()")
-    # image layer
-    ok = await pg.evaluate("""() => { const l = new ImageLayer('img', gridW, gridH); addLayer(l); reindexDom(); setActiveLayer(layers.length - 1);
-        const d = l.imageData.data; const i = (3 * gridW + 3) * 4; d[i] = 200; d[i + 3] = 255; l.redrawFromData();
-        xfPrefs.interp = 'nearest'; xfOpen(); XF.st.cx += 2; xfDone();
-        const j = (3 * gridW + 5) * 4; return [l.imageData.data[i + 3], l.imageData.data[j], l.imageData.data[j + 3], undoStack[undoStack.length - 1].kind]; }""")
-    check('xf: image layers transform too', ok == [0, 200, 255, 'image'], ok)
+    if not TILED:
+        ok = await pg.evaluate("""() => { const l = new ImageLayer('img', gridW, gridH); addLayer(l); reindexDom(); setActiveLayer(layers.length - 1);
+            const d = l.imageData.data; const i = (3 * gridW + 3) * 4; d[i] = 200; d[i + 3] = 255; l.redrawFromData();
+            xfPrefs.interp = 'nearest'; xfOpen(); XF.st.cx += 2; xfDone();
+            const j = (3 * gridW + 5) * 4; return [l.imageData.data[i + 3], l.imageData.data[j], l.imageData.data[j + 3], undoStack[undoStack.length - 1].kind]; }""")
+        check('xf: image layers transform too', ok == [0, 200, 255, 'image'], ok)
     # reference: lossless params
     import base64
     png = base64.b64decode(await pg.evaluate(REF_PNG))
@@ -1970,7 +2052,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if TILED or g != 'tiles' for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:
