@@ -23,7 +23,9 @@ Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open a
 3. **Old canvases out:** remove the per-layer full-size canvases, the raster gate and the size guards — *done in V2_9_3*: pixel, mask and clip layer canvases shrink to 1×1 while the stage draws (full size again only if it falls back); thumbnails come from the tiles' smaller copies; export, flatten, eyedropper and masks read the tiles; the raster gate (Debug slider, force-enable button, greyed tools) is gone. The 2000 px cap is phase 4
 4. **Big-canvas paths:** save, export (strip PNG from the beta), bucket fill, thumbnails; raise the size cap towards 11000
    - *4a, done in V2_9_4*: one `MAX_CANVAS_SIDE` limit (New Canvas, resize sheet and screen, image import, opening saves), raised from 2000 to 4096 — the largest canvas iOS Safari will make, so every path that still builds a full-size canvas keeps working
-   - *4b, next*: tiled saves, GPU export / gallery thumbnail / eyedropper, tile-aware bucket fill, flip and selections; then raise `MAX_CANVAS_SIDE` towards 11000
+   - *4b step 1, done in V2_9_5*: export, thumbnails and the eyedropper draw any region at any scale straight from the tiles (`flattenTreeRegion`, same Canvas2D blending as before); above 4096×4096 PNG export is written in 256-row strips (CompressionStream, stored-deflate fallback) and saves store only painted 256 px tiles; flip works tile by tile. A static test counts whole-picture canvases/arrays (`FULL_SIZE_BUDGET`, only goes down)
+   - *4b step 2, next*: bucket fill and selections (wand, lasso, overlays) tile-aware
+   - *4b step 3*: vector layers and the transform screen; spritesheet export in strips; then raise `MAX_CANVAS_SIDE` to 11000
 5. **Beta-only features:** 3D layer (incl. map colours), memory probe, `.pxtiles`
 6. **Finish:** both test suites pass, bump `BUILD_VERSION`, `pixel_beta.html` becomes `Pixel_Art_App.html`, `beta/` retired
 

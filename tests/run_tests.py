@@ -69,7 +69,7 @@ GROUPS = {
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
               ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
     'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (4096): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, gallery thumbnail, stage zoomed out. pixel_beta.html only.',
-                   ['test_big_canvas_4096']),
+                   ['test_big_canvas_4096', 'test_big_paths_match']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -105,6 +105,10 @@ SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, histor
 # getElementById targets that are looked up but intentionally missing
 # (optional elements, guarded with `if (el)`). V1_47 docs list 9.
 KNOWN_MISSING_IDS_MAX = 9
+# Engine move: every place that builds a canvas or array the size of the whole
+# picture fails on iPhone above 4096 px. The budget only goes down.
+FULL_SIZE_BUDGET = 58
+FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,]\s*[\w.]*\.?height\s*=\s*(gridH|gH|H|this\.gridH|h)\b)|(new (Uint8Array|Uint8ClampedArray|Uint32Array|Float32Array|Int32Array)\(\s*(N|W\s*\*\s*H|gridW\s*\*\s*gridH|W\*H|gW\s*\*\s*gH)\s*(\*\s*4)?\s*\))|createImageData\(\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\s*\)|getImageData\(0,\s*0,\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\)|\.toU32\(\)|\.toRGBA\(\)")
 
 def static_checks():
     html = open(APP, encoding='utf-8').read()
@@ -126,6 +130,9 @@ def static_checks():
     created = set(re.findall(r"\.id\s*=\s*'([^']+)'", html))
     missing = sorted(looked_up - set(ids) - created)
     check(f'static: unresolved getElementById targets <= {KNOWN_MISSING_IDS_MAX}', len(missing) <= KNOWN_MISSING_IDS_MAX, missing)
+    if 'function makeStage' in html:
+        hits = [html.count('\n', 0, m.start()) + 1 for m in FULL_SIZE_PATTERN.finditer(html)]
+        check(f'static: whole-picture canvases/arrays <= {FULL_SIZE_BUDGET} (lower the budget as they are removed; never raise it)', len(hits) <= FULL_SIZE_BUDGET, [len(hits), hits])
     check('static: declares <meta charset="utf-8"> (emoji/symbols break without it)', re.search(r'<meta charset="utf-8">', html[:400], re.I))
     m = re.search(r"const BUILD_VERSION = '([^']+)'", html)
     check('static: BUILD_VERSION present', bool(m), '')
@@ -589,6 +596,41 @@ async def test_stage_undo_and_zoom_out(pg):
     check('stage: zoomed out on a big canvas uses a smaller copy (mip level)', info['on'] and info['level'] >= 1, info)
     c = await screen_px(pg, [await grid_screen(pg, 1000, 1000), await grid_screen(pg, 1900, 1900)])
     check('stage: zoomed-out copy shows the content', all(near_rgb(x, [255, 0, 0], 10) for x in c), c)
+
+async def test_big_paths_match(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { __l2.blendMode = 'overlay'; __l2.applyVisualState(); setActiveLayer(layers.indexOf(__l1)); addClipLayer(); const c = activeLayer();
+        bulkPixelWrite(() => { for (let y = 8; y < 24; y++) for (let x = 0; x < 32; x++) c.setU32(x, y, packRGBA(255, 0, 200, x < 16 ? 255 : 100)); }); c.redrawFromData(); c.opacity = 0.7;
+        setActiveLayer(layers.indexOf(__l2)); createGroupFromSelected(); const g = frames[activeFrameIndex].layerTree.find(n => n.kind === 'group'); g.blendMode = 'multiply'; g.opacity = 0.8; applyGroupBlendMode(g);
+        setBackgroundColor('#336699'); }""")
+    r = await pg.evaluate("""async () => {
+        const ref = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor).getContext('2d').getImageData(0, 0, gridW, gridH).data;
+        const blob = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, false);
+        const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let worst = 0; for (let i = 0; i < d.length; i++) worst = Math.max(worst, Math.abs(d[i] - ref[i]));
+        return [img.width, img.height, worst]; }""")
+    check('big paths: the strip PNG export matches the normal export (blend modes, clip, group, background)', r[:2] == [32, 32] and r[2] <= 1, r)
+    r = await pg.evaluate("""async () => {
+        const blob = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, null, false);
+        const saved = window.CompressionStream; window.CompressionStream = undefined;
+        let blob2; try { blob2 = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, null, false); } finally { window.CompressionStream = saved; }
+        const read = async b => { const img = new Image(); img.src = URL.createObjectURL(b); await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+        const a = await read(blob), b = await read(blob2); let same = a.length === b.length; for (let i = 0; same && i < a.length; i++) same = a[i] === b[i];
+        return [same, blob2.size > blob.size]; }""")
+    check('big paths: PNG export also works without CompressionStream (older iOS)', r == [True, True], r)
+    r = await pg.evaluate("""() => new Promise(res => { const hash = l => { const u = l.toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; };
+        const plain = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); bigPathMinArea = 0;
+        const d = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); bigPathMinArea = CANVAS_AREA_LIMIT;
+        const tiled = d.frames[0].layers.filter(l => l.type !== 'vector').every(l => Array.isArray(l.tiles) && !l.dataURL);
+        openProjectFromSaveData(plain, {}, () => { const before = layers.filter(isPixelLike).map(hash);
+            openProjectFromSaveData(d, {}, () => res([tiled, saveDataLooksValid(d), JSON.stringify(layers.filter(isPixelLike).map(hash)) === JSON.stringify(before), layers.map(l => l.type).join(','), layers.some(l => l.type === 'clip' && l.hookedTo === layers[layers.indexOf(l) - 1].id)])); }); })""")
+    check('big paths: tiled save stores only tiles and reopens the same pixels as a normal save, clip still hooked', r[0] and r[1] and r[2] and r[4], r)
+    r = await pg.evaluate("""() => new Promise(res => { const d = currentProjectSaveData('t'); d.gridW = 1000; d.gridH = 700; d.frames.forEach(f => f.layers.forEach(l => { const c = document.createElement('canvas'); c.width = 1000; c.height = 700; const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 500, 700); l.dataURL = c.toDataURL(); }));
+        openProjectFromSaveData(d, {}, () => { const url = generateThumbnailDataURL(frames, gridW, gridH, null); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+            res([img.width, Array.from(g.getImageData(100, 200, 1, 1).data), Array.from(g.getImageData(300, 200, 1, 1).data)]); }; img.src = url; }); })""")
+    check('big paths: gallery thumbnail of a canvas bigger than the thumbnail is drawn from the tiles', r[0] == 400 and r[1][0] > 200 and r[1][3] == 255 and r[2][3] < 255, r)
 
 async def test_big_canvas_4096(pg):
     check('big: the size limit is 4096', await pg.evaluate("() => MAX_CANVAS_SIDE === 4096 && document.getElementById('resize-new-w').max === '4096'"))

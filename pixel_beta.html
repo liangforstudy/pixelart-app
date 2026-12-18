@@ -1811,7 +1811,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_4';
+const BUILD_VERSION = 'V2_9_5';
 
 const MAX_CANVAS_SIDE = 4096;
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
@@ -4178,14 +4178,14 @@ function stageAllPixelLayers() {
 }
 function pixelLayerPreview(layer, maxSide) {
     const i = layers.indexOf(layer), above = i >= 0 ? layers[i + 1] : null;
-    if (layer.type === 'pixel' && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === layer.id && above.visible) return compositeMaskOrClip(layer, above);
-    const mp = stageSyncLayer(layer);
-    const L = Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(Math.max(layer.gridW, layer.gridH) / Math.max(1, maxSide)))));
-    if (L > 0) stageFlushMips(mp, L, Infinity);
-    const f = 1 << L, c = document.createElement('canvas');
-    c.width = Math.max(1, Math.ceil(layer.gridW / f)); c.height = Math.max(1, Math.ceil(layer.gridH / f));
+    const eff = layer.type === 'pixel' && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === layer.id && above.visible ? above : null;
+    const k = Math.min(1, Math.max(1, maxSide) / Math.max(layer.gridW, layer.gridH));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(layer.gridW * k)); c.height = Math.max(1, Math.ceil(layer.gridH * k));
     const g = c.getContext('2d');
-    for (const [k, t] of mp.levels[L].map) g.putImageData(new ImageData(new Uint8ClampedArray(stageTilePixels(t, stageScratch)), TILE_SIZE, TILE_SIZE), tileKeyX(k) * TILE_SIZE, tileKeyY(k) * TILE_SIZE);
+    g.imageSmoothingEnabled = false;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    regionDrawPixelLayer(g, layer, eff, 0, 0, layer.gridW, layer.gridH, k);
     return c;
 }
 function stageKick() {
@@ -4817,6 +4817,193 @@ function stageRender(st) {
     if (more.v) st.kick();
 }
 
+const regionScratchA = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
+const regionScratchB = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
+const regionScratchC = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
+function regionTileImage(t) { return new ImageData(new Uint8ClampedArray(stageTilePixels(t, stageScratch)), TILE_SIZE, TILE_SIZE); }
+function regionHookedTile(t, ft, eff) {
+    const a = regionScratchA.getContext('2d'), r = regionScratchC.getContext('2d');
+    a.globalCompositeOperation = 'source-over'; a.globalAlpha = 1;
+    a.putImageData(regionTileImage(t), 0, 0);
+    r.globalCompositeOperation = 'copy'; r.globalAlpha = 1; r.drawImage(regionScratchA, 0, 0); r.globalCompositeOperation = 'source-over';
+    if (eff.type === 'clip') {
+        if (!ft) return regionScratchC;
+        const b = regionScratchB.getContext('2d');
+        b.putImageData(regionTileImage(ft), 0, 0);
+        a.globalCompositeOperation = 'source-in'; a.globalAlpha = eff.opacity; a.drawImage(regionScratchB, 0, 0);
+        a.globalCompositeOperation = 'source-over'; a.globalAlpha = 1;
+        r.drawImage(regionScratchA, 0, 0);
+        return regionScratchC;
+    }
+    const src = ft ? stageTilePixels(ft, stageScratch2) : null, img = new ImageData(TILE_SIZE, TILE_SIZE), md = img.data;
+    for (let i = 0; i < md.length; i += 4) {
+        const al = src ? src[i + 3] / 255 : 0;
+        const lum = al ? Math.round((0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) * al + 255 * (1 - al)) : 255;
+        md[i + 3] = Math.round(lum * eff.opacity);
+    }
+    const b = regionScratchB.getContext('2d');
+    b.putImageData(img, 0, 0);
+    r.globalCompositeOperation = 'destination-in'; r.drawImage(regionScratchB, 0, 0); r.globalCompositeOperation = 'source-over';
+    return regionScratchC;
+}
+function regionDrawPixelLayer(octx, l, eff, rx, ry, rw, rh, k) {
+    const mp = stageSyncLayer(l), ep = eff ? stageSyncLayer(eff) : null;
+    const L = k >= 1 ? 0 : Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(1 / k))));
+    if (L > 0) { stageFlushMips(mp, L, Infinity); if (ep) stageFlushMips(ep, L, Infinity); }
+    const S = TILE_SIZE << L, lv = mp.levels[L], elv = ep ? ep.levels[L] : null;
+    const tx0 = Math.max(0, Math.floor(rx / S)), ty0 = Math.max(0, Math.floor(ry / S));
+    const tx1 = Math.min(lv.tw - 1, Math.floor((rx + rw - 1) / S)), ty1 = Math.min(lv.th - 1, Math.floor((ry + rh - 1) / S));
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        const kk = tileKey(tx, ty), t = lv.map.get(kk);
+        if (!t) continue;
+        let cv;
+        if (eff) cv = regionHookedTile(t, elv.map.get(kk), eff);
+        else { regionScratchA.getContext('2d').putImageData(regionTileImage(t), 0, 0); cv = regionScratchA; }
+        octx.drawImage(cv, tx * S, ty * S, S, S);
+    }
+}
+function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs, thumb, gW, gH) {
+    gW = gW || gridW; gH = gH || gridH;
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.ceil(rw * k)); out.height = Math.max(1, Math.ceil(rh * k));
+    const octx = out.getContext('2d');
+    if (smoothing === false) octx.imageSmoothingEnabled = false;
+    const T = () => octx.setTransform(k, 0, 0, k, -rx * k, -ry * k);
+    T();
+    if (bg) { octx.fillStyle = bg; octx.fillRect(0, 0, gW, gH); }
+    for (let i = 0; i < (nodes || []).length; i++) {
+        const node = nodes[i];
+        if (!node) continue;
+        if (node.kind === 'group') {
+            const opacity = node.opacity * (thumb && typeof node.thumbOpacity === 'number' ? node.thumbOpacity : 1);
+            if (!node.visible || opacity <= 0) continue;
+            const nested = flattenTreeRegion(node.children, rx, ry, rw, rh, k, smoothing, undefined, includeRefs, thumb, gW, gH);
+            octx.setTransform(1, 0, 0, 1, 0, 0);
+            octx.globalAlpha = opacity;
+            octx.globalCompositeOperation = node.blendMode || 'source-over';
+            octx.drawImage(nested, 0, 0);
+            T();
+            continue;
+        }
+        if (node.kind !== 'layer' || !node.layer) continue;
+        const l = node.layer;
+        if (l.type === 'mask' || l.type === 'clip') continue;
+        const opacity = l.opacity * (thumb && typeof l.thumbOpacity === 'number' ? l.thumbOpacity : 1);
+        if (!l.visible || opacity <= 0) continue;
+        octx.globalAlpha = opacity;
+        octx.globalCompositeOperation = l.blendMode || 'source-over';
+        if (l.type === 'reference' && includeRefs) { l.drawInto(octx, smoothing); continue; }
+        if (l.type !== 'pixel' && l.type !== 'vector') continue;
+        const next = nodes[i + 1];
+        const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
+        if (l.type === 'vector' && debugUnrestrictedVector) { octx.drawImage(l.el, 0, 0, gW, gH); continue; }
+        const hooked = aboveLayer && aboveLayer.visible && (aboveLayer.type === 'mask' || aboveLayer.type === 'clip') && aboveLayer.hookedTo === l.id ? aboveLayer : null;
+        const overridden = xfPreviewOverride && (xfPreviewOverride.layer === l || (hooked && xfPreviewOverride.layer === hooked));
+        if (l.type === 'pixel' && !overridden) { regionDrawPixelLayer(octx, l, hooked, rx, ry, rw, rh, k); continue; }
+        if (hooked) {
+            try { octx.drawImage(compositeMaskOrClip(l, hooked), 0, 0); } catch (e) { octx.drawImage(xfSourceFor(l), 0, 0); }
+        } else {
+            octx.drawImage(xfSourceFor(l), 0, 0);
+        }
+    }
+    octx.setTransform(1, 0, 0, 1, 0, 0);
+    octx.globalAlpha = 1;
+    octx.globalCompositeOperation = 'source-over';
+    return out;
+}
+const CANVAS_AREA_LIMIT = 4096 * 4096;
+var bigPathMinArea = CANVAS_AREA_LIMIT;
+function needsBigPath(w, h) { return (w || gridW) * (h || gridH) > bigPathMinArea; }
+const PNG_CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function pngCrc(parts) { let c = 0xffffffff; for (const p of parts) for (let i = 0; i < p.length; i++) c = PNG_CRC[(c ^ p[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+function pngChunk(type, data) {
+    const head = new Uint8Array(8), tail = new Uint8Array(4), tb = new TextEncoder().encode(type);
+    new DataView(head.buffer).setUint32(0, data.length); head.set(tb, 4);
+    new DataView(tail.buffer).setUint32(0, pngCrc([tb, data]));
+    return [head, data, tail];
+}
+function pngAdler(a, data) { let s1 = a & 0xffff, s2 = a >>> 16; for (let i = 0; i < data.length;) { const n = Math.min(3800, data.length - i); for (let j = 0; j < n; j++, i++) { s1 += data[i]; s2 += s1; } s1 %= 65521; s2 %= 65521; } return ((s2 << 16) | s1) >>> 0; }
+async function encodePngStrips(w, h, getRows, onProgress) {
+    const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer);
+    dv.setUint32(0, w); dv.setUint32(4, h); ihdr[8] = 8; ihdr[9] = 6;
+    const parts = [sig, ...pngChunk('IHDR', ihdr)];
+    const rowLen = w * 4 + 1;
+    if (typeof CompressionStream === 'function') {
+        const cs = new CompressionStream('deflate'), writer = cs.writable.getWriter(), reader = cs.readable.getReader(), outChunks = [];
+        const pump = (async () => { for (;;) { const r = await reader.read(); if (r.done) break; outChunks.push(r.value); } })();
+        for (let y = 0; y < h;) {
+            const rows = getRows(y), n = rows.length / (w * 4), buf = new Uint8Array(n * rowLen);
+            for (let r = 0; r < n; r++) buf.set(rows.subarray(r * w * 4, (r + 1) * w * 4), r * rowLen + 1);
+            await writer.write(buf); y += n;
+            if (onProgress) onProgress(y / h);
+        }
+        await writer.close(); await pump;
+        let total = 0; outChunks.forEach(c => total += c.length);
+        const z = new Uint8Array(total); let o = 0; outChunks.forEach(c => { z.set(c, o); o += c.length; });
+        parts.push(...pngChunk('IDAT', z));
+    } else {
+        let adler = 1;
+        const blocks = [new Uint8Array([0x78, 0x01])];
+        for (let y = 0; y < h;) {
+            const rows = getRows(y), n = rows.length / (w * 4), buf = new Uint8Array(n * rowLen);
+            for (let r = 0; r < n; r++) buf.set(rows.subarray(r * w * 4, (r + 1) * w * 4), r * rowLen + 1);
+            adler = pngAdler(adler, buf);
+            for (let o = 0; o < buf.length; o += 65535) {
+                const len = Math.min(65535, buf.length - o), last = y + n >= h && o + len >= buf.length;
+                const hd = new Uint8Array(5); hd[0] = last ? 1 : 0; hd[1] = len & 255; hd[2] = len >> 8; hd[3] = ~len & 255; hd[4] = (~len >> 8) & 255;
+                blocks.push(hd, buf.subarray(o, o + len));
+            }
+            y += n;
+            if (onProgress) onProgress(y / h);
+        }
+        const ad = new Uint8Array(4); new DataView(ad.buffer).setUint32(0, adler); blocks.push(ad);
+        let total = 0; blocks.forEach(b => total += b.length);
+        const z = new Uint8Array(total); let o = 0; blocks.forEach(b => { z.set(b, o); o += b.length; });
+        parts.push(...pngChunk('IDAT', z));
+    }
+    parts.push(...pngChunk('IEND', new Uint8Array(0)));
+    return new Blob(parts, { type: 'image/png' });
+}
+async function exportTreePngBlob(tree, w, h, bg, includeRefs) {
+    const STRIP = TILE_SIZE;
+    return encodePngStrips(w, h, y => {
+        const n = Math.min(STRIP, h - y);
+        const c = flattenTreeRegion(tree, 0, y, w, n, 1, false, bg, includeRefs, false, w, h);
+        return new Uint8Array(c.getContext('2d').getImageData(0, 0, w, n).data.buffer);
+    });
+}
+function treeThumbnailCanvas(tree, gW, gH, bg, size) {
+    const k = size / Math.max(gW, gH);
+    return flattenTreeRegion(tree, 0, 0, gW, gH, k, false, bg, true, true, gW, gH);
+}
+function serializePixelTiles(l) {
+    const out = [], c = regionScratchA, g = c.getContext('2d');
+    for (const [k, t] of l.tiles) {
+        g.putImageData(t.img, 0, 0);
+        out.push([tileKeyX(k), tileKeyY(k), c.toDataURL()]);
+    }
+    return out;
+}
+function loadPixelTiles(l, tiles, done) {
+    let left = tiles.length;
+    if (!left) { done(); return; }
+    const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    tiles.forEach(([tx, ty, url]) => {
+        const img = new Image();
+        img.onload = () => {
+            g.clearRect(0, 0, TILE_SIZE, TILE_SIZE); g.drawImage(img, 0, 0);
+            const d = new Uint32Array(g.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data.buffer);
+            const ox = tx * TILE_SIZE, oy = ty * TILE_SIZE;
+            for (let y = 0, i = 0; y < TILE_SIZE; y++) for (let x = 0; x < TILE_SIZE; x++, i++) if (d[i] >>> 24) l.setU32(ox + x, oy + y, d[i]);
+            if (--left === 0) { l.redrawFromData(); done(); }
+        };
+        img.onerror = () => { if (--left === 0) { l.redrawFromData(); done(); } };
+        img.src = url;
+    });
+}
+
 /* ============================================================
    DOCUMENT STATE -> RENDERER INVALIDATION -> RENDER
    V12 centralizes the final presentation step after document state changes.
@@ -5060,18 +5247,22 @@ class PixelLayer extends Layer {
         this.redrawFromData();
     }
     resizeToCanvas(newW, newH) { this.resizeAnchored(newW, newH, 0, 0); }
-    flipHorizontal() {
-        const src = this.toU32(), W = this.gridW;
-        for (let y = 0; y < this.gridH; y++) src.subarray(y * W, (y + 1) * W).reverse();
-        this.fromU32(src);
+    flipTiles(h) {
+        const old = this.snapshotTiles(), W = this.gridW, H = this.gridH;
+        for (const k of [...this.tiles.keys()]) this.dropTile(k);
+        for (const [k, px] of old) {
+            const ox = tileKeyX(k) * TILE_SIZE, oy = tileKeyY(k) * TILE_SIZE;
+            for (let i = 0; i < TILE_CELLS; i++) {
+                const v = px[i];
+                if (!v) continue;
+                const x = ox + (i & TILE_MASK), y = oy + (i >> TILE_SHIFT);
+                if (h) this.setU32(W - 1 - x, y, v); else this.setU32(x, H - 1 - y, v);
+            }
+        }
         this.redrawFromData();
     }
-    flipVertical() {
-        const src = this.toU32(), out = new Uint32Array(src.length), W = this.gridW, H = this.gridH;
-        for (let y = 0; y < H; y++) out.set(src.subarray(y * W, (y + 1) * W), (H - 1 - y) * W);
-        this.fromU32(out);
-        this.redrawFromData();
-    }
+    flipHorizontal() { this.flipTiles(true); }
+    flipVertical() { this.flipTiles(false); }
     layoutCSS() {
         this.el.style.width = (this.gridW * scale) + 'px';
         this.el.style.height = (this.gridH * scale) + 'px';
@@ -10827,63 +11018,7 @@ function updateUI() {
 // thumb: gallery card thumbnail -- also multiplies each layer/group's
 // thumbOpacity (thumbnail privacy; the project itself is unchanged).
 function flattenTreeToCanvas(nodes, gW, gH, smoothing, bg, includeRefs, thumb) {
-    const out = document.createElement('canvas');
-    out.width = gW; out.height = gH;
-    const octx = out.getContext('2d');
-    if (smoothing === false) octx.imageSmoothingEnabled = false;
-    // Background fill (export paths only; nested group calls never pass it).
-    if (bg) { octx.fillStyle = bg; octx.fillRect(0, 0, gW, gH); }
-    // Walks a node array (a group's children, or the top-level layerTree)
-    // left-to-right (bottom-to-top in stacking order, matching the
-    // existing flat-array convention every other render path already
-    // uses), carrying down accumulated visibility/opacity from ancestor
-    // groups the same way applyGroupVisualState does.
-    function walk(nodes, parentVisible, parentOpacity) {
-        if (!nodes) return;
-        for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i];
-            if (!node) continue;
-            if (node.kind === 'group') {
-                const visible = parentVisible && node.visible;
-                const opacity = parentOpacity * node.opacity * (thumb && typeof node.thumbOpacity === 'number' ? node.thumbOpacity : 1);
-                if (!visible || opacity <= 0) continue;
-                // Nested group: recurse into its own offscreen canvas first,
-                // then draw that flattened result onto the running composite
-                // at the accumulated opacity AND the group's own blendMode
-                // (Fix List item 4 -- this was previously always
-                // 'source-over' regardless of what the group/layer's actual
-                // blendMode was, which is why thumbnails/exports showed the
-                // pre-blend appearance).
-                const nested = flattenTreeToCanvas(node.children, gW, gH, smoothing, undefined, includeRefs, thumb);
-                octx.globalAlpha = opacity;
-                octx.globalCompositeOperation = node.blendMode || 'source-over';
-                octx.drawImage(nested, 0, 0);
-                continue;
-            }
-            if (node.kind !== 'layer' || !node.layer) continue;
-            const l = node.layer;
-            if (l.type === 'mask' || l.type === 'clip') continue; // composited in when we reach their hooked target below, same convention as flattenLayersToCanvas
-            const visible = parentVisible && l.visible;
-            const opacity = parentOpacity * l.opacity * (thumb && typeof l.thumbOpacity === 'number' ? l.thumbOpacity : 1);
-            if (!visible || opacity <= 0) continue;
-            octx.globalAlpha = opacity;
-            octx.globalCompositeOperation = l.blendMode || 'source-over';
-            if (l.type === 'reference' && includeRefs) { l.drawInto(octx, smoothing); continue; }
-            if (l.type !== 'pixel' && l.type !== 'vector') continue; // reference layers stay guide-only, excluded, matching flattenLayersToCanvas
-            const next = nodes[i + 1];
-            const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
-            if (l.type === 'vector' && debugUnrestrictedVector) { octx.drawImage(l.el, 0, 0, gW, gH); continue; }
-            if (aboveLayer && aboveLayer.visible && (aboveLayer.type === 'mask' || aboveLayer.type === 'clip') && aboveLayer.hookedTo === l.id) {
-                try { octx.drawImage(compositeMaskOrClip(l, aboveLayer), 0, 0); } catch(e) { octx.drawImage(xfSourceFor(l), 0, 0); }
-            } else {
-                octx.drawImage(xfSourceFor(l), 0, 0);
-            }
-        }
-    }
-    walk(nodes, true, 1);
-    octx.globalAlpha = 1;
-    octx.globalCompositeOperation = 'source-over';
-    return out;
+    return flattenTreeRegion(nodes, 0, 0, gW, gH, 1, smoothing, bg, includeRefs, thumb, gW, gH);
 }
 // Retained for the recursive nested-group case above and any other
 // existing call sites -- a group's own children array is just a `nodes`
@@ -11067,11 +11202,12 @@ function setupDrawingEvents() {
                 // empty pixel still picks transparent (= eraser).
                 const fadedRefs = layers.filter(l => l.type === 'reference' && l.opacity < 1), keepOpacity = fadedRefs.map(l => l.opacity);
                 fadedRefs.forEach(l => { l.opacity = 1; });
+                const hs = Math.floor(eyedropSampleSize / 2), rx0 = Math.max(0, x - hs), ry0 = Math.max(0, y - hs), rx1 = Math.min(gridW - 1, x + hs), ry1 = Math.min(gridH - 1, y + hs);
                 let comp;
-                try { comp = flattenTreeToCanvas(frames[activeFrameIndex].layerTree, gridW, gridH, false, undefined, true); }
+                try { comp = flattenTreeRegion(frames[activeFrameIndex].layerTree, rx0, ry0, rx1 - rx0 + 1, ry1 - ry0 + 1, 1, false, undefined, true); }
                 finally { fadedRefs.forEach((l, i) => { l.opacity = keepOpacity[i]; }); }
-                if (eyedropSampleSize > 1) selectedColor = averageCanvasColour(comp, x, y, eyedropSampleSize);
-                else { const d = comp.getContext('2d').getImageData(x, y, 1, 1).data; selectedColor = d[3] === 0 ? null : rgbToHexBytes(d[0], d[1], d[2]); }
+                if (eyedropSampleSize > 1) selectedColor = averageCanvasColour(comp, x - rx0, y - ry0, eyedropSampleSize);
+                else { const d = comp.getContext('2d').getImageData(x - rx0, y - ry0, 1, 1).data; selectedColor = d[3] === 0 ? null : rgbToHexBytes(d[0], d[1], d[2]); }
                 if (selectedColor) createSwatch(selectedColor); else updateUI();
             }
             // Reference layers only have the dropper -- it should stay
@@ -12927,17 +13063,25 @@ function setupImportImageInput() {
 
 // Flattens the current frame to PNG and triggers a file download.
 function saveImage() {
-    const out = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor);
     const link = document.createElement('a');
     link.download = ((currentProjectName || 'pixel').trim() || 'pixel') + '.png';
+    if (needsBigPath()) {
+        showAppToast('Saving PNG\u2026');
+        exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, false).then(blob => {
+            link.href = URL.createObjectURL(blob); link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        }).catch(err => showAppToast('PNG export failed: ' + (err && err.message)));
+        return;
+    }
+    const out = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor);
     link.href = out.toDataURL();
     link.click();
 }
 
 async function copyToClipboard() {
     try {
-        const out = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor);
-        out.toBlob(async (blob) => {
+        const withBlob = fn => needsBigPath() ? exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, false).then(fn) : flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor).toBlob(fn);
+        withBlob(async (blob) => {
             const item = new ClipboardItem({ "image/png": blob });
             await navigator.clipboard.write([item]);
             const btn = document.getElementById('exportBtn');
@@ -12957,8 +13101,9 @@ function serializeLayer(l) {
     return o;
 }
 function serializeLayerCore(l) {
-    if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', dataURL: l.toCanvas().toDataURL() };
-    if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, dataURL: l.toCanvas().toDataURL(), hookedTo: l.hookedTo };
+    const px = l => needsBigPath(l.gridW, l.gridH) ? { tiles: serializePixelTiles(l) } : { dataURL: l.toCanvas().toDataURL() };
+    if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...px(l) };
+    if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), hookedTo: l.hookedTo };
     if (l.type === 'vector') return { type: 'vector', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', splines: l.splines, gradientHostFor: l.gradientHostFor || null };
     return { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
 }
@@ -13086,6 +13231,11 @@ function buildFramesFromSaveData(data, onDone) {
             slots[fi][li] = l; done(); return;
         }
         const fail = why => { failures++; console.warn('Layer "' + ld.name + '" could not be read: ' + why); slots[fi][li] = blankOf(ld); done(); };
+        if (Array.isArray(ld.tiles) && ld.type !== 'reference') {
+            const l = ld.type === 'mask' ? new MaskLayer(ld.name, w, h) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
+            loadPixelTiles(l, ld.tiles, () => { common(l, ld); slots[fi][li] = l; done(); });
+            return;
+        }
         if (!ld.dataURL) { fail('no image data'); return; }
         const img = new Image();
         img.onload = () => {
@@ -13483,8 +13633,9 @@ function generateThumbnailDataURL(framesArr, gW, gH, bg) {
         // Use frame 0 as the thumbnail source
         // Gallery card shows what you see, references included (guide-only
         // still means they never reach PNG/spritesheet exports).
-        const src = galleryFlattenLayers(ensureFrameLayerTree(framesArr[0]), gW, gH, bg, true, true);
-        drawImageFitted(ctx, src, gW, gH, 0, 0, size, size);
+        const tree = ensureFrameLayerTree(framesArr[0]);
+        const src = Math.max(gW, gH) > size ? treeThumbnailCanvas(tree, gW, gH, bg, size) : galleryFlattenLayers(tree, gW, gH, bg, true, true);
+        drawImageFitted(ctx, src, src.width, src.height, 0, 0, size, size);
         return out.toDataURL('image/png');
     } catch (e) {
         return '';
@@ -14871,6 +15022,7 @@ function saveDataLooksValid(data) {
         for (const l of fd.layers) {
             if (!l || typeof l !== 'object') return false;
             if (l.dataURL != null && !(typeof l.dataURL === 'string' && /^data:image\//.test(l.dataURL))) return false;
+            if (l.tiles != null && !(Array.isArray(l.tiles) && l.tiles.every(t => Array.isArray(t) && t.length === 3 && Number.isInteger(t[0]) && Number.isInteger(t[1]) && t[0] >= 0 && t[1] >= 0 && typeof t[2] === 'string' && /^data:image\//.test(t[2])))) return false;
         }
     }
     return true;
