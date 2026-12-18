@@ -2,15 +2,28 @@
 
 What's already built is in [done.md](done.md). This file is only what's left before the tiled engine can replace `Pixel_Art_App.html`.
 
-## 1. Put the tiled engine under the main app (next up)
+## 1. Put the tiled engine under the main app (in progress)
 In progress as `pixel_beta.html` (next to `Pixel_Art_App.html`, which stays on V2_8_20 until the move is done).
 
-The main app keeps every feature and its UI exactly as they are. Only what's underneath changes:
-- Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open as normal layers), tile undo with the 512 MB budget, part-transparent pixels kept on save and import, saving a masked layer no longer deletes the pixels it hides
-- The main app's drawing, layers, undo, rendering, import and save go through the tiled engine
-- The size guards and raster gate go away
-- Beta-only parts get added to the main app as they are: 3D layer (incl. map colours), canvas rotation, memory probe, `.pxtiles` / big PNG export
-- Beta-only UI (compact top bar, beta layers drawer, beta File sheet) is dropped in favour of the main app's UI
+The main app keeps every feature and its UI exactly as they are. Only what's underneath changes.
+
+Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open as normal layers), tile undo with the 512 MB budget, part-transparent pixels kept on save and import, saving a masked layer no longer deletes the pixels it hides.
+
+### Renderer (decided Dec 18)
+`pixel_beta.html` is the base. The beta's renderer replaces the main app's per-layer full-size DOM canvases outright: one stage canvas drawing visible tiles with mip levels, stand-in tiles while zooming, nothing drawn while idle.
+- Renderer order: WebGL2, then WebGL1, then Canvas2D
+- No canvas size limit on any of them (WebGL1 and Canvas2D may just be slower on big canvases)
+- The main app's camera (zoom steps, pinch, pan, rotation) drives the stage, so the feel stays the same
+- Overlays (grid, selection, mirror, cursor, shape preview) stay as they are, on top of the stage
+- Rotation snap stays at the main app's 3°; the beta's R key (reset rotation) is added
+
+### Phases (each one pushed and testable on iPhone)
+1. **Stage, paint layers only:** the beta's renderer under the existing UI, following the main app's camera
+2. **Compositing:** all 16 blend modes, group opacity/blend, masks and clips, reference and vector layers in their place in the stack
+3. **Old canvases out:** remove the per-layer full-size canvases, the raster gate and the size guards
+4. **Big-canvas paths:** save, export (strip PNG from the beta), bucket fill, thumbnails; raise the size cap towards 11000
+5. **Beta-only features:** 3D layer (incl. map colours), memory probe, `.pxtiles`
+6. **Finish:** both test suites pass, bump `BUILD_VERSION`, `pixel_beta.html` becomes `Pixel_Art_App.html`, `beta/` retired
 
 ## 2. Moving over (decided)
 - The beta is a separate rewritten file, so a plain `git rebase` won't merge it into `Pixel_Art_App.html`; the engine has to be ported into the main file, feature by feature
@@ -25,4 +38,4 @@ The main app keeps every feature and its UI exactly as they are. Only what's und
 - 3D: decide whether to keep OrbitControls on iPhone or replace it
 
 ## Open questions
-None. Decided: without WebGL2, the canvas limit is 4096 px a side on WebGL1 and 2000 px on Canvas2D.
+None.
