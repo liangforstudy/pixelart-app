@@ -28,6 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
 APP = os.path.join(ROOT, APP_FILE)
 TILED = 'class ImageLayer' not in open(APP, encoding='utf-8').read()
+STAGED = 'function makeStage' in open(APP, encoding='utf-8').read()
 results = []
 
 def fmt(sec):
@@ -65,6 +66,8 @@ GROUPS = {
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
     'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
               ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
+    'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
+              ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -410,6 +413,118 @@ async def test_tiles_resize_undo(pg):
 
 async def test_boot_and_canvas(pg):
     check('boot: 32x32 pixel canvas created', await pg.evaluate("() => gridW === 32 && gridH === 32 && activeLayer().type === 'pixel'"))
+
+SCREEN_PX = """async (pts) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + window.__shot;
+    await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return pts.map(([x, y]) => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)));
+}"""
+
+async def screen_px(pg, pts):
+    import base64
+    await pg.wait_for_timeout(150)
+    b = await pg.screenshot()
+    await pg.evaluate("s => { window.__shot = s; }", base64.b64encode(b).decode())
+    return await pg.evaluate(SCREEN_PX, pts)
+
+async def grid_screen(pg, gx, gy):
+    return await pg.evaluate("""([gx, gy]) => {
+        const r = container.getBoundingClientRect(), k = scale * cameraScale, a = cameraRotation * Math.PI / 180;
+        const dx = (gx + 0.5 - gridW / 2) * k, dy = (gy + 0.5 - gridH / 2) * k;
+        return [r.left + r.width / 2 + dx * Math.cos(a) - dy * Math.sin(a), r.top + r.height / 2 + dx * Math.sin(a) + dy * Math.cos(a)];
+    }""", [gx, gy])
+
+def near_rgb(a, b, tol=6):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+async def checker_rgbs(pg):
+    return await pg.evaluate("""() => { const cs = getComputedStyle(container); return ['--checker-a', '--checker-b'].map(v => { const p = parseStoredColor(cs.getPropertyValue(v).trim()); return [p.r, p.g, p.b]; }); }""")
+
+async def test_stage_draws_layers(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(3, 3); selectedColor = '#00ff00'; plot(7, 2); selectedColor = 'rgba(0,0,255,0.5)'; plot(12, 12); }")
+    info = await pg.evaluate("() => ({ name: stage && stage.name, on: stage && stage.on, hidden: getComputedStyle(activeLayer().el).visibility })")
+    check('stage: WebGL renderer is on for plain pixel layers', info['on'] and info['name'].startswith('WebGL'), info)
+    check('stage: the old layer canvas is hidden', info['hidden'] == 'hidden', info)
+    pts = [await grid_screen(pg, 3, 3), await grid_screen(pg, 7, 2), await grid_screen(pg, 20, 20), await grid_screen(pg, 12, 12)]
+    c = await screen_px(pg, pts)
+    ca, cb = await checker_rgbs(pg)
+    check('stage: red pixel drawn', near_rgb(c[0], [255, 0, 0]), c[0])
+    check('stage: green pixel drawn', near_rgb(c[1], [0, 255, 0]), c[1])
+    check('stage: empty pixel shows the checker', near_rgb(c[2], ca) or near_rgb(c[2], cb), [c[2], ca, cb])
+    check('stage: half-transparent blue blends over the checker', c[3][2] > 120 and c[3][0] < 110 and c[3][0] > 20, c[3])
+    origin = (await screen_px(pg, [await grid_screen(pg, 0, 0)]))[0]
+    check('stage: checker starts with colour A at the top-left, like the CSS checker', near_rgb(origin, ca), [origin, ca])
+
+async def test_stage_follows_camera(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(24, 6); }")
+    await pg.evaluate("() => { cameraRotation = 37; cameraScale = 1.4; cameraPanX = 60; cameraPanY = -30; applyCameraTransform(); }")
+    c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
+    check('stage: pixel follows pan, pinch scale and rotation', near_rgb(c[0], [255, 0, 0], 10), c[0])
+    await pg.evaluate("() => { viewport.scrollLeft += 30; viewport.scrollTop += 20; }")
+    c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
+    check('stage: pixel follows viewport scrolling', near_rgb(c[0], [255, 0, 0], 10), c[0])
+
+async def test_stage_falls_back_to_dom(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(4, 4); activeLayer().blendMode = 'multiply'; activeLayer().applyVisualState(); }")
+    await pg.wait_for_timeout(120)
+    st = await pg.evaluate("() => ({ on: stage.on, vis: getComputedStyle(activeLayer().el).visibility, cls: container.classList.contains('stage-on') })")
+    check('stage: a non-normal blend mode falls back to the DOM layers', not st['on'] and st['vis'] == 'visible' and not st['cls'], st)
+    c = await screen_px(pg, [await grid_screen(pg, 4, 4)])
+    check('stage: DOM fallback still shows the pixel', c[0][0] > 100 and c[0][1] < 60, c[0])
+    await pg.evaluate("() => { activeLayer().blendMode = 'source-over'; activeLayer().applyVisualState(); }")
+    await pg.wait_for_timeout(120)
+    check('stage: back on after Normal', await pg.evaluate("() => stage.on"))
+    await pg.evaluate("() => addVectorLayer()")
+    await pg.wait_for_timeout(120)
+    check('stage: a visible vector layer falls back to the DOM layers', await pg.evaluate("() => !stage.on"))
+
+async def test_stage_undo_and_zoom_out(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
+    await tap(pg, 9, 9)
+    await pg.mouse.move(2, 400)
+    await pg.evaluate("() => { pixelCursor.style.display = 'none'; }")
+    p = await grid_screen(pg, 9, 9)
+    c = await screen_px(pg, [p])
+    check('stage: pencil stroke shows on screen', near_rgb(c[0], [0x11, 0x22, 0x33]), c[0])
+    await pg.evaluate("() => undo()")
+    c = await screen_px(pg, [p])
+    ca, cb = await checker_rgbs(pg)
+    check('stage: undo clears it on screen', near_rgb(c[0], ca) or near_rgb(c[0], cb), c[0])
+    await pg.evaluate("""() => { const l = activeLayer(); l.resizeAnchored(2000, 2000, 0, 0); gridW = 2000; gridH = 2000;
+        bulkPixelWrite(() => { for (let y = 0; y < 2000; y++) for (let x = 0; x < 2000; x++) l.setU32(x, y, 0xff0000ff); }); l.redrawFromData();
+        zoomIndex = ZOOM_STEPS.indexOf(0.25); scale = 0.25; layoutAll(); }""")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => ({ on: stage.on, level: stage.level, blanks: stage.blanks })")
+    check('stage: zoomed out on a big canvas uses a smaller copy (mip level)', info['on'] and info['level'] >= 1, info)
+    c = await screen_px(pg, [await grid_screen(pg, 1000, 1000), await grid_screen(pg, 1900, 1900)])
+    check('stage: zoomed-out copy shows the content', all(near_rgb(x, [255, 0, 0], 10) for x in c), c)
+
+async def test_stage_idle(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(1, 1); }")
+    await pg.wait_for_timeout(400)
+    a = await pg.evaluate("() => stage.renders")
+    await pg.wait_for_timeout(1000)
+    b = await pg.evaluate("() => stage.renders")
+    check('stage: nothing is drawn while idle', a == b, [a, b])
+    await pg.evaluate("() => { selectedColor = '#00ff00'; plot(2, 2); }")
+    await pg.wait_for_timeout(100)
+    check('stage: a change draws again', await pg.evaluate("() => stage.renders") > b)
+
+async def test_stage_renderers(pg):
+    out = {}
+    for mode in ['webgl1', 'canvas2d']:
+        await pg.goto(BASE_URL + APP_FILE + '?renderer=' + mode)
+        await pg.wait_for_timeout(1200)
+        await pg.get_by_text('NEW CANVAS').click(); await pg.wait_for_timeout(600)
+        await pg.get_by_role('button', name='Create Canvas', exact=True).click(); await pg.wait_for_timeout(400)
+        await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(800)
+        await pg.evaluate("() => { selectedColor = '#ff0000'; plot(5, 5); }")
+        c = await screen_px(pg, [await grid_screen(pg, 5, 5)])
+        out[mode] = await pg.evaluate("() => stage.name + ' ' + stage.on")
+        check('stage: ' + mode + ' renderer draws the pixel', near_rgb(c[0], [255, 0, 0]), [out[mode], c[0]])
+    check('stage: ?renderer= picks WebGL1 and Canvas2D', out['webgl1'] == 'WebGL1 true' and out['canvas2d'] == 'Canvas2D true', out)
 
 async def test_pencil_and_undo(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
@@ -2052,7 +2167,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if TILED or g != 'tiles' for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g != 'stage') for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:

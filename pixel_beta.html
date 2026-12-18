@@ -100,6 +100,8 @@
 
         .layer-canvas { position: absolute; top: 0; left: 0; image-rendering: pixelated; display: block; pointer-events: none; }
         .layer-canvas.reference-canvas { image-rendering: auto; }
+        .canvas-container.stage-on { background: transparent !important; }
+        .canvas-container.stage-on > .layer-canvas:not([id]), .canvas-container.stage-on > #backgroundFill { visibility: hidden; }
         #palette.mapart-locked .delete-badge { display: none !important; }
         #viewport.space-pan, #viewport.space-pan * { cursor: grab !important; }
         /* Background fill swatches (roadmap 9). .bg-none = no background (checker). */
@@ -1820,15 +1822,16 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_0';
+const BUILD_VERSION = 'V2_9_1';
 
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
 const tileKey = (tx, ty) => ty * 65536 + tx;
 const tileKeyX = k => k % 65536, tileKeyY = k => Math.floor(k / 65536);
 const ZERO_TILE = new Uint32Array(TILE_CELLS);
+var stageTileVer = 1;
 function newTile() {
     const px = new Uint32Array(TILE_CELLS);
-    return { px, img: new ImageData(new Uint8ClampedArray(px.buffer), TILE_SIZE, TILE_SIZE) };
+    return { px, img: new ImageData(new Uint8ClampedArray(px.buffer), TILE_SIZE, TILE_SIZE), ver: ++stageTileVer };
 }
 function packRGBA(r, g, b, a) { return a ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0 : 0; }
 let packColorLast = null, packColorLastValue = 0;
@@ -2153,6 +2156,7 @@ function refreshDebugStats() {
         'Profile: ' + (selectedProfile === 'photo' ? 'Pixel Art' : selectedProfile) + '<br>' +
         'Canvas: ' + (gridW && gridH ? (gridW + '&times;' + gridH) : 'none open') + '<br>' +
         'Layers: tiled (' + TILE_SIZE + ' px)<br>' +
+        'Renderer: ' + (stage ? stage.name + (stage.on ? ' (on, L' + stage.level + ', ' + stage.ms.toFixed(1) + ' ms)' : ' (DOM layers)') : 'not started') + '<br>' +
         'Zoom: ' + scale + 'x<br>' +
         'Frames: ' + frames.length + ' (active #' + (activeFrameIndex + 1) + ')<br>' +
         'Layers this frame: ' + layers.length + ' (all frames: ' + totalLayers + ')<br>' +
@@ -2652,13 +2656,14 @@ function setBackgroundColor(c, record) {
 function updateBackgroundFill() {
     if (!container) return;
     let el = document.getElementById('backgroundFill');
-    if (!backgroundColor) { if (el) el.style.display = 'none'; return; }
+    if (!backgroundColor) { if (el) el.style.display = 'none'; stageKick(); return; }
     if (!el) { el = document.createElement('div'); el.id = 'backgroundFill'; el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;'; }
     if (el.parentNode !== container || container.firstChild !== el) container.insertBefore(el, container.firstChild);
     el.style.display = 'block';
     el.style.width = (gridW * scale) + 'px';
     el.style.height = (gridH * scale) + 'px';
     el.style.background = backgroundColor;
+    stageKick();
 }
 // Keeps the Colours and Layers background controls in step.
 function updateBackgroundUI() {
@@ -3810,6 +3815,7 @@ function applyCheckerProfile(els, profileKey, screenKey) {
         el.style.setProperty('--checker-b', profile.b);
         el.classList.toggle('checker-solid', !!profile.solid);
     });
+    if (typeof stageKick === 'function') stageKick();
 }
 // Applies every screen's currently-saved profile selection to its
 // element(s). Call once at bootstrap, and again after saving a change
@@ -4207,6 +4213,355 @@ function setupEdgeSwipe(zoneId, drawerName, expectDirection, opener) {
    render()/resizeToCanvas() (if applicable), and add a creator
    function + a button in the layers panel.
    ============================================================ */
+var stage = null;
+const STAGE_P32 = 4294967296, STAGE_P36 = 68719476736, STAGE_HALF = TILE_SIZE >> 1, STAGE_QB = STAGE_HALF * STAGE_HALF * 4, STAGE_TB = TILE_CELLS * 4;
+function stageKick() {
+    if (!stage) stage = makeStage();
+    if (stage) stage.kick();
+}
+function stageRendererPref() {
+    try { const v = new URLSearchParams(location.search).get('renderer'); if (['webgl2', 'webgl1', 'canvas2d', 'dom'].includes(v)) return v; } catch (e) {}
+    return 'auto';
+}
+function stageMipState(l) {
+    let m = l._mip;
+    if (m && m.base === l.tiles && m.w === l.gridW && m.h === l.gridH) return m;
+    m = { base: l.tiles, w: l.gridW, h: l.gridH, levels: [], dirty: [], maxL: 0 };
+    let L = 0;
+    while (true) {
+        const s = TILE_SIZE << L, tw = Math.ceil(l.gridW / s), th = Math.ceil(l.gridH / s);
+        m.levels.push({ map: L === 0 ? l.tiles : new Map(), tw, th });
+        m.dirty.push(new Set());
+        if (tw <= 1 && th <= 1) break;
+        L++;
+    }
+    m.maxL = L;
+    for (const k of l.tiles.keys()) m.dirty[0].add(k);
+    l.stageTakeDirty();
+    l._mip = m;
+    return m;
+}
+function stageDown(s, sw, d, dx, dy, n) {
+    const row = sw * 4;
+    for (let y = 0; y < n; y++) {
+        let si = y * 2 * row, di = ((dy + y) * STAGE_HALF + dx) * 4;
+        for (let x = 0; x < n; x++, si += 8, di += 4) {
+            const s2 = si + row;
+            const a0 = s[si + 3], a1 = s[si + 7], a2 = s[s2 + 3], a3 = s[s2 + 7], A = a0 + a1 + a2 + a3;
+            if (A === 0) { d[di] = 0; d[di + 1] = 0; d[di + 2] = 0; d[di + 3] = 0; continue; }
+            d[di] = (s[si] * a0 + s[si + 4] * a1 + s[s2] * a2 + s[s2 + 4] * a3) / A;
+            d[di + 1] = (s[si + 1] * a0 + s[si + 5] * a1 + s[s2 + 1] * a2 + s[s2 + 5] * a3) / A;
+            d[di + 2] = (s[si + 2] * a0 + s[si + 6] * a1 + s[s2 + 2] * a2 + s[s2 + 6] * a3) / A;
+            d[di + 3] = (A + 2) >> 2;
+        }
+    }
+}
+function stageClearQ(d, dx, dy, n) { for (let y = 0; y < n; y++) d.fill(0, ((dy + y) * STAGE_HALF + dx) * 4, ((dy + y) * STAGE_HALF + dx + n) * 4); }
+function stageTileBytes(t) { return t.px ? new Uint8ClampedArray(t.px.buffer) : null; }
+function stageBuildMip(m, L, tx, ty) {
+    const lv = m.levels[L], src = m.levels[L - 1].map, kk = tileKey(tx, ty);
+    const c = [src.get(tileKey(2 * tx, 2 * ty)), src.get(tileKey(2 * tx + 1, 2 * ty)), src.get(tileKey(2 * tx, 2 * ty + 1)), src.get(tileKey(2 * tx + 1, 2 * ty + 1))];
+    if (!c[0] && !c[1] && !c[2] && !c[3]) { lv.map.delete(kk); return; }
+    let t = lv.map.get(kk);
+    if (!t) { t = { q: [null, null, null, null], ver: 0 }; lv.map.set(kk, t); }
+    const Q4 = STAGE_HALF >> 1;
+    for (let q = 0; q < 4; q++) {
+        const ch = c[q];
+        if (!ch) { t.q[q] = null; continue; }
+        const d = t.q[q] || (t.q[q] = new Uint8ClampedArray(STAGE_QB));
+        const full = stageTileBytes(ch);
+        if (full) stageDown(full, TILE_SIZE, d, 0, 0, STAGE_HALF);
+        else for (let cq = 0; cq < 4; cq++) {
+            const sq = ch.q[cq], dx = (cq & 1) * Q4, dy = (cq >> 1) * Q4;
+            if (sq) stageDown(sq, STAGE_HALF, d, dx, dy, Q4); else stageClearQ(d, dx, dy, Q4);
+        }
+    }
+    t.ver = ++stageTileVer;
+}
+function stageFlushMips(m, upto, end) {
+    upto = Math.min(upto, m.maxL);
+    for (let L = 1; L <= upto; L++) {
+        const below = m.dirty[L - 1];
+        if (!below.size) continue;
+        const parents = new Set();
+        for (const k of below) parents.add(tileKey(tileKeyX(k) >> 1, tileKeyY(k) >> 1));
+        for (const p of parents) {
+            if (performance.now() > end) return true;
+            const px = tileKeyX(p), py = tileKeyY(p);
+            stageBuildMip(m, L, px, py); m.dirty[L].add(p);
+            below.delete(tileKey(2 * px, 2 * py)); below.delete(tileKey(2 * px + 1, 2 * py)); below.delete(tileKey(2 * px, 2 * py + 1)); below.delete(tileKey(2 * px + 1, 2 * py + 1));
+        }
+    }
+    if (upto === m.maxL) m.dirty[m.maxL].clear();
+    return false;
+}
+const stageScratch = new Uint8ClampedArray(STAGE_TB);
+function stageTilePixels(t) {
+    const full = stageTileBytes(t);
+    if (full) return full;
+    for (let q = 0; q < 4; q++) {
+        const ox = (q & 1) * STAGE_HALF, oy = (q >> 1) * STAGE_HALF, sq = t.q[q];
+        for (let y = 0; y < STAGE_HALF; y++) {
+            const di = ((oy + y) * TILE_SIZE + ox) * 4;
+            if (sq) stageScratch.set(sq.subarray(y * STAGE_HALF * 4, (y + 1) * STAGE_HALF * 4), di); else stageScratch.fill(0, di, di + STAGE_HALF * 4);
+        }
+    }
+    return stageScratch;
+}
+function stageLruTake(cache, max, frameNo) {
+    if (cache.size < max) return null;
+    let oldK = null, oldF = Infinity;
+    for (const [k2, v] of cache) if (v.f < oldF) { oldF = v.f; oldK = k2; }
+    if (oldK === null || oldF >= frameNo) return null;
+    const e = cache.get(oldK); cache.delete(oldK); return e;
+}
+function stageParseColour(c) {
+    const p = c ? parseStoredColor(String(c).trim()) : null;
+    return p ? [p.r / 255, p.g / 255, p.b / 255, p.a == null ? 1 : p.a] : null;
+}
+const STAGE_VS = 'attribute vec2 p;uniform vec4 uR;uniform vec4 uT;uniform vec3 uMa;uniform vec3 uMb;uniform vec2 uS;varying vec2 v;void main(){vec2 q=uR.xy+p*uR.zw;vec2 s=vec2(dot(uMa,vec3(q,1.0)),dot(uMb,vec3(q,1.0)));v=uT.xy+p*uT.zw;gl_Position=vec4(s.x/uS.x*2.0-1.0,1.0-s.y/uS.y*2.0,0.0,1.0);}';
+const STAGE_FS_TILE = 'precision mediump float;uniform sampler2D t;uniform float uO;varying vec2 v;void main(){gl_FragColor=texture2D(t,v)*uO;}';
+const STAGE_FS_BG = 'precision highp float;uniform vec3 uA;uniform vec3 uB;uniform float uC;uniform vec4 uFill;varying vec2 v;void main(){vec2 c=floor(v/uC);float k=mod(c.x+c.y,2.0);vec3 ch=mix(uA,uB,k);gl_FragColor=vec4(uFill.rgb*uFill.a+ch*(1.0-uFill.a),1.0);}';
+function makeStageGL(kind, canvas, ctl) {
+    const opts = { alpha: true, antialias: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+    const gl = kind === 'webgl2' ? canvas.getContext('webgl2', opts) : (canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts));
+    if (!gl) return null;
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const prog = (vs, fs, names) => {
+        const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+        gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+        const o = { p }; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o;
+    };
+    const U = ['uR', 'uT', 'uMa', 'uMb', 'uS', 'uO', 't', 'uA', 'uB', 'uC', 'uFill'];
+    let pTile, pBg, tex, lost = false, W = 1, H = 1;
+    const MAXTEX = 256, UPLOADS_PER_FRAME = 24;
+    function init() {
+        pTile = prog(STAGE_VS, STAGE_FS_TILE, U); pBg = prog(STAGE_VS, STAGE_FS_BG, U);
+        gl.useProgram(pTile.p); gl.uniform1i(pTile.t, 0);
+        tex = new Map();
+        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    init();
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+    canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); ctl.kick(); });
+    let frameNo = 0, uploads = 0;
+    function setFilter(e, near) {
+        const f = near ? gl.NEAREST : gl.LINEAR;
+        if (e.filt !== f) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); e.filt = f; }
+    }
+    function setM(pr, m) { gl.uniform3f(pr.uMa, m[0], m[1], m[2]); gl.uniform3f(pr.uMb, m[3], m[4], m[5]); gl.uniform2f(pr.uS, W, H); }
+    return {
+        name: kind === 'webgl2' ? 'WebGL2' : 'WebGL1',
+        stats() { return { tex: tex ? tex.size : 0, uploads }; },
+        clearCache() { if (!tex) return; for (const v of tex.values()) gl.deleteTexture(v.tex); tex.clear(); },
+        begin(w, h) {
+            if (lost) return false;
+            W = w; H = h; frameNo++; uploads = 0;
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+            return true;
+        },
+        bg(m, w, h, a, b, sq, fill) {
+            gl.disable(gl.BLEND); gl.useProgram(pBg.p); setM(pBg, m);
+            gl.uniform4f(pBg.uR, 0, 0, w, h); gl.uniform4f(pBg.uT, 0, 0, w, h);
+            gl.uniform3f(pBg.uA, a[0], a[1], a[2]); gl.uniform3f(pBg.uB, b[0], b[1], b[2]); gl.uniform1f(pBg.uC, sq);
+            gl.uniform4f(pBg.uFill, fill ? fill[0] : 0, fill ? fill[1] : 0, fill ? fill[2] : 0, fill ? fill[3] : 0);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.enable(gl.BLEND); gl.useProgram(pTile.p); gl.activeTexture(gl.TEXTURE0); setM(pTile, m);
+        },
+        layerTex(id, t) {
+            let e = tex.get(id), need = !e || e.ver !== t.ver;
+            if (need && uploads >= UPLOADS_PER_FRAME) { ctl.kick(); if (!e || e.ver < 0) return null; e.f = frameNo; return e; }
+            if (!e) { e = stageLruTake(tex, MAXTEX, frameNo) || { tex: gl.createTexture(), ver: -1, f: 0, alloc: false }; tex.set(id, e); e.ver = -1; need = true; }
+            if (need) {
+                gl.bindTexture(gl.TEXTURE_2D, e.tex);
+                const px = stageTilePixels(t), view = new Uint8Array(px.buffer, px.byteOffset, STAGE_TB);
+                if (!e.alloc) {
+                    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TILE_SIZE, TILE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, view);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+                    e.alloc = true; e.filt = gl.NEAREST;
+                } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE_SIZE, TILE_SIZE, gl.RGBA, gl.UNSIGNED_BYTE, view);
+                e.ver = t.ver; uploads++;
+            }
+            e.f = frameNo;
+            return e;
+        },
+        cachedTex(id) { const e = tex.get(id); if (!e || e.ver < 0) return null; e.f = frameNo; return e; },
+        draw(e, x, y, w, h, u, v, uw, uh, near, op) {
+            gl.bindTexture(gl.TEXTURE_2D, e.tex); setFilter(e, near);
+            gl.uniform4f(pTile.uR, x, y, w, h); gl.uniform4f(pTile.uT, u, v, uw, uh); gl.uniform1f(pTile.uO, op);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        },
+        end() {}
+    };
+}
+function makeStageC2D(canvas, ctl) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    const tex = new Map(), MAXTEX = 256, UPLOADS_PER_FRAME = 16;
+    let frameNo = 0, uploads = 0, M = [1, 0, 0, 0, 1, 0], W = 1, H = 1;
+    const newCv = () => { const cv = document.createElement('canvas'); cv.width = cv.height = TILE_SIZE; return { cv, g: cv.getContext('2d'), ver: -1, f: 0 }; };
+    const base = () => ctx.setTransform(M[0], M[3], M[1], M[4], M[2], M[5]);
+    return {
+        name: 'Canvas2D',
+        stats() { return { tex: tex.size, uploads }; },
+        clearCache() { tex.clear(); },
+        begin(w, h) {
+            W = w; H = h; frameNo++; uploads = 0;
+            ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, W, H);
+            return true;
+        },
+        bg(m, w, h, a, b, sq, fill) {
+            M = m; base();
+            const css = c => 'rgb(' + Math.round(c[0] * 255) + ',' + Math.round(c[1] * 255) + ',' + Math.round(c[2] * 255) + ')';
+            ctx.fillStyle = css(a); ctx.fillRect(0, 0, w, h);
+            if (a[0] !== b[0] || a[1] !== b[1] || a[2] !== b[2]) {
+                ctx.fillStyle = css(b); ctx.beginPath();
+                const nx = Math.ceil(w / sq), ny = Math.ceil(h / sq);
+                if (nx * ny <= 40000) for (let j = 0; j < ny; j++) for (let i = (j & 1) ? 0 : 1; i < nx; i += 2) ctx.rect(i * sq, j * sq, Math.min(sq, w - i * sq), Math.min(sq, h - j * sq));
+                ctx.fill();
+            }
+            if (fill && fill[3] > 0) { ctx.globalAlpha = fill[3]; ctx.fillStyle = css(fill); ctx.fillRect(0, 0, w, h); ctx.globalAlpha = 1; }
+        },
+        layerTex(id, t) {
+            let e = tex.get(id), need = !e || e.ver !== t.ver;
+            if (need && uploads >= UPLOADS_PER_FRAME) { ctl.kick(); if (!e || e.ver < 0) return null; e.f = frameNo; return e; }
+            if (!e) { e = stageLruTake(tex, MAXTEX, frameNo) || newCv(); tex.set(id, e); e.ver = -1; need = true; }
+            if (need) { e.g.putImageData(new ImageData(new Uint8ClampedArray(stageTilePixels(t)), TILE_SIZE, TILE_SIZE), 0, 0); e.ver = t.ver; uploads++; }
+            e.f = frameNo;
+            return e;
+        },
+        cachedTex(id) { const e = tex.get(id); if (!e || e.ver < 0) return null; e.f = frameNo; return e; },
+        draw(e, x, y, w, h, u, v, uw, uh, near, op) {
+            base(); ctx.imageSmoothingEnabled = !near; ctx.globalAlpha = op;
+            ctx.drawImage(e.cv, u * TILE_SIZE, v * TILE_SIZE, uw * TILE_SIZE, uh * TILE_SIZE, x, y, w, h);
+            ctx.globalAlpha = 1;
+        },
+        end() {}
+    };
+}
+function makeStage() {
+    const vp = document.getElementById('viewport');
+    if (!vp) return null;
+    const pref = stageRendererPref();
+    const st = { name: 'DOM', renderer: null, on: false, raf: 0, W: 1, H: 1, dpr: 1, level: 0, ms: 0, drawn: 0, blanks: 0, renders: 0, kick() { if (!st.raf) st.raf = requestAnimationFrame(st.frame); } };
+    st.frame = () => { st.raf = 0; stageRender(st); };
+    if (pref === 'dom') { st.kick = () => {}; return st; }
+    const order = pref === 'auto' ? ['webgl2', 'webgl1', 'canvas2d'] : [pref];
+    for (const kind of order) {
+        const cv = document.createElement('canvas');
+        cv.id = 'stageCanvas';
+        cv.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;';
+        try { st.renderer = kind === 'canvas2d' ? makeStageC2D(cv, st) : makeStageGL(kind, cv, st); } catch (e) { st.renderer = null; }
+        if (st.renderer) { st.canvas = cv; vp.insertBefore(cv, vp.firstChild); break; }
+    }
+    if (!st.renderer) {
+        const msg = document.createElement('div');
+        msg.id = 'stageNoGpu';
+        msg.textContent = 'This device can\u2019t draw the canvas (no WebGL or Canvas2D).';
+        msg.style.cssText = 'position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:60;padding:8px 14px;border-radius:10px;background:rgba(0,0,0,0.7);color:#fff;font-size:13px;pointer-events:none;';
+        document.body.appendChild(msg);
+        st.kick = () => {};
+        return st;
+    }
+    st.name = st.renderer.name;
+    return st;
+}
+function stageEligible() {
+    if (!container || !layers) return false;
+    const scr = document.getElementById('pixel-canvas-screen');
+    if (!scr || scr.style.display !== 'block') return false;
+    if (container.querySelector('.group-blend-wrap')) return false;
+    for (const l of layers) {
+        if (!l) continue;
+        const vis = l.visible && l._groupVisible !== false;
+        if (l.type === 'pixel') { if (vis && l.blendMode && l.blendMode !== 'source-over') return false; continue; }
+        if (vis) return false;
+    }
+    return true;
+}
+function stageSetOn(st, on) {
+    if (st.on === on) return;
+    st.on = on;
+    st.canvas.style.display = on ? 'block' : 'none';
+    container.classList.toggle('stage-on', on);
+    if (!on) layers.forEach(l => { if (l && l.type === 'pixel') l.paintAll(); });
+}
+function stageMatrix(st) {
+    const r = container.getBoundingClientRect(), k = scale * cameraScale, rad = cameraRotation * Math.PI / 180;
+    const c = Math.cos(rad) * k * st.dpr, s = Math.sin(rad) * k * st.dpr;
+    const cx = (r.left + r.width / 2) * st.dpr, cy = (r.top + r.height / 2) * st.dpr, gw2 = gridW / 2, gh2 = gridH / 2;
+    return [c, -s, cx - (c * gw2 - s * gh2), s, c, cy - (s * gw2 + c * gh2)];
+}
+function stageToGrid(m, sx, sy) {
+    const det = m[0] * m[4] - m[1] * m[3], x = sx - m[2], y = sy - m[5];
+    return [(m[4] * x - m[1] * y) / det, (-m[3] * x + m[0] * y) / det];
+}
+function stageRender(st) {
+    if (!st.renderer) return;
+    st.renders++;
+    const on = stageEligible();
+    stageSetOn(st, on);
+    if (!on) return;
+    const t0 = performance.now();
+    const dpr = window.devicePixelRatio || 1, w = Math.max(1, Math.round(window.innerWidth * dpr)), h = Math.max(1, Math.round(window.innerHeight * dpr));
+    st.dpr = dpr;
+    if (st.canvas.width !== w || st.canvas.height !== h) { st.canvas.width = w; st.canvas.height = h; }
+    st.W = w; st.H = h;
+    const R = st.renderer;
+    if (!R.begin(w, h)) return;
+    const m = stageMatrix(st), zEff = Math.hypot(m[0], m[3]);
+    const cs = getComputedStyle(container);
+    const ca = stageParseColour(cs.getPropertyValue('--checker-a')) || [0.5, 0.5, 0.5, 1];
+    const solid = container.classList.contains('checker-solid');
+    const cb = solid ? ca : (stageParseColour(cs.getPropertyValue('--checker-b')) || [0.4, 0.4, 0.4, 1]);
+    const fill = backgroundColor ? stageParseColour(backgroundColor) : null;
+    R.bg(m, gridW, gridH, ca, cb, checkerSquareScreenPx() / scale, fill);
+    const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([a, b]) => stageToGrid(m, a, b));
+    const ixa = Math.min(...corners.map(c => c[0])), iya = Math.min(...corners.map(c => c[1])), ixb = Math.max(...corners.map(c => c[0])), iyb = Math.max(...corners.map(c => c[1]));
+    const near = zEff >= 1;
+    let drawn = 0, blanks = 0, more = false, Lshown = 0;
+    for (const l of layers) {
+        if (!l || l.type !== 'pixel' || !l.visible || l._groupVisible === false) continue;
+        const op = l.opacity * (l._groupOpacity == null ? 1 : l._groupOpacity);
+        const mp = stageMipState(l);
+        for (const k of l.stageTakeDirty()) { const t = l.tiles.get(k); if (t) t.ver = ++stageTileVer; mp.dirty[0].add(k); }
+        if (op <= 0) continue;
+        const L = zEff >= 1 ? 0 : Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(1 / zEff))));
+        Lshown = L;
+        if (L > 0 && stageFlushMips(mp, L, performance.now() + 8)) more = true;
+        const S = TILE_SIZE << L, lv = mp.levels[L];
+        const tx0 = Math.max(0, Math.floor(ixa / S)), ty0 = Math.max(0, Math.floor(iya / S));
+        const tx1 = Math.min(lv.tw - 1, Math.floor(ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(iyb / S));
+        const idBase = l.id * STAGE_P36;
+        for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+            const kk = tileKey(tx, ty), t = lv.map.get(kk);
+            if (!t) continue;
+            const x = tx * S, y = ty * S, cw = Math.min(S, gridW - x), ch = Math.min(S, gridH - y), fu = cw / S, fv = ch / S;
+            const e = R.layerTex(idBase + L * STAGE_P32 + kk, t);
+            if (e && e.ver === t.ver) { R.draw(e, x, y, cw, ch, 0, 0, fu, fv, near, op); drawn++; continue; }
+            let done = false;
+            if (e) { R.draw(e, x, y, cw, ch, 0, 0, fu, fv, near, op); done = true; }
+            for (let j = 1; !done && L + j <= mp.maxL; j++) {
+                const mk = (1 << j) - 1, us = 1 / (1 << j), e2 = R.cachedTex(idBase + (L + j) * STAGE_P32 + tileKey(tx >> j, ty >> j));
+                if (e2) { R.draw(e2, x, y, cw, ch, (tx & mk) * us, (ty & mk) * us, us * fu, us * fv, near, op); done = true; }
+            }
+            if (!done) blanks++;
+            more = true;
+        }
+    }
+    R.end();
+    st.level = Lshown; st.drawn = drawn; st.blanks = blanks; st.ms = performance.now() - t0;
+    if (more) st.kick();
+}
+
 /* ============================================================
    DOCUMENT STATE -> RENDERER INVALIDATION -> RENDER
    V12 centralizes the final presentation step after document state changes.
@@ -4279,6 +4634,7 @@ class Layer {
         this.el.style.display = (this.visible && this._groupVisible !== false) ? 'block' : 'none';
         this.el.style.opacity = this.opacity * (this._groupOpacity == null ? 1 : this._groupOpacity);
         this.el.style.mixBlendMode = cssBlendMode(this.blendMode);
+        stageKick();
     }
 }
 
@@ -4291,6 +4647,7 @@ class PixelLayer extends Layer {
         this.gridW = w; this.gridH = h;
         this.tiles = new Map();
         this.dirtyTiles = new Set();
+        this.stageDirty = new Set();
         this._historyCapture = null;
         this.el.width = w; this.el.height = h;
         this._lastPasteRect = null;
@@ -4305,6 +4662,7 @@ class PixelLayer extends Layer {
         if (c && !c.tiles.has(k)) c.tiles.set(k, t ? t.px.slice() : null);
         if (!t) { t = newTile(); this.tiles.set(k, t); this.#forget(); }
         this.dirtyTiles.add(k);
+        this.stageDirty.add(k);
         return t;
     }
     dropTile(k) {
@@ -4314,7 +4672,14 @@ class PixelLayer extends Layer {
         if (c && !c.tiles.has(k)) c.tiles.set(k, t.px.slice());
         this.tiles.delete(k);
         this.dirtyTiles.add(k);
+        this.stageDirty.add(k);
         this.#forget();
+    }
+    stageTakeDirty() {
+        const d = this.stageDirty;
+        this.stageDirty = new Set();
+        this.#forget();
+        return d;
     }
     getU32(x, y) {
         const k = (y >> TILE_SHIFT) * 65536 + (x >> TILE_SHIFT);
@@ -4368,12 +4733,14 @@ class PixelLayer extends Layer {
         if (bulkPixelWriteDepth > 0) { bulkPixelWriteDirty.add(this); return; }
         this.ctx.clearRect(x, y, 1, 1);
         if (color) { this.ctx.fillStyle = color; this.ctx.fillRect(x, y, 1, 1); }
+        stageKick();
     }
     paintAll() {
         this.ctx.clearRect(0, 0, this.gridW, this.gridH);
         this.paintInto(this.ctx);
         this.dirtyTiles.clear();
         this.#forget();
+        stageKick();
     }
     paintInto(ctx) {
         for (const [k, t] of this.tiles) ctx.putImageData(t.img, tileKeyX(k) * TILE_SIZE, tileKeyY(k) * TILE_SIZE);
@@ -4395,6 +4762,7 @@ class PixelLayer extends Layer {
         }
         this.dirtyTiles.clear();
         this.#forget();
+        stageKick();
     }
     setPixelData(data) {
         for (let x = 0; x < this.gridW; x++) {
@@ -5686,6 +6054,7 @@ function applyCameraTransform() {
     container.style.transformOrigin = 'center center';
     container.style.transform = 'translate(' + cameraPanX + 'px,' + cameraPanY + 'px) rotate(' + cameraRotation + 'deg) scale(' + cameraScale + ')';
     updateZoomIndicator(scale * cameraScale);
+    stageKick();
 }
 // Resets pan and zoom but deliberately NOT rotation. cameraRotation is
 // now the persistent home of the canvas's rotation (see its declaration
@@ -6471,6 +6840,7 @@ function reindexDom() {
         else targetParent.appendChild(l.el);
     });
     pruneStaleGroupBlendWrappers(activeGroupIds);
+    stageKick();
 }
 
 // Changes which layer tools act on. Also turns off reference-layer TRANSFORM mode and clears any selection, since both are scoped to whichever layer was previously active.
@@ -15041,8 +15411,8 @@ applyAllCheckerProfiles();
 setupDebugDrawerSplitHandle();
 setupResizeScreen();
 renderLogToggleButtons();
-document.getElementById('viewport').addEventListener('scroll', () => { updateRotationFab(); updateUndoRedoFabs(); });
-window.addEventListener('resize', () => { updateRotationFab(); updateUndoRedoFabs(); if (viewport) updateCanvasWrapPadding(); });
+document.getElementById('viewport').addEventListener('scroll', () => { updateRotationFab(); updateUndoRedoFabs(); stageKick(); });
+window.addEventListener('resize', () => { updateRotationFab(); updateUndoRedoFabs(); if (viewport) updateCanvasWrapPadding(); stageKick(); });
 if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => { updateRotationFab(); updateUndoRedoFabs(); if (viewport) updateCanvasWrapPadding(); });
 }

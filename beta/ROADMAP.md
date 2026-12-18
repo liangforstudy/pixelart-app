@@ -18,7 +18,7 @@ Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open a
 - Rotation snap stays at the main app's 3°; the beta's R key (reset rotation) is added
 
 ### Phases (each one pushed and testable on iPhone)
-1. **Stage, paint layers only:** the beta's renderer under the existing UI, following the main app's camera
+1. **Stage, paint layers only:** the beta's renderer under the existing UI, following the main app's camera — *done in V2_9_1*: WebGL2 / WebGL1 / Canvas2D stage (pick one with `?renderer=webgl1`, `canvas2d` or `dom`), mip levels, nothing drawn while idle. Used when every visible layer is a Normal-blend pixel layer and no group has a blend mode; anything else still shows through the old DOM layer canvases until phase 2. The old canvases are still kept up to date (hidden) because thumbnails, masks and export read them
 2. **Compositing:** all 16 blend modes, group opacity/blend, masks and clips, reference and vector layers in their place in the stack
 3. **Old canvases out:** remove the per-layer full-size canvases, the raster gate and the size guards
 4. **Big-canvas paths:** save, export (strip PNG from the beta), bucket fill, thumbnails; raise the size cap towards 11000
