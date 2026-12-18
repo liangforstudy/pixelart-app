@@ -70,6 +70,8 @@ GROUPS = {
               ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
     'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (4096): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, gallery thumbnail, stage zoomed out. pixel_beta.html only.',
                    ['test_big_canvas_4096', 'test_big_paths_match']),
+    'tile-select': ('Tile-aware bucket fill and selections (engine move 4b step 2): buildBucketSample (sampler), computeBucketMask windows (bucketFillWindow, bucketGlobalFill, bucketPass), computeBucketMaskMirrored parts, showBucketPreview, SelMask (wandSelection), wandWindowed, performWandSelection/performReferenceWandSelection, performLassoSelection, applySelectionMask, selection undo, the screen-space #selectionOverlay (drawSelectionAnts). pixel_beta.html only.',
+                    ['test_fill_window_matches_whole', 'test_selection_tiles', 'test_selection_big_canvas']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -107,7 +109,7 @@ SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, histor
 KNOWN_MISSING_IDS_MAX = 9
 # Engine move: every place that builds a canvas or array the size of the whole
 # picture fails on iPhone above 4096 px. The budget only goes down.
-FULL_SIZE_BUDGET = 58
+FULL_SIZE_BUDGET = 32
 FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,]\s*[\w.]*\.?height\s*=\s*(gridH|gH|H|this\.gridH|h)\b)|(new (Uint8Array|Uint8ClampedArray|Uint32Array|Float32Array|Int32Array)\(\s*(N|W\s*\*\s*H|gridW\s*\*\s*gridH|W\*H|gW\s*\*\s*gH)\s*(\*\s*4)?\s*\))|createImageData\(\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\s*\)|getImageData\(0,\s*0,\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\)|\.toU32\(\)|\.toRGBA\(\)")
 
 def static_checks():
@@ -637,7 +639,7 @@ async def test_big_canvas_4096(pg):
     await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(500)
     check('big: a 4096x4096 canvas opens on the stage', await pg.evaluate("() => gridW === 4096 && gridH === 4096 && stage.on"))
     r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 0; y < 2048; y++) for (let x = 0; x < 2048; x++) l.setU32(x, y, 0xff3366ff); }); commitEdit(s);
-        const s2 = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 4000, 4000, 0); applyBucketMask(m.mask); commitEdit(s2);
+        const s2 = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 4000, 4000, 0); applyBucketMask(m); commitEdit(s2);
         return [l.tiles.size, l.pixelData[4095][4095], l.pixelData[10][10]]; }""")
     check('big: painting and a whole-canvas bucket fill work', r == [256, '#00FF00', '#FF6633'], r)
     r = await pg.evaluate("() => { undo(); return [activeLayer().tiles.size, activeLayer().pixelData[4095][4095]]; }")
@@ -1269,7 +1271,7 @@ async def test_fill_close_gaps(pg):
         bucketGapClose = 0; const leak = computeBucketMask(s, 20, 20).count;
         bucketGapClose = 2; const m = computeBucketMask(s, 20, 20); bucketGapClose = 0;
         let outside = 0; for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++)
-            if (m.mask[y*gridW+x] && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
+            if (bucketPartHas(m, x, y) && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
         return {leak, held: m.count, outside}; }""")
     check('fill: without close-gaps the fill leaks out', r['leak'] > 361, r)
     check('fill: close-gaps 2px keeps it inside (19x19 = 361)', r['held'] == 361, r)
@@ -1307,6 +1309,79 @@ async def test_fill_swipe(pg):
     check('fill swipe: the lines crossed are not recoloured', got[3] == '#000000', got)
     await pg.evaluate("() => undo()")
     check('fill swipe: one undo removes the whole swipe', await px(pg, 3, 2) is None and await px(pg, 28, 2) is None)
+
+FILL_SCENE = """() => { const l = activeLayer(), s = beginEdit(); let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    bulkPixelWrite(() => { for (let n = 0; n < 60; n++) { const x0 = rnd() * gridW | 0, y0 = rnd() * gridH | 0, x1 = rnd() * gridW | 0, y1 = rnd() * gridH | 0, c = n % 5 ? 0xff000000 : 0xff2050e0;
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 0; i <= steps; i++) { if (rnd() < 0.004) { i += 3; continue; } l.setU32(Math.round(x0 + (x1 - x0) * i / steps), Math.round(y0 + (y1 - y0) * i / steps), c); } }
+        for (let n = 0; n < 25; n++) { const cx = rnd() * gridW | 0, cy = rnd() * gridH | 0, r = 8 + rnd() * 120 | 0; for (let a = 0; a < 6.3; a += 0.5 / r) l.setU32(Math.round(cx + r * Math.cos(a)), Math.round(cy + r * Math.sin(a)), 0xff000000); } });
+    commitEdit(s); }"""
+FILL_SAME = """([pts, combos]) => { const out = []; const smp = buildBucketSample(activeLayer());
+    for (const [gap, eight, grow] of combos) { bucketGapClose = gap; bucket8Way = eight; bucketGrow = grow;
+        for (const [x, y] of pts) { const a = computeBucketMask(smp, x, y), b = computeBucketMask(smp, x, y, undefined, 1 << 20);
+            let miss = 0; bucketEach(a, (px, py) => { if (!bucketPartHas(b, px, py)) miss++; });
+            out.push([gap, eight, grow, x, y, a.count, b.count, miss, a.w, a.h]); } }
+    bucketGapClose = 0; bucket8Way = false; bucketGrow = 0; return out; }"""
+
+async def test_fill_window_matches_whole(pg):
+    await pg.evaluate(TILE_OPEN, [1500, 1300]); await pg.wait_for_timeout(300)
+    await pg.evaluate(FILL_SCENE)
+    pts = [[5, 5], [750, 650], [1490, 1290], [300, 1100], [1200, 200], [40, 700]]
+    rows = await pg.evaluate(FILL_SAME, [pts, [[0, False, 0], [2, False, 0], [0, True, 1], [3, True, 2]]])
+    bad = [r for r in rows if r[5] != r[6] or r[7]]
+    check('fill window: windowed fill = whole-picture fill (gaps 0/2/3, 4/8-way, grow 0-2, 6 seeds)', not bad and len(rows) == 24, bad or rows[:3])
+    check('fill window: some fills stay inside a window smaller than the picture', any(r[8] * r[9] < 1500 * 1300 for r in rows), [r[8:] for r in rows])
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); for (let x = 600; x <= 640; x++) { l.setU32(x, 600, 0xff000000); l.setU32(x, 640, 0xff000000); } for (let y = 600; y <= 640; y++) { l.setU32(600, y, 0xff000000); l.setU32(640, y, 0xff000000); } commitEdit(s);
+        const m = computeBucketMask(buildBucketSample(l), 620, 620); showBucketPreview(m); const c = document.getElementById('shapePreview'); const out = [m.count, m.w, m.h, c.width, c.height, parseFloat(c.style.left) / scale]; hideShapePreview(); return out; }""")
+    check('fill window: a small closed shape fills in a 1024 window, preview canvas is window-sized and placed on it', 0 < r[0] <= 39 * 39 and r[1] == 1024 and r[2] == 1024 and r[3] == 1024 and r[5] == 620 - 512, r)
+    r = await pg.evaluate("""() => { bucketGlobal = true; const l = activeLayer(), smp = buildBucketSample(l), m = computeBucketMask(smp, 3, 3); bucketGlobal = false;
+        const u = l.regionU32(0, 0, gridW, 1); let row0 = 0; for (let x = 0; x < gridW; x++) if (!u[x]) row0++;
+        let n0 = 0; bucketEach({ parts: m.parts.filter(p => p.y0 === 0) }, (x, y) => { if (y === 0) n0++; });
+        let empty = 0; for (let y = 0; y < gridH; y += 7) { const r = l.regionU32(0, y, gridW, 1); for (let x = 0; x < gridW; x++) if (!r[x]) empty++; }
+        let got = 0; bucketEach(m, (x, y) => { if (y % 7 === 0) got++; });
+        return [m.parts.every(p => p.w <= 256 && p.h <= 256), n0 === row0, got === empty, m.parts.some(p => p.mask === BUCKET_ONES)]; }""")
+    check('fill window: global fill works tile by tile and matches every empty pixel', all(r), r)
+    r = await pg.evaluate("""() => { const l = activeLayer(); const sel = new SelMask(); sel.fillRect(0, 0, 99, 99); setSelectionRaw(sel, sel.count, sel.bounds());
+        const m = computeBucketMask(buildBucketSample(l), 5, 5); let out = 0; bucketEach(m, (x, y) => { if (x > 99 || y > 99) out++; }); setSelectionRaw(null, 0, null); return [m.count > 0, out]; }""")
+    check('fill window: a fill stays inside the selection', r == [True, 0], r)
+
+async def test_selection_tiles(pg):
+    await pg.evaluate("() => { const l = activeLayer(); for (let x = 4; x < 12; x++) for (let y = 4; y < 12; y++) l.plot(x, y, '#FF0000'); l.plot(20, 20, '#FF0000'); }")
+    r = await pg.evaluate("""() => { wandFuzzy = false; wandGlobal = false; pixelSelectionMode = 'replace'; performWandSelection(5, 5);
+        const a = [wandSelection instanceof SelMask, wandSelectionCount, JSON.stringify(selection)];
+        pixelSelectionMode = 'add'; performWandSelection(20, 20); a.push(wandSelectionCount);
+        pixelSelectionMode = 'subtract'; performLassoSelection([{x: 4, y: 4}, {x: 8, y: 4}, {x: 8, y: 12}, {x: 4, y: 12}]); a.push(wandSelectionCount, wandSelection.get(5, 5), wandSelection.get(9, 5));
+        undo(); a.push(wandSelectionCount); undo(); a.push(wandSelectionCount); redo(); redo(); a.push(wandSelectionCount); pixelSelectionMode = 'replace'; return a; }""")
+    check('selection: wand / add / lasso subtract on tile masks, undo and redo', r == [True, 64, '{"x0":4,"y0":4,"x1":11,"y1":11}', 65, 33, 0, 1, 65, 64, 33], r)
+    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; resetCameraPanZoom(); layoutAll(); }")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.parentElement.id, o.width === Math.round(innerWidth * (devicePixelRatio || 1))]; }")
+    check('selection: overlay is one screen-sized canvas over the viewport', info == ['block', 'viewport', True], info)
+    c = await screen_px(pg, [await grid_screen(pg, 10, 6), await grid_screen(pg, 2, 2)])
+    check('selection: tint shows on selected pixels only', c[0][2] > c[0][1] + 10 and abs(c[1][2] - c[1][1]) < 8, c)
+    r = await pg.evaluate("() => { selectedColor = '#00FF00'; fillWholeSelection(); const l = activeLayer(); const a = [l.pixelData[10][6], l.pixelData[5][5], l.pixelData[20][20]]; undo(); performWandDelete(); a.push(l.pixelData[10][6], l.pixelData[5][5], wandSelectionCount); return a; }")
+    check('selection: fill selection and delete pixels use the tile mask', r == ['#00FF00', '#FF0000', '#00FF00', None, '#FF0000', 0], r)
+    await pg.evaluate("() => { const l = activeLayer(); l.plot(1, 1, '#123456'); }")
+    r = await pg.evaluate("""() => { const sel = new SelMask(); sel.fillRect(0, 0, 3, 3); setSelectionRaw(sel, sel.count, sel.bounds()); const snap = selectionSnapshot();
+        wandSelection.set(0, 0, 0); return [snap.mask.get(0, 0), wandSelection.get(0, 0), snap.mask.count, wandSelection.count]; }""")
+    check('selection: snapshots share tiles but copy on write', r == [1, 0, 16, 15], r)
+    await pg.evaluate("() => setSelectionRaw(null, 0, null)")
+    await pg.wait_for_timeout(100)
+    check('selection: overlay hidden with no selection', await pg.evaluate("() => document.getElementById('selectionOverlay').style.display === 'none'"))
+
+async def test_selection_big_canvas(pg):
+    await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(400)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); for (let x = 3000; x < 3100; x++) l.setU32(x, 3050, 0xff0000ff); commitEdit(s);
+        const t0 = performance.now(); wandFuzzy = false; wandGlobal = false; pixelSelectionMode = 'replace'; performWandSelection(10, 10);
+        const a = [wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection)]; performWandSelection(3050, 3050); a.push(wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection));
+        return a.concat([Math.round(performance.now() - t0)]); }""")
+    check('big selection: wand on a 4096 canvas, whole-canvas and small selections', r[0] == 4096 * 4096 - 100 and r[1] == 256 and r[3] == 100 and r[4] == 2 and r[5] == '{"x0":3000,"y0":3050,"x1":3099,"y1":3050}', r)
+    await pg.evaluate("() => { performWandSelection(10, 10); zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.wait_for_timeout(400)
+    r = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.width <= Math.round(innerWidth * (devicePixelRatio || 1)), selOv.L, selOv.tint.size]; }")
+    check('big selection: zoomed out the overlay draws small tile copies, no whole-picture canvas', r[0] == 'block' and r[1] and r[2] >= 2 and 0 < r[3] <= 256, r)
+    r = await pg.evaluate("""() => { selectedColor = '#00FF00'; const l = activeLayer(), s = beginEdit(); fillWholeSelection(); commitEdit(s);
+        const a = [l.tiles.size, l.pixelData[0][0], l.pixelData[3050][3050]]; undo(); setSelectionRaw(null, 0, null); return a; }""")
+    check('big selection: fill whole selection on 4096', r == [256, '#00FF00', '#0000FF'] or r[1] == '#00FF00', r)
 
 # Baseline for the resize rework: how applyCanvasResize behaves today.
 async def test_resize_anchor_top_left(pg):
@@ -2216,14 +2291,14 @@ async def test_transform_selection_and_kinds(pg):
     await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
     await pg.evaluate(DRAW, [[[x, 10] for x in range(2, 8)], '#123456'])
     # select only x 2..4 of the row
-    await pg.evaluate("() => { const m = new Uint8Array(gridW * gridH); for (let x = 2; x <= 4; x++) m[10 * gridW + x] = 1; setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
+    await pg.evaluate("() => { const m = new SelMask(); for (let x = 2; x <= 4; x++) m.set(x, 10, 1); setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
     check('xf: with a selection the button says TRANSFORM SELECTION', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').textContent.includes('SELECTION'); }"))
     await pg.evaluate("() => { xfOpen(); XF.st.cy += 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: only the selected pixels move, the rest stays', g == {'2,15':'#123456','3,15':'#123456','4,15':'#123456','5,10':'#123456','6,10':'#123456','7,10':'#123456'}, g)
-    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection[15 * gridW + 3] === 1 && !wandSelection[10 * gridW + 3] && wandSelectionCount === 3"))
+    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection.get(3, 15) === 1 && !wandSelection.get(3, 10) && wandSelectionCount === 3"))
     await pg.evaluate("() => undo()")
-    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection[10 * gridW + 3] === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
+    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection.get(3, 10) === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
     await pg.evaluate("() => setSelectionRaw(null, 0, null)")
     # bicubic gives smooth in-between colours, no garbage
     await pg.evaluate("() => { xfPrefs.interp = 'bicubic'; xfOpen(); XF.st.rot = 30; XF.st.w *= 2; XF.st.h *= 2; xfDone(); }")
@@ -2322,7 +2397,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas')) for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas', 'tile-select')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:

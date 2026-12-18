@@ -1291,14 +1291,13 @@
                     <div id="mirrorOverlay" style="position:absolute; top:0; left:0; right:0; bottom:0; pointer-events:none; z-index:172; display:none;"></div>
                     <canvas id="vectorHandlesOverlay" class="layer-canvas reference-canvas" style="z-index:175; display:none;"></canvas>
                     <canvas id="gradientBackboneOverlay" class="layer-canvas reference-canvas" style="z-index:176; display:none;"></canvas>
-                    <canvas id="selectionOverlay" style="position:absolute;left:0;top:0;pointer-events:none;z-index:177;display:none;"></canvas>
                     <div id="selectionBox"></div>
-                    <canvas id="wandSelectionOverlay" style="position:absolute;left:0;top:0;pointer-events:none;z-index:178;display:none;"></canvas>
                     <canvas id="selectionHandlesOverlay" class="layer-canvas reference-canvas" style="z-index:179; display:none;"></canvas>
                     <button id="rotateConfirmBtn" style="position:absolute;z-index:180;display:none;pointer-events:auto;width:36px;height:36px;border-radius:50%;background:#4caf50;border:2px solid #fff;color:#fff;font-size:18px;line-height:1;box-shadow:0 2px 6px rgba(0,0,0,0.4);" onclick="uiAction(confirmRotateSelection)">✓</button>
                     <div id="canvas-safety-overlay" onclick="cancelClear()"></div>
                 </div>
             </div>
+            <canvas id="selectionOverlay" style="position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none;"></canvas>
         </div>
 
         <div id="panelBackdrop"></div>
@@ -1811,7 +1810,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_5';
+const BUILD_VERSION = 'V2_9_6';
 
 const MAX_CANVAS_SIDE = 4096;
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
@@ -1822,6 +1821,116 @@ var stageTileVer = 1;
 function newTile() {
     const px = new Uint32Array(TILE_CELLS);
     return { px, img: new ImageData(new Uint8ClampedArray(px.buffer), TILE_SIZE, TILE_SIZE), ver: ++stageTileVer };
+}
+class SelMask {
+    constructor(w, h) {
+        this.W = w == null ? gridW : w; this.H = h == null ? gridH : h;
+        this.tiles = new Map(); this.tc = new Map(); this.own = new Set();
+        this.count = 0; this.ver = 1; this._k = -1; this._t = null;
+    }
+    get(x, y) {
+        if (x < 0 || y < 0 || x >= this.W || y >= this.H) return 0;
+        const k = (y >> TILE_SHIFT) * 65536 + (x >> TILE_SHIFT);
+        if (k !== this._k) { this._k = k; this._t = this.tiles.get(k) || null; }
+        return this._t ? this._t[(y & TILE_MASK) * TILE_SIZE + (x & TILE_MASK)] : 0;
+    }
+    tileForWrite(k) {
+        let t = this.tiles.get(k);
+        if (!t) { t = new Uint8Array(TILE_CELLS); this.tiles.set(k, t); this.tc.set(k, 0); this.own.add(k); }
+        else if (!this.own.has(k)) { t = t.slice(); this.tiles.set(k, t); this.own.add(k); }
+        this._k = -1;
+        return t;
+    }
+    set(x, y, v) {
+        if (x < 0 || y < 0 || x >= this.W || y >= this.H) return;
+        v = v ? 1 : 0;
+        if (this.get(x, y) === v) return;
+        const k = (y >> TILE_SHIFT) * 65536 + (x >> TILE_SHIFT), t = this.tileForWrite(k);
+        t[(y & TILE_MASK) * TILE_SIZE + (x & TILE_MASK)] = v;
+        const n = this.tc.get(k) + (v ? 1 : -1);
+        this.count += v ? 1 : -1; this.ver++;
+        if (n) this.tc.set(k, n); else { this.tiles.delete(k); this.tc.delete(k); this.own.delete(k); }
+    }
+    fillRect(x0, y0, x1, y1) {
+        x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(this.W - 1, x1); y1 = Math.min(this.H - 1, y1);
+        for (let ty = y0 >> TILE_SHIFT; ty <= y1 >> TILE_SHIFT; ty++) for (let tx = x0 >> TILE_SHIFT; tx <= x1 >> TILE_SHIFT; tx++) {
+            const k = tileKey(tx, ty), t = this.tileForWrite(k), ox = tx * TILE_SIZE, oy = ty * TILE_SIZE;
+            let n = this.tc.get(k);
+            const ya = Math.max(y0, oy) - oy, yb = Math.min(y1, oy + TILE_MASK) - oy, xa = Math.max(x0, ox) - ox, xb = Math.min(x1, ox + TILE_MASK) - ox;
+            for (let y = ya; y <= yb; y++) for (let i = y * TILE_SIZE + xa, e = y * TILE_SIZE + xb; i <= e; i++) if (!t[i]) { t[i] = 1; n++; this.count++; }
+            this.tc.set(k, n);
+        }
+        this.ver++;
+    }
+    clone() {
+        const m = new SelMask(this.W, this.H);
+        m.tiles = new Map(this.tiles); m.tc = new Map(this.tc); m.count = this.count;
+        this.own.clear(); this._k = -1;
+        return m;
+    }
+    slice() { return this.clone(); }
+    addWindow(arr, x0, y0, w, h, val) {
+        for (let ty = y0 >> TILE_SHIFT; ty <= (y0 + h - 1) >> TILE_SHIFT; ty++) for (let tx = x0 >> TILE_SHIFT; tx <= (x0 + w - 1) >> TILE_SHIFT; tx++) {
+            const ox = tx * TILE_SIZE, oy = ty * TILE_SIZE, xa = Math.max(x0, ox), xb = Math.min(x0 + w, ox + TILE_SIZE), ya = Math.max(y0, oy), yb = Math.min(y0 + h, oy + TILE_SIZE);
+            const k = tileKey(tx, ty);
+            let t = null, n = 0;
+            for (let y = ya; y < yb; y++) for (let x = xa, i = (y - y0) * w + xa - x0, j = (y - oy) * TILE_SIZE + xa - ox; x < xb; x++, i++, j++) {
+                if (val == null ? !arr[i] : arr[i] !== val) continue;
+                if (!t) { t = this.tileForWrite(k); n = this.tc.get(k); }
+                if (!t[j]) { t[j] = 1; n++; }
+            }
+            if (t) { this.count += n - this.tc.get(k); this.tc.set(k, n); }
+        }
+        this.ver++; this._k = -1;
+        return this;
+    }
+    combine(o, subtract) {
+        for (const [k, t] of o.tiles) {
+            if (subtract && !this.tiles.has(k)) continue;
+            const d = this.tileForWrite(k);
+            let n = this.tc.get(k);
+            if (subtract) { for (let i = 0; i < TILE_CELLS; i++) if (t[i] && d[i]) { d[i] = 0; n--; } }
+            else for (let i = 0; i < TILE_CELLS; i++) if (t[i] && !d[i]) { d[i] = 1; n++; }
+            this.count += n - this.tc.get(k);
+            if (n) this.tc.set(k, n); else { this.tiles.delete(k); this.tc.delete(k); this.own.delete(k); }
+        }
+        this.ver++; this._k = -1;
+        return this;
+    }
+    bytes() { return this.tiles.size * TILE_CELLS; }
+    equals(o) {
+        if (!o || o.count !== this.count || o.tiles.size !== this.tiles.size) return false;
+        for (const [k, t] of this.tiles) {
+            const u = o.tiles.get(k);
+            if (!u) return false;
+            if (u === t) continue;
+            for (let i = 0; i < TILE_CELLS; i++) if (t[i] !== u[i]) return false;
+        }
+        return true;
+    }
+    forEachInTile(k, fn) {
+        const t = this.tiles.get(k); if (!t) return;
+        const ox = tileKeyX(k) * TILE_SIZE, oy = tileKeyY(k) * TILE_SIZE;
+        for (let i = 0; i < TILE_CELLS; i++) if (t[i]) fn(ox + (i & TILE_MASK), oy + (i >> TILE_SHIFT));
+    }
+    forEach(fn) { for (const k of [...this.tiles.keys()].sort((a, b) => a - b)) this.forEachInTile(k, fn); }
+    bounds() {
+        let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+        for (const [k, t] of this.tiles) {
+            const ox = tileKeyX(k) * TILE_SIZE, oy = tileKeyY(k) * TILE_SIZE;
+            if (ox >= x0 && ox + TILE_MASK <= x1 && oy >= y0 && oy + TILE_MASK <= y1) continue;
+            for (let i = 0; i < TILE_CELLS; i++) if (t[i]) {
+                const x = ox + (i & TILE_MASK), y = oy + (i >> TILE_SHIFT);
+                if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+            }
+        }
+        return x1 < 0 ? null : { x0, y0, x1, y1 };
+    }
+    static fromArray(arr, w, h) {
+        const m = new SelMask(w, h);
+        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (arr[i]) m.set(x, y, 1);
+        return m;
+    }
 }
 function packRGBA(r, g, b, a) { return a ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0 : 0; }
 let packColorLast = null, packColorLastValue = 0;
@@ -3366,8 +3475,8 @@ function estimateHistoryEntryBytes(entry) {
     if (!entry) return 0;
     if (entry.type === 'pixelsMulti') return entry.entries.reduce((n, e) => n + estimateHistoryEntryBytes(e), 64);
     if (entry.type === 'pixels' || entry.type === 'selectionTransform' || entry.type === 'layerTransform') {
-        return 256 + tileDeltaBytes(entry.tiles || []) + (entry.beforeMask?.length || 0) + (entry.afterMask?.length || 0)
-            + (entry.selBefore?.mask?.byteLength || 0) + (entry.selAfter?.mask?.byteLength || 0);
+        return 256 + tileDeltaBytes(entry.tiles || []) + (entry.beforeMask ? entry.beforeMask.bytes() : 0) + (entry.afterMask ? entry.afterMask.bytes() : 0)
+            + (entry.selBefore?.mask ? entry.selBefore.mask.bytes() : 0) + (entry.selAfter?.mask ? entry.selAfter.mask.bytes() : 0);
     }
     if (entry.type === 'canvasResize' && entry.before && entry.after) {
         let bytes = 256;
@@ -5168,6 +5277,16 @@ class PixelLayer extends Layer {
         return out;
     }
     toRGBA() { return new Uint8ClampedArray(this.toU32().buffer); }
+    regionU32(x0, y0, w, h) {
+        const out = new Uint32Array(w * h);
+        for (let ty = y0 >> TILE_SHIFT; ty <= (y0 + h - 1) >> TILE_SHIFT; ty++) for (let tx = x0 >> TILE_SHIFT; tx <= (x0 + w - 1) >> TILE_SHIFT; tx++) {
+            const t = this.tiles.get(tileKey(tx, ty));
+            if (!t) continue;
+            const ox = tx * TILE_SIZE, oy = ty * TILE_SIZE, xa = Math.max(x0, ox), xb = Math.min(x0 + w, ox + TILE_SIZE), ya = Math.max(y0, oy), yb = Math.min(y0 + h, oy + TILE_SIZE);
+            for (let y = ya; y < yb; y++) out.set(t.px.subarray((y - oy) * TILE_SIZE + xa - ox, (y - oy) * TILE_SIZE + xb - ox), (y - y0) * w + xa - x0);
+        }
+        return out;
+    }
     fromU32(src) {
         const W = this.gridW, H = this.gridH;
         for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) this.setU32(x, y, src[i] >>> 24 ? src[i] : 0);
@@ -8782,10 +8901,9 @@ function wandMatcher(target){
         return r*r+g*g+b*b<=max2 && Math.abs((v>>>24)-ta)<=maxA;
     };
 }
-let wandOverlayCanvasW = 0, wandOverlayCanvasH = 0;
-let selectionBoundary = null; // [{x,y}, ...] boundary cells only; kept compact for animated ants.
 let selectionAntOffset = 0;
 let selectionAnimFrame = null;
+const selOv = { mask: null, ver: -1, L: -1, tint: new Map(), ants: new Map(), mkey: '', lastAnt: 0 };
 
 function hasWandSelection(){ return !!wandSelection && wandSelectionCount > 0; }
 
@@ -8800,10 +8918,7 @@ function sameSelectionSnapshot(a,b) {
     if (!!a.mask !== !!b.mask || a.count !== b.count) return false;
     if (!!a.rect !== !!b.rect) return false;
     if (a.rect && JSON.stringify(a.rect) !== JSON.stringify(b.rect)) return false;
-    if (a.mask) {
-        if (a.mask.length !== b.mask.length) return false;
-        for (let i=0;i<a.mask.length;i++) if(a.mask[i]!==b.mask[i]) return false;
-    }
+    if (a.mask && !a.mask.equals(b.mask)) return false;
     return true;
 }
 function recordSelectionUndo(before, after) {
@@ -8828,7 +8943,7 @@ function recordSelectionUndo(before, after) {
 // pre-undo position and size instead of tracking the restored selection.
 function setSelectionRaw(mask, count, rect) {
     wandSelection = mask;
-    wandSelectionCount = count || 0;
+    wandSelectionCount = mask ? mask.count : 0;
     selection = rect || null;
     // A transform mode (Resize Lock/Free/Rotate) with nothing selected to
     // transform is a meaningless, stale combination -- this is what was
@@ -8848,75 +8963,108 @@ function setSelectionRaw(mask, count, rect) {
     updateSelectionHandles();
 }
 function selectionBoundsFromMask(mask) {
-    if (!mask) return null;
-    let x0=gridW, y0=gridH, x1=-1, y1=-1, count=0;
-    for(let y=0;y<gridH;y++) for(let x=0;x<gridW;x++){
-        if(mask[y*gridW+x]){
-            count++; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y;
+    return mask ? mask.bounds() : null;
+}
+function selOverlayMatrix() {
+    const r = container.getBoundingClientRect(), k = scale * cameraScale, rad = cameraRotation * Math.PI / 180;
+    const c = Math.cos(rad) * k, s = Math.sin(rad) * k, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    return [c, -s, cx - (c * gridW / 2 - s * gridH / 2), s, c, cy - (s * gridW / 2 + c * gridH / 2)];
+}
+function selOverlayTint(mask, k, L) {
+    let c = selOv.tint.get(k);
+    if (c) return c;
+    const n = TILE_SIZE >> L, t = mask.tiles.get(k);
+    c = document.createElement('canvas'); c.width = c.height = n;
+    const img = new ImageData(n, n), d = img.data;
+    for (let i = 0; i < TILE_CELLS; i++) if (t[i]) {
+        const j = (((i >> TILE_SHIFT) >> L) * n + ((i & TILE_MASK) >> L)) * 4;
+        d[j + 1] = 120; d[j + 2] = 212; d[j + 3] = 72;
+    }
+    c.getContext('2d').putImageData(img, 0, 0);
+    selOv.tint.set(k, c);
+    return c;
+}
+function selOverlayAnts(mask, k) {
+    let a = selOv.ants.get(k);
+    if (a) return a;
+    const t = mask.tiles.get(k), ox = tileKeyX(k) * TILE_SIZE, oy = tileKeyY(k) * TILE_SIZE, out = [];
+    for (let i = 0; i < TILE_CELLS; i++) if (t[i]) {
+        const lx = i & TILE_MASK, ly = i >> TILE_SHIFT, x = ox + lx, y = oy + ly;
+        const edge = (lx > 0 ? !t[i - 1] : !mask.get(x - 1, y)) || (lx < TILE_MASK ? !t[i + 1] : !mask.get(x + 1, y))
+            || (ly > 0 ? !t[i - TILE_SIZE] : !mask.get(x, y - 1)) || (ly < TILE_MASK ? !t[i + TILE_SIZE] : !mask.get(x, y + 1))
+            || x === 0 || y === 0 || x === mask.W - 1 || y === mask.H - 1;
+        if (edge) out.push(x, y);
+    }
+    a = new Int32Array(out);
+    selOv.ants.set(k, a);
+    return a;
+}
+function drawSelectionAnts(){
+    const ov = document.getElementById('selectionOverlay');
+    if (!ov) return;
+    const mask = hasWandSelection() ? wandSelection : null;
+    if (!mask || !container) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
+    const dpr = window.devicePixelRatio || 1, vw = Math.max(1, Math.round(window.innerWidth * dpr)), vh = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (ov.width !== vw || ov.height !== vh) { ov.width = vw; ov.height = vh; }
+    ov.style.display = 'block';
+    const m = selOverlayMatrix(), zEff = Math.hypot(m[0], m[3]) * dpr;
+    const L = Math.max(0, Math.min(TILE_SHIFT, Math.floor(Math.log2(1 / Math.max(1e-6, zEff)))));
+    if (selOv.mask !== mask || selOv.ver !== mask.ver) { selOv.mask = mask; selOv.ver = mask.ver; selOv.tint.clear(); selOv.ants.clear(); selOv.L = L; }
+    if (selOv.L !== L) { selOv.tint.clear(); selOv.L = L; }
+    selOv.mkey = m.join(',') + '|' + dpr + '|' + vw + 'x' + vh;
+    const det = m[0] * m[4] - m[1] * m[3];
+    const corners = [[0, 0], [vw / dpr, 0], [0, vh / dpr], [vw / dpr, vh / dpr]].map(([sx, sy]) => { const x = sx - m[2], y = sy - m[5]; return [(m[4] * x - m[1] * y) / det, (-m[3] * x + m[0] * y) / det]; });
+    const gx0 = Math.min(...corners.map(c => c[0])), gx1 = Math.max(...corners.map(c => c[0])), gy0 = Math.min(...corners.map(c => c[1])), gy1 = Math.max(...corners.map(c => c[1]));
+    const tx0 = Math.max(0, Math.floor(gx0 / TILE_SIZE)), ty0 = Math.max(0, Math.floor(gy0 / TILE_SIZE));
+    const tx1 = Math.min((gridW - 1) >> TILE_SHIFT, Math.floor(gx1 / TILE_SIZE)), ty1 = Math.min((gridH - 1) >> TILE_SHIFT, Math.floor(gy1 / TILE_SIZE));
+    const ctx = ov.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
+    ctx.setTransform(m[0] * dpr, m[3] * dpr, m[1] * dpr, m[4] * dpr, m[2] * dpr, m[5] * dpr);
+    ctx.imageSmoothingEnabled = false;
+    const vis = [];
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        const k = tileKey(tx, ty);
+        if (!mask.tiles.has(k)) continue;
+        vis.push(k);
+        ctx.drawImage(selOverlayTint(mask, k, L), tx * TILE_SIZE, ty * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const ant = Math.max(1, Math.min(2, Math.round(dpr))) * dpr, lists = vis.map(k => selOverlayAnts(mask, k));
+    const total = lists.reduce((n, a) => n + a.length / 2, 0), step = Math.max(1, Math.ceil(total / 150000)) * 2;
+    const a0 = m[0] * dpr, a1 = m[1] * dpr, a2 = m[2] * dpr, a3 = m[3] * dpr, a4 = m[4] * dpr, a5 = m[5] * dpr;
+    for (const on of [0, 1]) {
+        ctx.fillStyle = on ? '#fff' : '#111';
+        for (const a of lists) for (let i = 0; i < a.length; i += step) {
+            const x = a[i], y = a[i + 1];
+            if ((((x + y + selectionAntOffset) >> 1) & 1) !== on) continue;
+            ctx.fillRect(Math.round(a0 * x + a1 * y + a2), Math.round(a3 * x + a4 * y + a5), ant, ant);
         }
     }
-    return count ? {x0,y0,x1,y1} : null;
-}
-function buildSelectionBoundary(mask) {
-    if(!mask) return null;
-    const boundary = [];
-    for(let y=0;y<gridH;y++) for(let x=0;x<gridW;x++){
-        const i=y*gridW+x; if(!mask[i]) continue;
-        if(x===0||!mask[i-1]||x===gridW-1||!mask[i+1]||y===0||!mask[i-gridW]||y===gridH-1||!mask[i+gridW]) boundary.push([x,y]);
-    }
-    return boundary;
 }
 function updateSelectionOverlay(){
-    const ov=document.getElementById('selectionOverlay');
     const box=document.getElementById('selectionBox');
     const clearBtn=document.getElementById('wandClearBtn');
-    if(!ov) return;
     if(!hasWandSelection()){
-        ov.style.display='none'; const a=document.getElementById('wandSelectionOverlay'); if(a)a.style.display='none'; if(box)box.style.display='none'; selectionBoundary=null;
+        drawSelectionAnts(); if(box)box.style.display='none';
         if(clearBtn) clearBtn.disabled=true;
         return;
     }
     if(clearBtn) clearBtn.disabled=false;
-    if(ov.width!==gridW||ov.height!==gridH){ov.width=gridW;ov.height=gridH;}
-    ov.style.width=(gridW*scale)+'px'; ov.style.height=(gridH*scale)+'px'; ov.style.display='block';
-    const ctx=ov.getContext('2d');
-    const image=ctx.createImageData(gridW,gridH), data=image.data, mask=wandSelection;
-    for(let p=0,i=0;p<mask.length;p++,i+=4) if(mask[p]){data[i]=0;data[i+1]=120;data[i+2]=212;data[i+3]=72;}
-    ctx.putImageData(image,0,0);
-    selectionBoundary=buildSelectionBoundary(mask);
     drawSelectionAnts();
     if(box && selection){ box.style.display='block'; box.style.left=(selection.x0*scale)+'px'; box.style.top=(selection.y0*scale)+'px'; box.style.width=((selection.x1-selection.x0+1)*scale)+'px'; box.style.height=((selection.y1-selection.y0+1)*scale)+'px'; }
     const c=document.getElementById('wandSelectionCount'); if(c)c.textContent=wandSelectionCount.toLocaleString()+' pixels selected';
-}
-function drawSelectionAnts(){
-    // Draw marching ants in SCREEN/CSS space rather than canvas-grid space.
-    // This keeps each ant pixel physically small even when the artwork is
-    // zoomed to 2x, 4x, 8x, etc. The blue selection itself remains grid-based.
-    const ov=document.getElementById('wandSelectionOverlay');
-    if(!ov||!selectionBoundary)return;
-    const w=Math.max(1,Math.round(gridW*scale)), h=Math.max(1,Math.round(gridH*scale));
-    if(ov.width!==w||ov.height!==h){ov.width=w;ov.height=h;}
-    ov.style.width=w+'px'; ov.style.height=h+'px'; ov.style.display='block';
-    const ctx=ov.getContext('2d');
-    ctx.clearRect(0,0,w,h);
-    const ant=Math.max(1,Math.min(2,Math.round(window.devicePixelRatio||1)));
-    for(const [x,y] of selectionBoundary){
-        const on=((x+y+selectionAntOffset)>>1)&1;
-        ctx.fillStyle=on?'#fff':'#111';
-        // A fixed physical-size mark, independent of zoom.
-        ctx.fillRect(Math.round(x*scale),Math.round(y*scale),ant,ant);
-    }
+    if(!selectionAnimFrame) selectionAnimFrame=requestAnimationFrame(animateSelectionAnts);
 }
 function animateSelectionAnts(now){
-    // Slower marching speed: advance about every 140ms instead of every frame.
-    if(!animateSelectionAnts.last || now-animateSelectionAnts.last>=140){
-        selectionAntOffset=(selectionAntOffset+1)&7;
-        drawSelectionAnts();
-        animateSelectionAnts.last=now;
-    }
+    selectionAnimFrame=null;
+    if(!hasWandSelection()) return;
+    let redraw=false;
+    if(now-selOv.lastAnt>=140){ selectionAntOffset=(selectionAntOffset+1)&7; selOv.lastAnt=now; redraw=true; }
+    if(!redraw && container){ const dpr=window.devicePixelRatio||1; if(selOverlayMatrix().join(',')+'|'+dpr+'|'+Math.round(window.innerWidth*dpr)+'x'+Math.round(window.innerHeight*dpr)!==selOv.mkey) redraw=true; }
+    if(redraw) drawSelectionAnts();
     selectionAnimFrame=requestAnimationFrame(animateSelectionAnts);
 }
-if(!selectionAnimFrame) selectionAnimFrame=requestAnimationFrame(animateSelectionAnts);
 
 function renderWandSelection(){ updateSelectionOverlay(); }
 // Clears the current pixel selection as an undoable operation. This is deliberately
@@ -9016,137 +9164,184 @@ function toggleBucketSwipe(){ bucketSwipe=!bucketSwipe; syncBucketV2Buttons(); }
 function setBucketGapClose(v){ bucketGapClose=Math.max(0,Math.min(8,parseInt(v,10)||0)); syncBucketV2Buttons(); }
 function setBucketGrow(v){ bucketGrow=Math.max(0,Math.min(4,parseInt(v,10)||0)); syncBucketV2Buttons(); }
 
-// Builds a per-pixel RGBA snapshot (Uint8ClampedArray, gridW*gridH*4)
-// of whatever the fill should "look at": the active layer's own
-// pixelData, or the flattened visible composite. Built once per fill
-// (or once per threshold gesture) and reused.
+const BUCKET_WINDOW0 = 1024, BUCKET_CHUNK = 256, BUCKET_CACHE_BYTES = 96 * 1024 * 1024;
+const BUCKET_ONES = new Uint8Array(TILE_CELLS).fill(1);
 function buildBucketSample(layer){
-    const W=gridW, H=gridH, out=new Uint8ClampedArray(W*H*4);
-    if (bucketSampleAll) {
-        try {
-            // Include visible reference layers so ALL LAYERS fills against what's on screen.
-            const comp=flattenTreeToCanvas(frames[activeFrameIndex].layerTree, W, H, false, undefined, true);
-            const d=comp.getContext('2d').getImageData(0,0,W,H).data;
-            out.set(d.subarray(0,out.length));
-            return out;
-        } catch(err){ console.error('fill: composite sample failed, using layer', err && err.message); }
-    }
-    if (isPixelLike(layer)) out.set(layer.toRGBA());
-    return out;
+    const all = bucketSampleAll, tree = frames[activeFrameIndex].layerTree, cache = new Map();
+    let bytes = 0;
+    const read = (x0, y0, w, h) => {
+        if (all) {
+            try { return flattenTreeRegion(tree, x0, y0, w, h, 1, false, undefined, true).getContext('2d').getImageData(0, 0, w, h).data; }
+            catch(err){ console.error('fill: composite sample failed, using layer', err && err.message); }
+        }
+        return isPixelLike(layer) ? new Uint8ClampedArray(layer.regionU32(x0, y0, w, h).buffer) : new Uint8ClampedArray(w * h * 4);
+    };
+    return { rgba(x0, y0, w, h){
+        const key = x0 + ',' + y0 + ',' + w + ',' + h;
+        let d = cache.get(key);
+        if (!d) { d = read(x0, y0, w, h); bytes += d.length; if (bytes > BUCKET_CACHE_BYTES) { cache.clear(); bytes = d.length; } cache.set(key, d); }
+        return d;
+    } };
 }
-
-// Returns {mask:Uint8Array, count} for a fill started at (sx,sy), or
-// null if the point is off-canvas. `tol` overrides bucketTolerance
-// (used by the live threshold gesture); fuzzy matching is on when
-// bucketFuzzy is, or when tol is passed explicitly.
-function computeBucketMask(sample, sx, sy, tol){
-    const W=gridW, H=gridH, N=W*H;
-    if (sx<0||sy<0||sx>=W||sy>=H) return null;
+function bucketMatcher(sample, sx, sy, tol){
     const fuzzy = tol!=null || bucketFuzzy;
     const t = tol!=null ? tol : bucketTolerance;
     const lim = (t/100)*Math.sqrt(255*255*3);
-    const s0=(sy*W+sx)*4, tr=sample[s0], tg=sample[s0+1], tb=sample[s0+2], ta=sample[s0+3];
-    const sel = (wandSelection && wandSelectionCount>0) ? wandSelection : null;
-    // P = pixels the fill may pass through.
-    const P=new Uint8Array(N);
-    for (let i=0;i<N;i++){
-        if (sel && !sel[i]) continue;
-        const k=i*4, a=sample[k+3];
-        let ok;
-        if (ta===0 || a===0) ok = (ta===0 && a===0) || (fuzzy && t>=100);
-        else if (!fuzzy) ok = sample[k]===tr && sample[k+1]===tg && sample[k+2]===tb && a===ta;
-        else { const dr=sample[k]-tr, dg=sample[k+1]-tg, db=sample[k+2]-tb, da=a-ta; ok = Math.sqrt(dr*dr+dg*dg+db*db+da*da*0.25) <= lim; }
-        if (ok) P[i]=1;
-    }
-    if (!P[sy*W+sx]) return { mask:new Uint8Array(N), count:0 };
-    const D4=[1,0,-1,0, 0,1,0,-1], D8=[1,0,-1,0,0,1,0,-1, 1,1,1,-1,-1,1,-1,-1];
-    const dirs = bucket8Way ? D8 : D4, nd=dirs.length/2;
-    let mask;
-    if (bucketGlobal) {
-        mask=P;
-    } else {
-        const flood=(pass, seed)=>{ // plain flood over pass[], from seed index
-            const m=new Uint8Array(N), stack=[seed]; m[seed]=1;
-            while(stack.length){ const i=stack.pop(), x=i%W, y=(i/W)|0;
-                for(let d=0;d<nd;d++){ const nx=x+dirs[d*2], ny=y+dirs[d*2+1];
-                    if(nx<0||ny<0||nx>=W||ny>=H) continue; const j=ny*W+nx;
-                    if(!m[j] && pass[j]){ m[j]=1; stack.push(j);} } }
-            return m;
-        };
-        const seed=sy*W+sx, r=bucketGapClose;
-        if (r<=0) mask=flood(P,seed);
-        else {
-            // Chebyshev distance to the nearest blocked pixel (capped at r+1),
-            // via repeated 3x3 erosion of P. Canvas edges count as open, so a
-            // shape touching the border still fills.
-            const dist=new Uint8Array(N);
-            for(let i=0;i<N;i++) dist[i]=P[i]?r+1:0;
-            for(let pass=1;pass<=r;pass++){
-                for(let i=0;i<N;i++){ if(dist[i]!==r+1) continue; const x=i%W,y=(i/W)|0;
-                    let near=false;
-                    for(let dy=-1;dy<=1&&!near;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=W||ny>=H) continue; if(dist[ny*W+nx]===pass-1){near=true;break;} }
-                    if(near) dist[i]=pass+100; } // mark, finalise below so this pass doesn't cascade
-                for(let i=0;i<N;i++) if(dist[i]===pass+100) dist[i]=pass;
-            }
-            if (dist[seed]<=r) mask=flood(P,seed); // tapped right next to a line: no gap logic
-            else {
-                // Label every "core" (dist>r) region; the seed's core is id 1.
-                const core=new Uint8Array(N); for(let i=0;i<N;i++) core[i]=dist[i]>r?1:0;
-                const owner=new Int32Array(N); // 0 unclaimed, 1 seed side, 2 any other area
-                const queue=new Int32Array(N); let qh=0, qt=0;
-                const coreSeed=flood(core,seed);
-                for(let i=0;i<N;i++) if(core[i]){ owner[i]=coreSeed[i]?1:2; }
-                // Multi-source BFS level by level through P. Non-seed owners go
-                // first in each level so ties (pixels equidistant from both
-                // sides of a closed gap) never go to the fill -- that is what
-                // stops the grow-back leaking out through the gap.
-                for(let i=0;i<N;i++) if(owner[i]===2) queue[qt++]=i;
-                for(let i=0;i<N;i++) if(owner[i]===1) queue[qt++]=i;
-                let levelEnd=qt;
-                while(qh<qt){
-                    const i=queue[qh++], o=owner[i], x=i%W, y=(i/W)|0;
-                    for(let d=0;d<nd;d++){ const nx=x+dirs[d*2], ny=y+dirs[d*2+1];
-                        if(nx<0||ny<0||nx>=W||ny>=H) continue; const j=ny*W+nx;
-                        if(P[j] && !owner[j]){ owner[j]=o; queue[qt++]=j; } }
-                    if(qh===levelEnd){ // re-sort next level: non-seed first
-                        const lvl=queue.slice(levelEnd,qt); let k=levelEnd;
-                        for(const j of lvl) if(owner[j]===2) queue[k++]=j;
-                        for(const j of lvl) if(owner[j]===1) queue[k++]=j;
-                        levelEnd=qt; }
-                }
-                mask=new Uint8Array(N); for(let i=0;i<N;i++) if(owner[i]===1) mask[i]=1;
-            }
+    const s=sample.rgba(sx,sy,1,1), tr=s[0], tg=s[1], tb=s[2], ta=s[3];
+    return (d,k) => {
+        const a=d[k+3];
+        if (ta===0 || a===0) return (ta===0 && a===0) || (fuzzy && t>=100);
+        if (!fuzzy) return d[k]===tr && d[k+1]===tg && d[k+2]===tb && a===ta;
+        const dr=d[k]-tr, dg=d[k+1]-tg, db=d[k+2]-tb, da=a-ta; return Math.sqrt(dr*dr+dg*dg+db*db+da*da*0.25) <= lim;
+    };
+}
+function bucketPass(sample, match, sel, x0, y0, w, h){
+    const P=new Uint8Array(w*h);
+    for (let cy=0; cy<h; cy+=BUCKET_CHUNK){
+        const ch=Math.min(BUCKET_CHUNK, h-cy), d=sample.rgba(x0, y0+cy, w, ch);
+        for (let y=0; y<ch; y++) for (let x=0, k=y*w*4, i=(cy+y)*w; x<w; x++, k+=4, i++){
+            if (sel && !sel.get(x0+x, y0+cy+y)) continue;
+            if (match(d,k)) P[i]=1;
         }
     }
-    // Grow under lines (area scaling): square dilation, clipped to selection.
+    return P;
+}
+function bucketGrowMask(mask, sel, x0, y0, w, h){
     for (let pass=0; pass<bucketGrow; pass++){
         const next=mask.slice();
-        for(let i=0;i<N;i++){ if(!mask[i]) continue; const x=i%W,y=(i/W)|0;
-            for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=W||ny>=H) continue; const j=ny*W+nx; if(!sel||sel[j]) next[j]=1; } }
+        for(let i=0;i<mask.length;i++){ if(!mask[i]) continue; const x=i%w,y=(i/w)|0;
+            for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=w||ny>=h) continue; const j=ny*w+nx; if(!sel||sel.get(x0+nx,y0+ny)) next[j]=1; } }
         mask=next;
     }
-    let count=0; for(let i=0;i<N;i++) if(mask[i]) count++;
-    return { mask, count };
+    return mask;
+}
+function bucketFillWindow(P, sel, lx, ly, x0, y0, ww, wh){
+    const n=ww*wh;
+    if (!P[ly*ww+lx]) return { mask:new Uint8Array(n), count:0, x0, y0, w:ww, h:wh };
+    const D4=[1,0,-1,0, 0,1,0,-1], D8=[1,0,-1,0,0,1,0,-1, 1,1,1,-1,-1,1,-1,-1];
+    const dirs = bucket8Way ? D8 : D4, nd=dirs.length/2;
+    const flood=(pass, seed)=>{
+        const m=new Uint8Array(n), stack=[seed]; m[seed]=1;
+        while(stack.length){ const i=stack.pop(), x=i%ww, y=(i/ww)|0;
+            for(let d=0;d<nd;d++){ const nx=x+dirs[d*2], ny=y+dirs[d*2+1];
+                if(nx<0||ny<0||nx>=ww||ny>=wh) continue; const j=ny*ww+nx;
+                if(!m[j] && pass[j]){ m[j]=1; stack.push(j);} } }
+        return m;
+    };
+    const seed=ly*ww+lx, r=bucketGapClose;
+    let mask;
+    if (r<=0) mask=flood(P,seed);
+    else {
+        const dist=new Uint8Array(n);
+        for(let i=0;i<n;i++) dist[i]=P[i]?r+1:0;
+        for(let pass=1;pass<=r;pass++){
+            for(let i=0;i<n;i++){ if(dist[i]!==r+1) continue; const x=i%ww,y=(i/ww)|0;
+                let near=false;
+                for(let dy=-1;dy<=1&&!near;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=ww||ny>=wh) continue; if(dist[ny*ww+nx]===pass-1){near=true;break;} }
+                if(near) dist[i]=pass+100; }
+            for(let i=0;i<n;i++) if(dist[i]===pass+100) dist[i]=pass;
+        }
+        if (dist[seed]<=r) mask=flood(P,seed);
+        else {
+            const core=new Uint8Array(n); for(let i=0;i<n;i++) core[i]=dist[i]>r?1:0;
+            const owner=new Uint8Array(n);
+            const queue=new Int32Array(n); let qh=0, qt=0;
+            const coreSeed=flood(core,seed);
+            for(let i=0;i<n;i++) if(core[i]){ owner[i]=coreSeed[i]?1:2; }
+            for(let i=0;i<n;i++) if(owner[i]===2) queue[qt++]=i;
+            for(let i=0;i<n;i++) if(owner[i]===1) queue[qt++]=i;
+            let levelEnd=qt;
+            while(qh<qt){
+                const i=queue[qh++], o=owner[i], x=i%ww, y=(i/ww)|0;
+                for(let d=0;d<nd;d++){ const nx=x+dirs[d*2], ny=y+dirs[d*2+1];
+                    if(nx<0||ny<0||nx>=ww||ny>=wh) continue; const j=ny*ww+nx;
+                    if(P[j] && !owner[j]){ owner[j]=o; queue[qt++]=j; } }
+                if(qh===levelEnd){
+                    const lvl=queue.slice(levelEnd,qt); let k=levelEnd;
+                    for(const j of lvl) if(owner[j]===2) queue[k++]=j;
+                    for(const j of lvl) if(owner[j]===1) queue[k++]=j;
+                    levelEnd=qt; }
+            }
+            mask=new Uint8Array(n); for(let i=0;i<n;i++) if(owner[i]===1) mask[i]=1;
+        }
+    }
+    mask=bucketGrowMask(mask, sel, x0, y0, ww, wh);
+    let count=0, bx0=ww, by0=wh, bx1=-1, by1=-1;
+    for(let y=0, i=0;y<wh;y++) for(let x=0;x<ww;x++,i++) if(mask[i]){ count++; if(x<bx0)bx0=x; if(x>bx1)bx1=x; if(y<by0)by0=y; if(y>by1)by1=y; }
+    return { mask, count, x0, y0, w:ww, h:wh, bx0, by0, bx1, by1 };
+}
+function bucketGlobalFill(sample, match, sel){
+    const g=bucketGrow, parts=[];
+    let count=0;
+    for (let ty=0; ty*TILE_SIZE<gridH; ty++) for (let tx=0; tx*TILE_SIZE<gridW; tx++){
+        const bx=tx*TILE_SIZE, by=ty*TILE_SIZE, bw=Math.min(TILE_SIZE, gridW-bx), bh=Math.min(TILE_SIZE, gridH-by);
+        if (sel && !sel.tiles.has(tileKey(tx,ty)) && !g) continue;
+        const ex0=Math.max(0,bx-g), ey0=Math.max(0,by-g), ew=Math.min(gridW,bx+bw+g)-ex0, eh=Math.min(gridH,by+bh+g)-ey0;
+        const m=bucketGrowMask(bucketPass(sample, match, sel, ex0, ey0, ew, eh), sel, ex0, ey0, ew, eh);
+        const out=new Uint8Array(bw*bh);
+        let n=0;
+        for (let y=0; y<bh; y++) for (let x=0, j=(by-ey0+y)*ew+(bx-ex0), i=y*bw; x<bw; x++, j++, i++) if (m[j]) { out[i]=1; n++; }
+        if (!n) continue;
+        count+=n;
+        parts.push({ mask: n===bw*bh ? BUCKET_ONES : out, count:n, x0:bx, y0:by, w:bw, h:bh });
+    }
+    return { count, parts };
+}
+function computeBucketMask(sample, sx, sy, tol, size0){
+    const W=gridW, H=gridH;
+    if (sx<0||sy<0||sx>=W||sy>=H) return null;
+    const match=bucketMatcher(sample, sx, sy, tol);
+    const sel = (wandSelection && wandSelectionCount>0) ? wandSelection : null;
+    if (sel && !sel.get(sx,sy)) return { count:0, parts:[] };
+    if (bucketGlobal) return bucketGlobalFill(sample, match, sel);
+    const margin=bucketGapClose+2;
+    for (let size=size0||BUCKET_WINDOW0;; size*=2){
+        const w=Math.min(W,size), h=Math.min(H,size);
+        const x0=Math.max(0,Math.min(W-w,sx-(w>>1))), y0=Math.max(0,Math.min(H-h,sy-(h>>1)));
+        const res=bucketFillWindow(bucketPass(sample, match, sel, x0, y0, w, h), sel, sx-x0, sy-y0, x0, y0, w, h);
+        if (!res.count || (w>=W && h>=H)) return res;
+        const near=(x0>0 && res.bx0<margin) || (x0+w<W && w-1-res.bx1<margin) || (y0>0 && res.by0<margin) || (y0+h<H && h-1-res.by1<margin);
+        if (!near) return res;
+    }
+}
+function bucketParts(res){ return !res ? [] : (res.parts || [res]); }
+function bucketPartHas(p, x, y){ x-=p.x0; y-=p.y0; return x>=0 && y>=0 && x<p.w && y<p.h && !!p.mask[y*p.w+x]; }
+function bucketEach(res, fn){
+    if (!res) return;
+    if (res instanceof SelMask) { res.forEach(fn); return; }
+    for (const p of bucketParts(res)) { const m=p.mask, w=p.w; for (let y=0; y<p.h; y++) for (let x=0, i=y*w; x<w; x++, i++) if (m[i]) fn(p.x0+x, p.y0+y); }
+}
+function bucketToSel(res){
+    const s=new SelMask();
+    for (const p of bucketParts(res)) s.addWindow(p.mask, p.x0, p.y0, p.w, p.h);
+    return s;
 }
 
 // Writes the current colour into every masked pixel of the active
 // layer. Callers own beginEdit()/commitEdit().
-function applyBucketMask(mask){
-    if(!mask) return;
-    const W=gridW, N=W*gridH;
-    bulkPixelWrite(()=>{ for(let i=0;i<N;i++) if(mask[i]) plot(i%W,(i/W)|0); });
+function applyBucketMask(res){
+    if(!res) return;
+    bulkPixelWrite(()=>bucketEach(res, (x,y)=>plot(x,y)));
 }
 
 // Live preview of a pending fill, drawn on the shape-preview canvas.
-function showBucketPreview(mask){
-    const canvas=document.getElementById('shapePreview'); if(!canvas||!mask) return;
-    if(canvas.width!==gridW||canvas.height!==gridH){ canvas.width=gridW; canvas.height=gridH; }
-    canvas.style.width=(gridW*scale)+'px'; canvas.style.height=(gridH*scale)+'px';
-    const ctx=canvas.getContext('2d'), img=ctx.createImageData(gridW,gridH), d=img.data;
+function showBucketPreview(res){
+    const canvas=document.getElementById('shapePreview'); if(!canvas||!res) return;
+    const parts=bucketParts(res).filter(p=>p.count!==0);
+    if(!parts.length){ canvas.style.display='none'; return; }
+    const bx0=Math.min(...parts.map(p=>p.x0)), by0=Math.min(...parts.map(p=>p.y0));
+    const bw=Math.max(...parts.map(p=>p.x0+p.w))-bx0, bh=Math.max(...parts.map(p=>p.y0+p.h))-by0;
+    const k=Math.max(1,Math.ceil(Math.max(bw,bh)/2048)), cw=Math.ceil(bw/k), chh=Math.ceil(bh/k);
+    if(canvas.width!==cw||canvas.height!==chh){ canvas.width=cw; canvas.height=chh; }
+    canvas.style.left=(bx0*scale)+'px'; canvas.style.top=(by0*scale)+'px';
+    canvas.style.width=(cw*k*scale)+'px'; canvas.style.height=(chh*k*scale)+'px';
+    const ctx=canvas.getContext('2d'), img=new ImageData(cw,chh), d=img.data;
     let r=255,g=255,b=255,a=150;
     const m=String(selectedColor||'').match(/^#([0-9a-f]{6})$/i);
     if(m){ r=parseInt(m[1].slice(0,2),16); g=parseInt(m[1].slice(2,4),16); b=parseInt(m[1].slice(4,6),16); a=230; }
-    for(let i=0;i<mask.length;i++) if(mask[i]){ const k=i*4; d[k]=r; d[k+1]=g; d[k+2]=b; d[k+3]=a; }
+    for(const p of parts){ const pm=p.mask;
+        for(let y=0;y<p.h;y++){ const row=((p.y0-by0+y)/k|0)*cw; for(let x=0,i=y*p.w;x<p.w;x++,i++) if(pm[i]){ const j=(row+((p.x0-bx0+x)/k|0))*4; d[j]=r; d[j+1]=g; d[j+2]=b; d[j+3]=a; } }
+    }
     ctx.putImageData(img,0,0);
     canvas.style.display='block';
 }
@@ -9175,17 +9370,40 @@ function fillWholeSelection(){
     if (openPanelName === 'layers') renderLayersPanel();
 }
 
+function wandWindowed(sx, sy, readMatch){
+    const W=gridW, H=gridH, out=new SelMask();
+    if (wandGlobal) {
+        for (let ty=0; ty*TILE_SIZE<H; ty++) for (let tx=0; tx*TILE_SIZE<W; tx++){
+            const x0=tx*TILE_SIZE, y0=ty*TILE_SIZE, w=Math.min(TILE_SIZE,W-x0), h=Math.min(TILE_SIZE,H-y0), m=readMatch(x0,y0,w,h);
+            const a=new Uint8Array(w*h);
+            for (let i=0; i<w*h; i++) if (m(i)) a[i]=1;
+            out.addWindow(a, x0, y0, w, h);
+        }
+        return out;
+    }
+    for (let size=BUCKET_WINDOW0;; size*=2){
+        const w=Math.min(W,size), h=Math.min(H,size);
+        const x0=Math.max(0,Math.min(W-w,sx-(w>>1))), y0=Math.max(0,Math.min(H-h,sy-(h>>1)));
+        const m=readMatch(x0,y0,w,h), seen=new Uint8Array(w*h), stack=[(sy-y0)*w+(sx-x0)];
+        let edge=false;
+        while(stack.length){ const p=stack.pop(); if(seen[p]) continue; if(!m(p)) { seen[p]=1; continue; } seen[p]=2;
+            const px=p%w, py=(p-px)/w;
+            if ((px===0 && x0>0) || (px===w-1 && x0+w<W) || (py===0 && y0>0) || (py===h-1 && y0+h<H)) edge=true;
+            if(px>0&&!seen[p-1])stack.push(p-1); if(px<w-1&&!seen[p+1])stack.push(p+1); if(py>0&&!seen[p-w])stack.push(p-w); if(py<h-1&&!seen[p+w])stack.push(p+w); }
+        if (!edge || (w>=W && h>=H)) return out.addWindow(seen, x0, y0, w, h, 2);
+    }
+}
 // Wand on a reference layer: samples the reference image as drawn on the grid (RGB distance, alpha must also be near).
 function performReferenceWandSelection(layer,x,y){
-    const c=document.createElement('canvas'); c.width=gridW; c.height=gridH; const cx=c.getContext('2d');
-    try{ layer.drawInto(cx, !(layer.isPixelated && layer.isPixelated())); }catch(_){ return; }
-    const d=cx.getImageData(0,0,gridW,gridH).data, W=gridW, H=gridH, ti=(y*W+x)*4;
-    const tr=d[ti],tg=d[ti+1],tb=d[ti+2],ta=d[ti+3];
+    const smooth=!(layer.isPixelated && layer.isPixelated());
+    const read=(x0,y0,rw,rh)=>{ const c=document.createElement('canvas'); c.width=rw; c.height=rh; const cx=c.getContext('2d'); cx.translate(-x0,-y0); layer.drawInto(cx, smooth); return cx.getImageData(0,0,rw,rh).data; };
+    let t;
+    try{ t=read(x,y,1,1); }catch(_){ return; }
+    const tr=t[0],tg=t[1],tb=t[2],ta=t[3];
     const maxD=wandFuzzy ? (wandTolerance/100)*Math.sqrt(255*255*3) : 0;
-    const match=i=>{ const a=d[i+3]; if(ta<8||a<8) return (ta<8)===(a<8); if(Math.abs(a-ta)>Math.max(8,maxD)) return false; const dr=d[i]-tr,dg=d[i+1]-tg,db=d[i+2]-tb; return Math.sqrt(dr*dr+dg*dg+db*db)<=maxD; };
-    const out=new Uint8Array(W*H);
-    if(wandGlobal){ for(let p=0;p<W*H;p++) if(match(p*4)) out[p]=1; }
-    else { const stack=[y*W+x]; const seen=new Uint8Array(W*H); while(stack.length){ const p=stack.pop(); if(seen[p]) continue; seen[p]=1; if(!match(p*4)) continue; out[p]=1; const px=p%W, py=(p-px)/W; if(px>0)stack.push(p-1); if(px<W-1)stack.push(p+1); if(py>0)stack.push(p-W); if(py<H-1)stack.push(p+W); } }
+    const match=(d,i)=>{ const a=d[i+3]; if(ta<8||a<8) return (ta<8)===(a<8); if(Math.abs(a-ta)>Math.max(8,maxD)) return false; const dr=d[i]-tr,dg=d[i+1]-tg,db=d[i+2]-tb; return Math.sqrt(dr*dr+dg*dg+db*db)<=maxD; };
+    let out;
+    try{ out=wandWindowed(x,y,(x0,y0,w,h)=>{ const d=read(x0,y0,w,h); return p=>match(d,p*4); }); }catch(_){ return; }
     const before=selectionSnapshot();
     applySelectionMask(out,pixelSelectionMode);
     recordSelectionUndo(before,selectionSnapshot());
@@ -9194,29 +9412,20 @@ function performWandSelection(x,y){
     const layer=activeLayer();
     if(layer && layer.type==='reference'){ if(x>=0&&y>=0&&x<gridW&&y<gridH) performReferenceWandSelection(layer,x,y); return; }
     if(!isPixelLike(layer) || x<0||y<0||x>=gridW||y>=gridH)return;
-    const W=gridW, H=gridH, src=layer.toU32(), out=new Uint8Array(W*H), start=y*W+x, matches=wandMatcher(src[start]);
-    if(wandGlobal){
-        for(let i=0;i<src.length;i++) if(matches(src[i])) out[i]=1;
-    }else{
-        const stack=[start]; out[start]=1;
-        const visit=j=>{ if(!out[j] && matches(src[j])){ out[j]=1; stack.push(j); } };
-        while(stack.length){
-            const i=stack.pop(), px=i%W;
-            if(px>0) visit(i-1); if(px<W-1) visit(i+1); if(i>=W) visit(i-W); if(i<W*(H-1)) visit(i+W);
-        }
-    }
+    const matches=wandMatcher(layer.getU32(x,y));
+    const out=wandWindowed(x,y,(x0,y0,w,h)=>{ const src=layer.regionU32(x0,y0,w,h); return p=>matches(src[p]); });
     const before=selectionSnapshot();
     applySelectionMask(out,pixelSelectionMode);
     recordSelectionUndo(before,selectionSnapshot());
 }
 function applySelectionMask(incoming, mode){
-    const size=gridW*gridH;
-    if(!wandSelection || wandSelection.length!==size || mode==='replace'){ wandSelection=new Uint8Array(size); wandSelectionCount=0; }
-    for(let i=0;i<size;i++){
-        if(mode==='add'){ if(incoming[i]&&!wandSelection[i]){wandSelection[i]=1;wandSelectionCount++;} }
-        else if(mode==='subtract'){ if(incoming[i]&&wandSelection[i]){wandSelection[i]=0;wandSelectionCount--;} }
-        else if(incoming[i]&&!wandSelection[i]){wandSelection[i]=1;wandSelectionCount++;}
+    if(!(incoming instanceof SelMask)) incoming=bucketToSel(incoming);
+    if(mode==='replace') wandSelection=incoming;
+    else {
+        if(!wandSelection || wandSelection.W!==gridW || wandSelection.H!==gridH) wandSelection=new SelMask();
+        wandSelection.combine(incoming, mode==='subtract');
     }
+    wandSelectionCount=wandSelection.count;
     selection=selectionBoundsFromMask(wandSelection);
     renderWandSelection();
 }
@@ -9234,10 +9443,10 @@ function pointInPolygon(px,py,pts){
 }
 function performLassoSelection(points){
     if(!points||points.length<3)return;
-    const out=new Uint8Array(gridW*gridH);
+    const out=new SelMask();
     let minX=gridW-1,maxX=0,minY=gridH-1,maxY=0;
     points.forEach(p=>{minX=Math.max(0,Math.min(minX,Math.floor(p.x)));maxX=Math.min(gridW-1,Math.max(maxX,Math.ceil(p.x)));minY=Math.max(0,Math.min(minY,Math.floor(p.y)));maxY=Math.min(gridH-1,Math.max(maxY,Math.ceil(p.y)));});
-    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)if(pointInPolygon(x+.5,y+.5,points))out[y*gridW+x]=1;
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++)if(pointInPolygon(x+.5,y+.5,points))out.set(x,y,1);
     const before=selectionSnapshot();
     applySelectionMask(out,pixelSelectionMode);
     recordSelectionUndo(before,selectionSnapshot());
@@ -9257,12 +9466,7 @@ function performWandDelete(){
     if(!hasWandSelection())return;
     const layer=activeLayer(); if(!isPixelLike(layer))return;
     const snap=beginEdit();
-    const mask=wandSelection;
-    // y-outer walks the mask in memory order; bulkPixelWrite collapses
-    // what used to be one full-layer render per deleted pixel into one.
-    bulkPixelWrite(()=>{
-        for(let y=0;y<gridH;y++){ const row=y*gridW; for(let x=0;x<gridW;x++) if(mask[row+x]) layer.plot(x,y,null); }
-    });
+    bulkPixelWrite(()=>wandSelection.forEach((x,y)=>layer.plot(x,y,null)));
     commitEdit(snap); clearWandSelection();
 }
 
@@ -9612,16 +9816,20 @@ function ellipseOutlinePixels(x0, y0, x1, y1) {
 function showShapePreview(kind, start, end) {
     const canvas = document.getElementById('shapePreview');
     if (!canvas) return;
-    canvas.width = gridW; canvas.height = gridH;
-    canvas.style.width = (gridW * scale) + 'px';
-    canvas.style.height = (gridH * scale) + 'px';
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, gridW, gridH);
     const pts = mirrorPointList(kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
               : kind === 'rect' ? rectOutlinePixels(start.x, start.y, end.x, end.y)
-              : ellipseOutlinePixels(start.x, start.y, end.x, end.y));
+              : ellipseOutlinePixels(start.x, start.y, end.x, end.y)).filter(([x, y]) => x >= 0 && x < gridW && y >= 0 && y < gridH);
+    if (!pts.length) { canvas.style.display = 'none'; return; }
+    let x0 = gridW, y0 = gridH, x1 = 0, y1 = 0;
+    pts.forEach(([x, y]) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; });
+    const cw = x1 - x0 + 1, chh = y1 - y0 + 1;
+    canvas.width = cw; canvas.height = chh;
+    canvas.style.left = (x0 * scale) + 'px'; canvas.style.top = (y0 * scale) + 'px';
+    canvas.style.width = (cw * scale) + 'px'; canvas.style.height = (chh * scale) + 'px';
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, cw, chh);
     ctx.fillStyle = selectedColor || '#000000';
-    pts.forEach(([x, y]) => { if (x >= 0 && x < gridW && y >= 0 && y < gridH) ctx.fillRect(x, y, 1, 1); });
+    pts.forEach(([x, y]) => ctx.fillRect(x - x0, y - y0, 1, 1));
     canvas.style.display = 'block';
 }
 // Hides the live shape-tool preview overlay once a shape is committed or cancelled.
@@ -9673,18 +9881,20 @@ function computeBucketMaskMirrored(sample, x, y, tol) {
     const res = computeBucketMask(sample, x, y, tol);
     const t = mirrorTargets(x, y);
     if (t.length < 2) return res;
-    let mask = res && res.count ? res.mask : null;
+    const parts = res && res.count ? bucketParts(res).slice() : [];
+    let count = res && res.count ? res.count : 0;
     for (let j = 1; j < t.length; j++) {
         const [mx, my] = t[j];
         if (mx < 0 || my < 0 || mx >= gridW || my >= gridH) continue;
-        if (mask && mask[my * gridW + mx]) continue;
+        if (parts.some(p => bucketPartHas(p, mx, my))) continue;
         const r = computeBucketMask(sample, mx, my, tol);
         if (!r || !r.count) continue;
-        if (!mask) mask = r.mask; else for (let i = 0; i < mask.length; i++) if (r.mask[i]) mask[i] = 1;
+        const prev = parts.slice();
+        bucketEach(r, (px, py) => { if (!prev.some(p => bucketPartHas(p, px, py))) count++; });
+        parts.push(...bucketParts(r));
     }
-    if (!mask) return res;
-    let count = 0; for (let i = 0; i < mask.length; i++) if (mask[i]) count++;
-    return { mask, count };
+    if (!parts.length) return res;
+    return { count, parts };
 }
 function setMirrorAxis(axis) {
     const l = activeLayer(); if (!isPixelLike(l)) return;
@@ -11242,7 +11452,7 @@ function setupDrawingEvents() {
         }
         if (currentTool === 'bucket') {
             const res = computeBucketMaskMirrored(buildBucketSample(layer), x, y);
-            if (res && res.count) applyBucketMask(res.mask);
+            if (res && res.count) applyBucketMask(res);
         } else plot(x, y);
     };
 
@@ -11262,10 +11472,9 @@ function setupDrawingEvents() {
         }
     };
     const commitRectSelection = (sel) => {
-        const mask=new Uint8Array(gridW*gridH);
-        let count=0;
-        if(sel) for(let yy=sel.y0;yy<=sel.y1;yy++) for(let xx=sel.x0;xx<=sel.x1;xx++){mask[yy*gridW+xx]=1;count++;}
-        setSelectionRaw(mask,count,sel);
+        const mask=new SelMask();
+        if(sel) mask.fillRect(sel.x0,sel.y0,sel.x1,sel.y1);
+        setSelectionRaw(mask,mask.count,sel);
     };
     const startSelectionDrag = (x, y) => {
         g.selectionBefore = selectionSnapshot();
@@ -12070,32 +12279,28 @@ function setupDrawingEvents() {
     };
     const updateBucketThreshold = (b) => {
         const res = computeBucketMaskMirrored(b.sample, b.x, b.y, b.tol);
-        b.mask = res ? res.mask : null;
-        showBucketPreview(b.mask);
+        b.mask = res && res.count ? res : null;
+        if (b.mask) showBucketPreview(b.mask); else hideShapePreview();
         showBucketThresholdHud(b.tol, res ? res.count : 0);
     };
     const swipeFillAt = (b, px, py) => {
         if (px < 0 || py < 0 || px >= gridW || py >= gridH) return;
-        const i = py * gridW + px;
-        if (b.filled[i]) return;
-        // Sample fresh each time so earlier swipe fills count as boundaries.
+        if (b.filled.get(px, py)) return;
         const layer = activeLayer();
         const sample = buildBucketSample(layer);
-        // Only fill areas that look like the one the swipe started on, so
-        // crossing a line fills the next gap instead of recolouring the line.
-        const k = i * 4;
-        if (!b.startRGBA) b.startRGBA = [sample[k], sample[k+1], sample[k+2], sample[k+3]];
+        const c = sample.rgba(px, py, 1, 1);
+        if (!b.startRGBA) b.startRGBA = [c[0], c[1], c[2], c[3]];
         const [sr, sg, sb, sa] = b.startRGBA;
         let same;
-        if (sa === 0 || sample[k+3] === 0) same = sa === 0 && sample[k+3] === 0;
-        else if (!bucketFuzzy) same = sample[k] === sr && sample[k+1] === sg && sample[k+2] === sb && sample[k+3] === sa;
-        else same = Math.hypot(sample[k]-sr, sample[k+1]-sg, sample[k+2]-sb) <= (bucketTolerance/100) * Math.sqrt(255*255*3);
-        if (!same) { b.filled[i] = 1; return; }
+        if (sa === 0 || c[3] === 0) same = sa === 0 && c[3] === 0;
+        else if (!bucketFuzzy) same = c[0] === sr && c[1] === sg && c[2] === sb && c[3] === sa;
+        else same = Math.hypot(c[0]-sr, c[1]-sg, c[2]-sb) <= (bucketTolerance/100) * Math.sqrt(255*255*3);
+        if (!same) { b.filled.set(px, py, 1); return; }
         const res = computeBucketMaskMirrored(sample, px, py);
-        if (!res || !res.count) { b.filled[i] = 1; return; }
-        applyBucketMask(res.mask);
-        for (let k = 0; k < res.mask.length; k++) if (res.mask[k]) b.filled[k] = 1;
-        b.filled[i] = 1;
+        if (!res || !res.count) { b.filled.set(px, py, 1); return; }
+        applyBucketMask(res);
+        b.filled.combine(bucketToSel(res));
+        b.filled.set(px, py, 1);
     };
     const moveBucketGesture = (x, y) => {
         const b = g.bucket; if (!b) return;
@@ -12105,7 +12310,7 @@ function setupDrawingEvents() {
             clearTimeout(b.timer);
             if (!bucketSwipe) { b.mode = 'tapOnly'; return; }
             b.mode = 'swipe';
-            b.filled = new Uint8Array(gridW * gridH);
+            b.filled = new SelMask();
             swipeFillAt(b, b.x, b.y);
             b.last = { x: b.x, y: b.y };
         }
@@ -14248,7 +14453,7 @@ function xfOpen() {
         const rgba = xfLayerRGBA(layer);
         const sel = hasWandSelection() ? wandSelection : null;
         const rect = !sel && selection ? selection : null;
-        const isSel = (x, y) => sel ? !!sel[y * W + x] : rect ? (x >= rect.x0 && x <= rect.x1 && y >= rect.y0 && y <= rect.y1) : true;
+        const isSel = (x, y) => sel ? !!sel.get(x, y) : rect ? (x >= rect.x0 && x <= rect.x1 && y >= rect.y0 && y <= rect.y1) : true;
         const selecting = !!(sel || rect);
         // Bounds: the selection's shape when selecting (transparent selected
         // cells move too), otherwise the layer's visible pixels.
@@ -14728,8 +14933,8 @@ function xfDone() {
     xfClose();
     let selAfter = null;
     if (hadSel) {
-        let count = 0; for (let i = 0; i < res.mask.length; i++) if (res.mask[i]) count++;
-        selAfter = { mask: res.mask, count, rect: count ? selectionBoundsFromMask(res.mask) : null };
+        const m = SelMask.fromArray(res.mask, W, H);
+        selAfter = { mask: m, count: m.count, rect: m.count ? m.bounds() : null };
     }
     const entry = { type: 'layerTransform', kind: 'pixel', frameIndex: activeFrameIndex, layerId: layer.id, selBefore, selAfter };
     const pending = beginLayerCapture(layer, activeFrameIndex);
