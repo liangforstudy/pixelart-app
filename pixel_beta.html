@@ -349,9 +349,6 @@
         #galleryStorageStatus.warn { color: #f0c36a; }
         #galleryStorageStatus .storage-status-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
         #galleryStorageStatus .storage-status-actions .btn { flex: 0 0 auto; padding: 6px 12px; font-size: 11px; }
-        /* Size-gated raster tools keep their greyed look now that they are
-           no longer `disabled` -- see applyCanvasSizeToolGating for why. */
-        .tool-btn.size-gated { opacity: 0.35; }
 
         .gallery-card {
             background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 12px;
@@ -1276,7 +1273,7 @@
 
         <div class="picker-label" style="margin-top:14px;">Import Image</div>
         <button class="btn-start" id="hubImportImageBtn" style="width:260px; background:#2a2a2a;" onclick="handleImportImageClick()">🖼️ IMPORT AS NEW PROJECT</button>
-        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 2000px per side, scaled down proportionally if larger). Canvases over 999px on either side use image rendering automatically.</div>
+        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 2000px per side, scaled down proportionally if larger).</div>
         <input type="file" id="hubImageInput" accept="image/*" style="display:none">
 
         <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:10px;">No persistent storage yet -- projects only exist as files you save/load yourself.</div>
@@ -1791,14 +1788,6 @@
                     <input type="range" id="historyMemoryBudgetSlider" min="16" max="1024" step="16" oninput="uiAction(() => setHistoryMemoryBudgetMiB(this.value))" style="flex:1;">
                     <span id="historyMemoryBudgetLabel" style="font-size:10px;color:#ccc;width:52px;text-align:right;">64 MiB</span>
                 </div>
-                <div class="panel-subtitle">Raster Tool Size Gate</div>
-                <div class="row" style="align-items:center; gap:6px;">
-                    <input type="range" id="rasterToolGateThresholdSlider" min="10000" max="16000000" step="10000" oninput="uiAction(() => setRasterToolGateThresholdPx(this.value))" style="flex:1;">
-                    <span id="rasterToolGateThresholdLabel" style="font-size:10px;color:#ccc;width:70px;text-align:right;">1,000,000 px</span>
-                </div>
-                <div class="row">
-                    <button class="btn" id="forceEnableRasterToolsBtn" onclick="uiAction(toggleForceEnableRasterTools)">🔓 FORCE-ENABLE RASTER TOOLS</button>
-                </div>
                 <div class="panel-subtitle">Log Capture</div>
                 <div class="row">
                     <button class="btn" id="logToggle-touch" onclick="uiAction(() => setLogToggle('touch', !logTouchEnabled))">👆 TOUCH</button>
@@ -1822,7 +1811,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_2';
+const BUILD_VERSION = 'V2_9_3';
 
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
 const tileKey = (tx, ty) => ty * 65536 + tx;
@@ -2100,32 +2089,6 @@ function toggleDebugUnrestrictedVector() {
 }
 
 
-// Debug-only: adjusts the raster-tool size-gating area threshold (total
-// pixels, width x height). Above this threshold, raster tools (pencil,
-// brush, soft brush, hard eraser, soft eraser -- TOOL_REGISTRY's 'raster'
-// category) are disabled in the Tools drawer, per the roadmap item 13
-// decision. Persisted the same way as the other debugOptions fields above.
-function setRasterToolGateThresholdPx(px) {
-    const clamped = Math.max(RASTER_GATE_THRESHOLD_MIN_PX, Math.min(RASTER_GATE_THRESHOLD_MAX_PX, Number(px) || DEFAULT_RASTER_GATE_THRESHOLD_PX));
-    rasterToolGateThresholdPx = clamped;
-    panelVisibility.debugOptions.rasterToolGateThresholdPx = clamped;
-    savePanelVisibility();
-    const label = document.getElementById('rasterToolGateThresholdLabel');
-    if (label) label.textContent = clamped.toLocaleString() + ' px';
-    applyCanvasSizeToolGating();
-}
-
-// Debug-only: force-enables raster tools regardless of canvas area,
-// overriding the size gate. Persisted the same way as the toggles above.
-function toggleForceEnableRasterTools() {
-    forceEnableRasterTools = !forceEnableRasterTools;
-    panelVisibility.debugOptions.forceEnableRasterTools = forceEnableRasterTools;
-    savePanelVisibility();
-    const btn = document.getElementById('forceEnableRasterToolsBtn');
-    if (btn) btn.classList.toggle('active', forceEnableRasterTools);
-    applyCanvasSizeToolGating();
-}
-
 // Prints the current build version to the TRACE log (visible even without
 // opening the Debug drawer to look at the static label) and briefly flashes
 // the version on the button itself, so a tap gives immediate, unambiguous
@@ -2174,14 +2137,6 @@ function refreshDebugStats() {
     const label = document.getElementById('historyMemoryBudgetLabel');
     if (slider && document.activeElement !== slider) slider.value = budgetMb;
     if (label) label.textContent = budgetMb + ' MiB';
-    // Same sync need as the History Memory Budget slider above, for the
-    // raster-tool size-gate threshold slider and its force-enable toggle.
-    const gateSlider = document.getElementById('rasterToolGateThresholdSlider');
-    const gateLabel = document.getElementById('rasterToolGateThresholdLabel');
-    if (gateSlider && document.activeElement !== gateSlider) gateSlider.value = rasterToolGateThresholdPx;
-    if (gateLabel) gateLabel.textContent = rasterToolGateThresholdPx.toLocaleString() + ' px';
-    const forceBtn = document.getElementById('forceEnableRasterToolsBtn');
-    if (forceBtn) forceBtn.classList.toggle('active', forceEnableRasterTools);
 }
 
 /* ============================================================
@@ -2268,9 +2223,6 @@ const TOOL_REGISTRY = [
     { id:'vgradient',    label:'🌈 GRADIENT',        category:'gradient', section:'toolRow-gradient' }
 ];
 window.TOOL_REGISTRY = TOOL_REGISTRY;
-// Convenience lookup used by the size-gating feature (see
-// applyCanvasSizeToolGating()) to know which tool ids are raster.
-const RASTER_TOOL_IDS = TOOL_REGISTRY.filter(t => t.category === 'raster').map(t => t.id);
 // Vector-only tools (used by updateToolVisibility to show/hide the vector
 // sub-mode row) -- derived from the registry rather than hand-duplicated,
 // so adding a new vector tool to TOOL_REGISTRY (e.g. a future `vmove`)
@@ -3763,7 +3715,7 @@ let panelVisibility = { tools:true, view:true, colors:true, layers:true, file:tr
     // top level so it stays visually distinct from the panel-tab booleans
     // above, even though nothing currently iterates this object's keys in
     // a way that would actually break if it were flat.
-    debugOptions: { unrestrictedVector:false, logTouch:false, logJs:false, logTrace:false, rasterToolGateThresholdPx:1000000, forceEnableRasterTools:false }
+    debugOptions: { unrestrictedVector:false, logTouch:false, logJs:false, logTrace:false }
 };
 try { const saved=JSON.parse(localStorage.getItem('pixelAppPanelVisibility')||'null'); if(saved && typeof saved==='object') panelVisibility={...panelVisibility,...saved,debugOptions:{...panelVisibility.debugOptions,...(saved.debugOptions||{})}}; } catch(e) {}
 function savePanelVisibility(){ try{ localStorage.setItem('pixelAppPanelVisibility', JSON.stringify(panelVisibility)); }catch(e){} }
@@ -4216,6 +4168,25 @@ function setupEdgeSwipe(zoneId, drawerName, expectDirection, opener) {
 var stage = null;
 const STAGE_P32 = 4294967296, STAGE_P36 = 68719476736, STAGE_HALF = TILE_SIZE >> 1, STAGE_QB = STAGE_HALF * STAGE_HALF * 4, STAGE_TB = TILE_CELLS * 4;
 const STAGE_BLEND_IDS = { 'source-over': 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'color-dodge': 6, 'color-burn': 7, 'hard-light': 8, 'soft-light': 9, difference: 10, exclusion: 11, hue: 12, saturation: 13, color: 14, luminosity: 15 };
+function stageOwnsPixels() { return !!(stage && stage.on); }
+function stageAllPixelLayers() {
+    const out = new Set();
+    (frames || []).forEach(f => (f.layers || []).forEach(l => { if (l && isPixelLike(l)) out.add(l); }));
+    (layers || []).forEach(l => { if (l && isPixelLike(l)) out.add(l); });
+    return out;
+}
+function pixelLayerPreview(layer, maxSide) {
+    const i = layers.indexOf(layer), above = i >= 0 ? layers[i + 1] : null;
+    if (layer.type === 'pixel' && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === layer.id && above.visible) return compositeMaskOrClip(layer, above);
+    const mp = stageSyncLayer(layer);
+    const L = Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(Math.max(layer.gridW, layer.gridH) / Math.max(1, maxSide)))));
+    if (L > 0) stageFlushMips(mp, L, Infinity);
+    const f = 1 << L, c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(layer.gridW / f)); c.height = Math.max(1, Math.ceil(layer.gridH / f));
+    const g = c.getContext('2d');
+    for (const [k, t] of mp.levels[L].map) g.putImageData(new ImageData(new Uint8ClampedArray(stageTilePixels(t, stageScratch)), TILE_SIZE, TILE_SIZE), tileKeyX(k) * TILE_SIZE, tileKeyY(k) * TILE_SIZE);
+    return c;
+}
 function stageKick() {
     if (!stage) stage = makeStage();
     if (stage) stage.kick();
@@ -4715,7 +4686,10 @@ function stageSetOn(st, on) {
     st.on = on;
     st.canvas.style.display = on ? 'block' : 'none';
     container.classList.toggle('stage-on', on);
-    if (!on) refreshHookedComposites();
+    const all = stageAllPixelLayers();
+    if (on) { all.forEach(l => { l.el.width = 1; l.el.height = 1; }); return; }
+    all.forEach(l => { l.el.width = l.gridW; l.el.height = l.gridH; l.paintAll(); });
+    refreshHookedComposites();
 }
 function stageMatrix(st) {
     const r = container.getBoundingClientRect(), k = scale * cameraScale, rad = cameraRotation * Math.PI / 180;
@@ -4931,10 +4905,14 @@ class PixelLayer extends Layer {
         this.dirtyTiles = new Set();
         this.stageDirty = new Set();
         this._historyCapture = null;
-        this.el.width = w; this.el.height = h;
+        this.sizeEl();
         this._lastPasteRect = null;
     }
     toJSON() { return { id: this.id, type: this.type, name: this.name }; }
+    sizeEl() {
+        const own = stageOwnsPixels();
+        this.el.width = own ? 1 : this.gridW; this.el.height = own ? 1 : this.gridH;
+    }
     get pixelData() { return this.#grid || (this.#grid = makePixelGrid(this)); }
     set pixelData(data) { this.setPixelData(data); }
     #forget() { this.#wKey = this.#rKey = -1; this.#wTile = this.#rTile = this.#wCapture = null; }
@@ -5013,11 +4991,13 @@ class PixelLayer extends Layer {
         if (color != null && selectedProfile === 'mapart') color = mapartSnapColor(color);
         this.setU32(x, y, packColor(color));
         if (bulkPixelWriteDepth > 0) { bulkPixelWriteDirty.add(this); return; }
+        if (stageOwnsPixels()) { stageKick(); return; }
         this.ctx.clearRect(x, y, 1, 1);
         if (color) { this.ctx.fillStyle = color; this.ctx.fillRect(x, y, 1, 1); }
         stageKick();
     }
     paintAll() {
+        if (stageOwnsPixels()) { this.dirtyTiles.clear(); this.#forget(); stageKick(); return; }
         this.ctx.clearRect(0, 0, this.gridW, this.gridH);
         this.paintInto(this.ctx);
         this.dirtyTiles.clear();
@@ -5038,6 +5018,7 @@ class PixelLayer extends Layer {
         invalidateRenderer(this, 'pixel-document-state', true);
     }
     redrawDirty() {
+        if (stageOwnsPixels()) { this.dirtyTiles.clear(); this.#forget(); stageKick(); return; }
         for (const k of this.dirtyTiles) {
             const t = this.tiles.get(k), x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE;
             if (t) this.ctx.putImageData(t.img, x, y); else this.ctx.clearRect(x, y, TILE_SIZE, TILE_SIZE);
@@ -5062,7 +5043,7 @@ class PixelLayer extends Layer {
         this.tiles = new Map([...snap].map(([k, px]) => { const t = newTile(); t.px.set(px); return [k, t]; }));
         this.gridW = w; this.gridH = h;
         this.#grid = null; this.#forget();
-        this.el.width = w; this.el.height = h;
+        this.sizeEl();
         this.redrawFromData();
     }
     resizeAnchored(newW, newH, dx, dy) {
@@ -5074,7 +5055,7 @@ class PixelLayer extends Layer {
             const ox = tileKeyX(k) * TILE_SIZE + dx, oy = tileKeyY(k) * TILE_SIZE + dy;
             for (let i = 0; i < TILE_CELLS; i++) if (t.px[i]) this.setU32(ox + (i & TILE_MASK), oy + (i >> TILE_SHIFT), t.px[i]);
         }
-        this.el.width = newW; this.el.height = newH;
+        this.sizeEl();
         this.redrawFromData();
     }
     resizeToCanvas(newW, newH) { this.resizeAnchored(newW, newH, 0, 0); }
@@ -6350,17 +6331,6 @@ let showGridLines = false;
 let largeLayerThumbs = false;
 let currentPenWidth = 1; // grid units, used for new vector strokes/shapes
 let debugUnrestrictedVector = panelVisibility.debugOptions.unrestrictedVector; // debug-only: smooth display-resolution vector rendering instead of pixel-snapped
-// Raster-tool size-gating (roadmap item 13): above rasterToolGateThresholdPx
-// total pixels (width x height), raster tools are disabled in the Tools
-// drawer, steering the person toward vector/fill/wand tools instead.
-const RASTER_GATE_THRESHOLD_MIN_PX = 10000, RASTER_GATE_THRESHOLD_MAX_PX = 16000000;
-const DEFAULT_RASTER_GATE_THRESHOLD_PX = 1000000;
-let rasterToolGateThresholdPx = (() => {
-    const saved = panelVisibility.debugOptions.rasterToolGateThresholdPx;
-    if (typeof saved === 'number' && saved >= RASTER_GATE_THRESHOLD_MIN_PX && saved <= RASTER_GATE_THRESHOLD_MAX_PX) return saved;
-    return DEFAULT_RASTER_GATE_THRESHOLD_PX;
-})();
-let forceEnableRasterTools = !!panelVisibility.debugOptions.forceEnableRasterTools; // debug-only: overrides the size gate, re-enabling raster tools regardless of canvas area
 
 
 // Canvas transparency checkerboard (V1_44_2). The square size is measured
@@ -7463,7 +7433,8 @@ function makeThumbnail(layer, cssSize) {
         cx.fillStyle = '#4a4a4a';
         for (let yy = 0, r = 0; yy < size; yy += sq, r++) for (let xx = (r % 2) * sq; xx < size; xx += sq * 2) cx.fillRect(xx, yy, sq, sq);
         try {
-            if (layer.type === 'pixel' || layer.type === 'mask' || layer.type === 'clip' || layer.type === 'vector') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
+            if (isPixelLike(layer)) { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
+            else if (layer.type === 'vector') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
             else if (layer.type === 'reference') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
         } catch (e) { console.warn('thumbnail draw skipped:', e && e.message); }
         return c.toDataURL();
@@ -10073,7 +10044,7 @@ function hideLongPressTooltip() {
    "don't show again" checkbox and an explicit Dismiss button, a
    different thing from a timed notice.
    Repeat suppression is by message text: callers sit on paths that
-   re-run often (updateUI -> applyCanvasSizeToolGating), so showing
+   re-run often, so showing
    the identical message again while it is still on screen just
    restarts its timer rather than stacking or flickering.
    ============================================================ */
@@ -10367,7 +10338,6 @@ function handleToolBtn(t) {
     // rather than letting the tap do nothing. Placed before the
     // pixelToolDefs branch below, which would otherwise route straight
     // into window.selectPixelTool for exactly these tool ids.
-    if (rasterToolIsSizeGated(t)) { showAppToast(rasterGateToastMessage()); return; }
     // Portrait mode disables tools that don't fit its per-tile, fixed-size,
     // curated-palette model (Colour to Alpha bypasses the tile palette
     // entirely by design). PORTRAIT_TOOL_FALLBACK covers the pixelToolDefs
@@ -10806,7 +10776,6 @@ function updateUI() {
     krtSyncFromSelected();
     const edb = document.getElementById('coloursEyedropBtn'); if (edb) edb.classList.toggle('active', currentTool === 'eyedrop');
     document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b.dataset.tool === currentTool));
-    applyCanvasSizeToolGating();
     if (!['pencil','brush','softBrush','hardEraser','softEraser','eyedrop','wand','lasso','colorToAlpha'].includes(currentTool)) hideCursor();
     const wc = document.getElementById('wandControls'); if (wc) { const al = activeLayer(); wc.style.display = ((currentTool === 'wand' || currentTool === 'lasso') && (isPixelLike(al) || (al && al.type === 'reference'))) ? '' : 'none'; }
     const ca = document.getElementById('colorToAlphaControls'); if (ca) ca.style.display = (currentTool === 'colorToAlpha' && isPixelLike(activeLayer())) ? '' : 'none';
@@ -10819,60 +10788,6 @@ function updateUI() {
 }
 
 // Converts a CSS "rgb(r,g,b)" string (as read from an element's computed style) into "#RRGGBB".
-// Roadmap item 13: disables raster-category tool buttons (pencil, brush,
-// soft brush, hard eraser, soft eraser) when the active canvas's total
-// pixel area (gridW * gridH) exceeds rasterToolGateThresholdPx, unless
-// forceEnableRasterTools (Debug drawer) overrides it. If the currently
-// selected tool is one being disabled, falls back to 'bucket' (fill stays
-// enabled at any size per roadmap item 13) via handleToolBtn, the normal
-// tool-switch entry point -- this is the one place this function reaches
-// into tool selection, and it does so through the existing public entry
-// point rather than mutating currentTool directly.
-// This function is intentionally separate from updateToolVisibility():
-// it only ever sets `disabled`/a CSS class on the raster tool-btn
-// elements themselves, and never touches the show/hide logic for
-// #bucketControls/#wandControls/#pixelToolControls/etc. -- that logic
-// belongs to updateToolVisibility() and is out of scope here.
-// True when `id` is a raster tool currently switched off by the canvas
-// size gate. Single source of truth shared by applyCanvasSizeToolGating
-// (which greys the buttons) and handleToolBtn (which refuses the switch
-// and explains why).
-function rasterToolIsSizeGated(id) {
-    if (!RASTER_TOOL_IDS.includes(id)) return false;
-    if (forceEnableRasterTools) return false;
-    return ((gridW || 0) * (gridH || 0)) > rasterToolGateThresholdPx;
-}
-function rasterGateToastMessage() {
-    const area = (gridW || 0) * (gridH || 0);
-    return 'Pencil, brush and eraser tools are off on canvases above '
-        + rasterToolGateThresholdPx.toLocaleString() + ' pixels -- this one is '
-        + (gridW || 0) + ' x ' + (gridH || 0) + ' = ' + area.toLocaleString()
-        + '. Fill, wand, lasso and the shape tools still work. To re-enable them, '
-        + 'turn on "force enable raster tools" (or raise the threshold) in the Debug drawer.';
-}
-function applyCanvasSizeToolGating() {
-    const area = (gridW || 0) * (gridH || 0);
-    const shouldGate = !forceEnableRasterTools && area > rasterToolGateThresholdPx;
-    let currentToolWasGated = false;
-    RASTER_TOOL_IDS.forEach(id => {
-        document.querySelectorAll('.tool-btn[data-tool="' + id + '"]').forEach(btn => {
-            // V1_44_1: greyed via .size-gated instead of `disabled`. A
-            // disabled button dispatches no pointer or click events at
-            // all, so a tap on one was silently swallowed -- the person
-            // got no feedback and no way to find out why the tool was
-            // unreachable. Keeping it enabled lets handleToolBtn catch
-            // the tap and explain; the refusal itself lives there, so
-            // the tool still cannot actually be selected.
-            btn.disabled = false;
-            btn.classList.toggle('size-gated', shouldGate);
-        });
-        if (shouldGate && typeof currentTool !== 'undefined' && currentTool === id) currentToolWasGated = true;
-    });
-    // Only fires on a real forced switch (currentTool was a gated tool),
-    // which cannot repeat: handleToolBtn('bucket') moves currentTool off
-    // the gated set before the next updateUI pass re-runs this.
-    if (currentToolWasGated) { handleToolBtn('bucket'); showAppToast(rasterGateToastMessage()); }
-}
 
 // Session 7a (roadmap item 12, group blend modes): recursively composites
 // a group node's entire subtree -- nested groups, mask/clip hooks, vector
@@ -12592,7 +12507,7 @@ function setupDrawingEvents() {
 // composite path (flatten, mask/clip), so the preview shows the real
 // result with opacity, blend modes, groups and masks.
 let xfPreviewOverride = null; // { layer, canvas }
-function xfSourceFor(l) { return xfPreviewOverride && xfPreviewOverride.layer === l ? xfPreviewOverride.canvas : l.el; }
+function xfSourceFor(l) { return xfPreviewOverride && xfPreviewOverride.layer === l ? xfPreviewOverride.canvas : (isPixelLike(l) ? l.toCanvas() : l.el); }
 function renderRawPixelLayer(layer) {
     if (xfPreviewOverride && xfPreviewOverride.layer === layer) { const k = document.createElement('canvas'); k.width = gridW; k.height = gridH; k.getContext('2d').drawImage(xfPreviewOverride.canvas, 0, 0); return k; }
     const c = document.createElement('canvas');
@@ -12661,6 +12576,7 @@ function compositeMaskOrClip(base, effect) {
 // with no hooked effect (or whose effect layer is hidden) just get their
 // own normal content redrawn, undoing any previous composite.
 function refreshHookedComposites() {
+    if (stageOwnsPixels()) return;
     for (let i = 0; i < layers.length; i++) {
         const l = layers[i];
         if (l.type !== 'pixel' && l.type !== 'vector') continue;

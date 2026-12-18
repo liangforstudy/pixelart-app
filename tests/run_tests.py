@@ -335,7 +335,21 @@ async def test_pinch_rebases_live(pg):
 
 TILE_OPEN = "([w, h]) => new Promise(r => { const d = currentProjectSaveData('t'); d.gridW = w; d.gridH = h; d.frames.forEach(f => f.layers.forEach(l => l.dataURL = (() => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.toDataURL(); })())); openProjectFromSaveData(d, {}, () => r()); })"
 TILE_HASH = "() => { const u = activeLayer().toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; }"
-TILE_EL_MATCHES = "() => { const l = activeLayer(), d = l.el.getContext('2d').getImageData(0, 0, gridW, gridH).data, r = l.toRGBA(); for (let i = 3; i < d.length; i += 4) if (Math.abs(d[i] - r[i]) > 1) return false; return true; }"
+async def shown_matches_data(pg, pts):
+    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; resetCameraPanZoom(); layoutAll(); }")
+    worst = 0
+    for gx, gy in pts:
+        x, y = await grid_screen(pg, gx, gy)
+        await pg.evaluate("([x, y]) => { viewport.scrollLeft += x - innerWidth / 2; viewport.scrollTop += y - innerHeight / 2; }", [x, y])
+        sp = [await grid_screen(pg, gx + dx, gy + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        a = await screen_px(pg, sp)
+        await pg.evaluate("() => { stageForceDom = true; stageKick(); }"); await pg.wait_for_timeout(80)
+        b = await screen_px(pg, sp)
+        await pg.evaluate("() => { stageForceDom = false; stageKick(); }"); await pg.wait_for_timeout(80)
+        d = max(abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v))
+        if d > worst: worst = d; bad = [gx, gy, a, b]
+    if worst > 8: print('      shown vs data:', bad)
+    return worst <= 8
 
 async def open_tiles(pg, w, h):
     await pg.evaluate(TILE_OPEN, [w, h]); await pg.wait_for_timeout(500)
@@ -346,10 +360,10 @@ async def test_tiles_undo_across_edges(pg):
     check('tiles: a stroke over a tile corner touches only those tiles', r == [4, 1, 4], r)
     await pg.evaluate("() => undo()")
     check('tiles: undo empties every tile', await pg.evaluate("() => activeLayer().tiles.size") == 0)
-    check('tiles: undo repaints', await pg.evaluate(TILE_EL_MATCHES))
+    check('tiles: undo repaints', await shown_matches_data(pg, [(255, 255), (256, 261), (300, 300)]))
     await pg.evaluate("() => redo()")
     check('tiles: redo restores', [await px(pg, 255, 255), await px(pg, 256, 261), await px(pg, 599, 519)] == ['#FF0000'] * 3)
-    check('tiles: redo repaints', await pg.evaluate(TILE_EL_MATCHES))
+    check('tiles: redo repaints', await shown_matches_data(pg, [(255, 255), (256, 261), (300, 300)]))
 
 async def test_tiles_random_undo(pg):
     await open_tiles(pg, 400, 300)
@@ -372,7 +386,7 @@ async def test_tiles_random_undo(pg):
         return sum === historyMemoryBytes ? 'ok' : 'bytes ' + sum + ' vs ' + historyMemoryBytes;
     }""")
     check('tiles: 40 random edits undo and redo exactly, twice, and the byte count stays right', r == 'ok', r)
-    check('tiles: canvas matches the data afterwards', await pg.evaluate(TILE_EL_MATCHES))
+    check('tiles: canvas matches the data afterwards', await shown_matches_data(pg, [(20, 20), (200, 150), (390, 290)]))
 
 async def test_tiles_alpha_survives_save(pg):
     r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, 'rgba(255,0,0,0.5020)'); l.plot(4, 4, '#00FF00');
@@ -390,7 +404,7 @@ async def test_tiles_large_canvas_and_old_saves(pg):
 async def test_tiles_masked_layer_saves_unmasked(pg):
     r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, '#FF0000'); addHookedLayer('mask');
         const m = activeLayer(); const s = beginEdit(); m.plot(3, 3, '#000000'); commitEdit(s); refreshHookedComposites();
-        const shown = l.el.getContext('2d').getImageData(3, 3, 1, 1).data[3];
+        const shown = compositeMaskOrClip(l, m).getContext('2d').getImageData(3, 3, 1, 1).data[3];
         openProjectFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('t'))), {}, () => res([m.type, shown, layers[0].pixelData[3][3]])); })""")
     check('tiles: saving a masked layer keeps the hidden pixels', r == ['mask', 0, '#FF0000'], r)
 
@@ -540,10 +554,15 @@ async def test_stage_vector_and_reference(pg):
     check('stage: moving and flipping a reference redraws the stage', on and d <= 12, [on, d])
 
 async def test_stage_falls_back_to_dom(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(6, 6); }")
+    await pg.wait_for_timeout(100)
+    check('stage: the old full-size pixel layer canvases are freed while the stage draws', await pg.evaluate("() => stage.on && layers.every(l => !isPixelLike(l) || (l.el.width === 1 && l.el.height === 1))"))
     await pg.evaluate("() => { addVectorLayer(); const v = activeLayer(); v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20}]}); v.render(); addMaskLayer(); }")
     await pg.wait_for_timeout(150)
     st = await pg.evaluate("() => ({ on: stage.on, why: stage.why, vis: getComputedStyle(layers.find(l => l.type === 'vector').el).visibility })")
     check('stage: a vector layer with a mask falls back to the DOM layers', not st['on'] and st['vis'] == 'visible', st)
+    r = await pg.evaluate("() => { const l = layers[0]; return [l.el.width, l.el.height, Array.from(l.el.getContext('2d').getImageData(6, 6, 1, 1).data)]; }")
+    check('stage: falling back restores the old canvases with their pixels', r[:2] == [32, 32] and r[2] == [255, 0, 0, 255], r)
     await pg.evaluate("() => { const m = layers.find(l => l.type === 'mask'); m.visible = false; m.applyVisualState(); }")
     await pg.wait_for_timeout(150)
     check('stage: back on once the mask is hidden', await pg.evaluate("() => stage.on"))
