@@ -67,7 +67,7 @@ GROUPS = {
     'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
               ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
-              ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
+              ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -466,19 +466,87 @@ async def test_stage_follows_camera(pg):
     c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
     check('stage: pixel follows viewport scrolling', near_rgb(c[0], [255, 0, 0], 10), c[0])
 
+STAGE_SCENE = """() => {
+  const l1 = activeLayer();
+  bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) l1.setU32(x, y, packRGBA(x*8, 255-y*8, (x*y)&255, y < 4 ? 120 : 255)); });
+  l1.redrawFromData();
+  addPixelLayer();
+  const l2 = activeLayer();
+  bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=4;x<28;x++) l2.setU32(x, y, packRGBA(255-x*8, (x*5+y*3)&255, y*8, x > 24 ? 90 : 255)); });
+  l2.redrawFromData();
+  l2.opacity = 0.85; l2.applyVisualState();
+  window.__l1 = l1; window.__l2 = l2;
+}"""
+STAGE_GRID = [(x, y) for y in range(2, 32, 4) for x in range(2, 32, 4)]
+
+async def stage_vs_dom(pg):
+    pts = [await grid_screen(pg, x, y) for x, y in STAGE_GRID]
+    a = await screen_px(pg, pts)
+    on = await pg.evaluate("() => stage.on")
+    await pg.evaluate("() => { stageForceDom = true; stageKick(); }")
+    await pg.wait_for_timeout(100)
+    b = await screen_px(pg, pts)
+    await pg.evaluate("() => { stageForceDom = false; stageKick(); }")
+    await pg.wait_for_timeout(100)
+    return on, max(abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v))
+
+async def test_stage_blend_modes(pg):
+    await pg.evaluate(STAGE_SCENE)
+    worst = {}
+    for m in ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity']:
+        await pg.evaluate(f"() => {{ __l2.blendMode = '{m}'; __l2.applyVisualState(); }}")
+        on, d = await stage_vs_dom(pg)
+        worst[m] = d if on else 'off'
+    check('stage: all 16 layer blend modes draw on the stage and match the DOM layers', all(v != 'off' and v <= 12 for v in worst.values()), worst)
+
+async def test_stage_groups_masks_clips(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { setActiveLayer(layers.indexOf(__l1)); addMaskLayer(); const mk = activeLayer();
+        bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<16;x++) mk.setU32(x, y, packRGBA(y*8, y*8, y*8, x < 8 ? 255 : 128)); }); mk.redrawFromData();
+        mk.opacity = 0.9; mk.applyVisualState(); refreshHookedComposites(); window.__mk = mk; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a mask draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""() => { const mk = __mk; layers.splice(layers.indexOf(mk), 1); mk.el.remove(); setActiveLayer(layers.indexOf(__l1)); addClipLayer(); const c = activeLayer();
+        bulkPixelWrite(() => { for (let y=8;y<24;y++) for (let x=0;x<32;x++) c.setU32(x, y, packRGBA(255, 0, 200, x < 16 ? 255 : 100)); }); c.redrawFromData();
+        c.opacity = 0.7; c.applyVisualState(); refreshHookedComposites(); }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a clip layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""() => { setActiveLayer(layers.indexOf(__l2)); createGroupFromSelected(); const g = frames[activeFrameIndex].layerTree.find(n => n.kind === 'group'); g.blendMode = 'multiply'; applyGroupBlendMode(g); window.__g = g; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a group blend mode draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __g.blendMode = 'screen'; applyGroupBlendMode(__g); __g.opacity = 0.6; applyGroupVisualState(__g); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: group opacity draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __g.visible = false; applyGroupVisualState(__g); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a hidden group is hidden on the stage too', on and d <= 12, [on, d])
+
+async def test_stage_vector_and_reference(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { addVectorLayer(); const v = activeLayer();
+        v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20},{x:10,y:30}]});
+        v.splines.push({closed:true, filled:true, color:'rgba(255,200,0,0.6)', width:1, points:[{x:20,y:2},{x:30,y:6},{x:24,y:12}]});
+        v.render(); v.opacity = 0.8; v.blendMode = 'difference'; v.applyVisualState(); }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a vector layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d');
+        const gr = g.createLinearGradient(0, 0, 40, 30); gr.addColorStop(0, '#f00'); gr.addColorStop(1, 'rgba(0,0,255,0.5)'); g.fillStyle = gr; g.fillRect(0, 0, 40, 30); g.fillStyle = '#0f0'; g.fillRect(5, 5, 6, 6);
+        const img = new Image(); img.src = c.toDataURL(); await img.decode(); const l = new ReferenceLayer('ref', img); addLayer(l); reindexDom();
+        l.gx = 3; l.gy = 4; l.gw = 20; l.gh = 15; l.layoutCSS(); window.__r = l; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a reference layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __r.gw = 40; __r.gh = 30; __r.gx = -4; __r.gy = 0; __r.flipH = true; __r.layoutCSS(); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: moving and flipping a reference redraws the stage', on and d <= 12, [on, d])
+
 async def test_stage_falls_back_to_dom(pg):
-    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(4, 4); activeLayer().blendMode = 'multiply'; activeLayer().applyVisualState(); }")
-    await pg.wait_for_timeout(120)
-    st = await pg.evaluate("() => ({ on: stage.on, vis: getComputedStyle(activeLayer().el).visibility, cls: container.classList.contains('stage-on') })")
-    check('stage: a non-normal blend mode falls back to the DOM layers', not st['on'] and st['vis'] == 'visible' and not st['cls'], st)
-    c = await screen_px(pg, [await grid_screen(pg, 4, 4)])
-    check('stage: DOM fallback still shows the pixel', c[0][0] > 100 and c[0][1] < 60, c[0])
-    await pg.evaluate("() => { activeLayer().blendMode = 'source-over'; activeLayer().applyVisualState(); }")
-    await pg.wait_for_timeout(120)
-    check('stage: back on after Normal', await pg.evaluate("() => stage.on"))
-    await pg.evaluate("() => addVectorLayer()")
-    await pg.wait_for_timeout(120)
-    check('stage: a visible vector layer falls back to the DOM layers', await pg.evaluate("() => !stage.on"))
+    await pg.evaluate("() => { addVectorLayer(); const v = activeLayer(); v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20}]}); v.render(); addMaskLayer(); }")
+    await pg.wait_for_timeout(150)
+    st = await pg.evaluate("() => ({ on: stage.on, why: stage.why, vis: getComputedStyle(layers.find(l => l.type === 'vector').el).visibility })")
+    check('stage: a vector layer with a mask falls back to the DOM layers', not st['on'] and st['vis'] == 'visible', st)
+    await pg.evaluate("() => { const m = layers.find(l => l.type === 'mask'); m.visible = false; m.applyVisualState(); }")
+    await pg.wait_for_timeout(150)
+    check('stage: back on once the mask is hidden', await pg.evaluate("() => stage.on"))
 
 async def test_stage_undo_and_zoom_out(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
