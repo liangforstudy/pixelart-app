@@ -1232,9 +1232,9 @@
             <div class="sheet-title">Resize Canvas</div>
             <div class="sheet-hint" id="resize-current-size">Current: 1 × 1</div>
             <div class="resize-size-row">
-                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-w" value="1" min="1" max="2000">
+                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-w" value="1" min="1" max="4096">
                 <div style="display:flex;align-items:center;color:#888;font-size:20px;">×</div>
-                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-h" value="1" min="1" max="2000">
+                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-h" value="1" min="1" max="4096">
             </div>
             <div class="panel-subtitle" style="text-align:center;">Anchor Artwork</div>
             <div id="resize-anchor-grid">
@@ -1273,7 +1273,7 @@
 
         <div class="picker-label" style="margin-top:14px;">Import Image</div>
         <button class="btn-start" id="hubImportImageBtn" style="width:260px; background:#2a2a2a;" onclick="handleImportImageClick()">🖼️ IMPORT AS NEW PROJECT</button>
-        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 2000px per side, scaled down proportionally if larger).</div>
+        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 4096px per side, scaled down proportionally if larger).</div>
         <input type="file" id="hubImageInput" accept="image/*" style="display:none">
 
         <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:10px;">No persistent storage yet -- projects only exist as files you save/load yourself.</div>
@@ -1811,8 +1811,9 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_3';
+const BUILD_VERSION = 'V2_9_4';
 
+const MAX_CANVAS_SIDE = 4096;
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
 const tileKey = (tx, ty) => ty * 65536 + tx;
 const tileKeyX = k => k % 65536, tileKeyY = k => Math.floor(k / 65536);
@@ -5860,7 +5861,7 @@ function restoreCanvasResizeState(state){
 // Anchor version (the Resize sheet): ax/ay 0..1 pick which side the old
 // drawing sticks to. Same size = no-op, as before V2_0.
 function applyCanvasResize(newW,newH,ax=.5,ay=.5){
-    newW=Math.max(1,Math.min(2000,Math.round(newW))); newH=Math.max(1,Math.min(2000,Math.round(newH)));
+    newW=Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(newW))); newH=Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(newH)));
     if(newW===gridW && newH===gridH)return false;
     const off=anchorOffset(gridW,gridH,newW,newH,ax,ay);
     return applyCanvasResizeOffset(newW,newH,off.x,off.y);
@@ -5869,7 +5870,7 @@ function applyCanvasResize(newW,newH,ax=.5,ay=.5){
 // at (offX, offY) in the new canvas. Negative offsets crop from the top/left,
 // a smaller size crops from the bottom/right. One undo entry either way.
 function applyCanvasResizeOffset(newW,newH,offX,offY){
-    newW=Math.max(1,Math.min(2000,Math.round(newW))); newH=Math.max(1,Math.min(2000,Math.round(newH)));
+    newW=Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(newW))); newH=Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(newH)));
     if(selectedProfile==='mapart'){ const mw=mapartClampToMaps(newW), mh=mapartClampToMaps(newH); if(mw!==newW||mh!==newH) showAppToast('Mapart canvases are whole maps: resized to '+(mw/MAPART_MAP_SIZE)+'\u00D7'+(mh/MAPART_MAP_SIZE)+' maps ('+mw+'\u00D7'+mh+' px).', 4000); newW=mw; newH=mh; }
     offX=Math.round(offX); offY=Math.round(offY);
     if(newW===gridW && newH===gridH && !offX && !offY)return false;
@@ -5899,7 +5900,7 @@ function openResizeCanvasSheet(returnToGalleryOnCancel, target){
     document.getElementById('resize-current-size').textContent = maps
         ? `Current: ${gridW/MAPART_MAP_SIZE} × ${gridH/MAPART_MAP_SIZE} maps (${gridW} × ${gridH} px)`
         : `Current: ${gridW} × ${gridH}`;
-    ['resize-new-w','resize-new-h'].forEach(id=>document.getElementById(id).max = maps ? MAPART_MAX_MAPS : 2000);
+    ['resize-new-w','resize-new-h'].forEach(id=>document.getElementById(id).max = maps ? MAPART_MAX_MAPS : MAX_CANVAS_SIDE);
     modal.dataset.w=startW; modal.dataset.h=startH;
     document.getElementById('resize-new-w').value=resizeSheetDisplayValue(startW);
     document.getElementById('resize-new-h').value=resizeSheetDisplayValue(startH); modal.dataset.ax='.5'; modal.dataset.ay='.5';
@@ -5938,7 +5939,7 @@ function resizeFieldTypedValue(el){
 }
 function setResizeDimension(which,v){
     const modal=document.getElementById('resize-canvas-modal');
-    const px = selectedProfile==='mapart' ? Math.max(1,Math.min(MAPART_MAX_MAPS,v))*MAPART_MAP_SIZE : Math.max(1,Math.min(2000,v));
+    const px = selectedProfile==='mapart' ? Math.max(1,Math.min(MAPART_MAX_MAPS,v))*MAPART_MAP_SIZE : Math.max(1,Math.min(MAX_CANVAS_SIDE,v));
     modal.dataset[which]=String(px);
     const field=document.getElementById(which==='w'?'resize-new-w':'resize-new-h');
     if(String(field.value)!==String(resizeSheetDisplayValue(px))) field.value=resizeSheetDisplayValue(px);
@@ -5956,7 +5957,7 @@ function setResizeDimension(which,v){
    ============================================================ */
 const RS = { open:false, returnTo:'editor', rect:{x:0,y:0,w:1,h:1}, lock:false, ratio:1, snap:false,
              view:{s:8,ox:0,oy:0}, art:null, alpha:null, drag:null, pinch:null, pointers:new Map(), cssW:0, cssH:0 };
-const RS_COMMON_SIZES = [8,16,24,32,40,48,64,80,96,128,160,192,256,320,384,512,640,768,1024,1280,1536,2000];
+const RS_COMMON_SIZES = [8,16,24,32,40,48,64,80,96,128,160,192,256,320,384,512,640,768,1024,1280,1536,2000,2048,3000,3072,4096];
 const RS_HANDLE_HIT = 22;     // screen px radius: 44pt touch target
 const RS_SNAP_PX = 14;        // how close (screen px) before a size snaps
 
@@ -6144,7 +6145,7 @@ function rsSnapSize(v){
     for(const c of RS_COMMON_SIZES){ const d=Math.abs(c-v)*RS.view.s; if(d<bestD){ bestD=d; best=c; } }
     return bestD<=RS_SNAP_PX ? best : v;
 }
-const rsClampSize=v=>Math.max(1,Math.min(2000,Math.round(v)));
+const rsClampSize=v=>Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(v)));
 // Edge/corner drag. flags {l,r,t,b}; (gx,gy) = pointer in grid units (unrounded).
 function rsApplyHandleDrag(r0, f, gx, gy){
     let l=r0.x, t=r0.y, rr=r0.x+r0.w, bb=r0.y+r0.h;
@@ -6197,7 +6198,7 @@ function rsOnPointerMove(e){
     if(RS.pinch && RS.pinch.size && RS.pointers.size>=2){
         const [a,b]=[...RS.pointers.values()], r0=RS.pinch.r0;
         const f=RS.pinch.d0/Math.max(1,Math.hypot(b.x-a.x,b.y-a.y));
-        const big=Math.max(r0.w,r0.h), nb=Math.max(1,Math.min(2000,Math.round(big*f))), k=nb/big;
+        const big=Math.max(r0.w,r0.h), nb=Math.max(1,Math.min(MAX_CANVAS_SIDE,Math.round(big*f))), k=nb/big;
         const w=Math.max(1,Math.round(r0.w*k)), h=Math.max(1,Math.round(r0.h*k));
         RS.rect={x:Math.round(r0.x+(r0.w-w)/2), y:Math.round(r0.y+(r0.h-h)/2), w, h};
         const p=RS.pinch, ns=p.s0*Math.max(r0.w,r0.h)/Math.max(w,h);
@@ -12791,7 +12792,7 @@ function importImageAsNewLayer(img, file, importBtn) {
 // pendingImportKind value other than 'pixel-layer'.
 function importAsNewProjectFromImage(img, file) {
     let w = img.naturalWidth, h = img.naturalHeight;
-    const MAX = 2000;
+    const MAX = MAX_CANVAS_SIDE;
     if (w > MAX || h > MAX) {
         const f = Math.min(MAX / w, MAX / h);
         w = Math.max(1, Math.round(w * f));
@@ -13770,10 +13771,10 @@ function openNewCanvasModal() {
     sizeBox.style.cssText='display:flex;flex-direction:column;gap:6px;';
     const sizeTitle=document.createElement('div'); sizeTitle.className='panel-subtitle'; sizeTitle.textContent='Canvas Size'; sizeBox.appendChild(sizeTitle);
     const sizeRow=document.createElement('div'); sizeRow.style.cssText='display:flex;align-items:center;gap:8px;';
-    const wBtn=document.createElement('input'); wBtn.type='number'; wBtn.inputMode='numeric'; wBtn.min='1'; wBtn.max='2000'; wBtn.className='resize-size-field'; wBtn.value=String(newCanvasModalWidth);
+    const wBtn=document.createElement('input'); wBtn.type='number'; wBtn.inputMode='numeric'; wBtn.min='1'; wBtn.max=String(MAX_CANVAS_SIDE); wBtn.className='resize-size-field'; wBtn.value=String(newCanvasModalWidth);
     const xSep=document.createElement('div'); xSep.textContent='×'; xSep.style.cssText='color:#888;font-size:20px;';
-    const hBtn=document.createElement('input'); hBtn.type='number'; hBtn.inputMode='numeric'; hBtn.min='1'; hBtn.max='2000'; hBtn.className='resize-size-field'; hBtn.value=String(newCanvasModalHeight);
-    const sizeMax=()=>selectedProfile==='mapart'?MAPART_MAX_MAPS:2000;
+    const hBtn=document.createElement('input'); hBtn.type='number'; hBtn.inputMode='numeric'; hBtn.min='1'; hBtn.max=String(MAX_CANVAS_SIDE); hBtn.className='resize-size-field'; hBtn.value=String(newCanvasModalHeight);
+    const sizeMax=()=>selectedProfile==='mapart'?MAPART_MAX_MAPS:MAX_CANVAS_SIDE;
     wBtn.oninput=()=>{newCanvasModalWidth=Math.max(1,Math.min(sizeMax(),parseInt(wBtn.value,10)||1));};
     hBtn.oninput=()=>{newCanvasModalHeight=Math.max(1,Math.min(sizeMax(),parseInt(hBtn.value,10)||1));};
     let sizeModeMapart=null;
@@ -13841,7 +13842,7 @@ function openImportSheet() {
     hintBox.className = 'import-hint-box';
     hintBox.innerHTML = '<strong>How to import:</strong><br>' +
         '1. Tap the button below to pick an image from your photos or files.<br>' +
-        '2. The canvas size is matched to the image (capped at 2000px per side).<br>' +
+        '2. The canvas size is matched to the image (capped at 4096px per side).<br>' +
         '3. The image is placed on a new pixel layer you can paint over.<br>' +
         '4. To open an existing project instead, use <strong>Load Project</strong> below.';
     sheet.appendChild(hintBox);
@@ -14862,7 +14863,7 @@ function getProjectDataP(id) { return new Promise((res, rej) => getProjectData(i
 
 function saveDataLooksValid(data) {
     if (!data || typeof data !== 'object') return false;
-    if (!(Number.isFinite(data.gridW) && Number.isFinite(data.gridH) && data.gridW > 0 && data.gridH > 0 && data.gridW <= 4096 && data.gridH <= 4096)) return false;
+    if (!(Number.isFinite(data.gridW) && Number.isFinite(data.gridH) && data.gridW > 0 && data.gridH > 0 && data.gridW <= MAX_CANVAS_SIDE && data.gridH <= MAX_CANVAS_SIDE)) return false;
     const frameDefs = data.version >= 2 ? data.frames : [{ layers: data.layers }];
     if (!Array.isArray(frameDefs) || !frameDefs.length) return false;
     for (const fd of frameDefs) {

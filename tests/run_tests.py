@@ -68,6 +68,8 @@ GROUPS = {
               ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
               ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
+    'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (4096): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, gallery thumbnail, stage zoomed out. pixel_beta.html only.',
+                   ['test_big_canvas_4096']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -587,6 +589,30 @@ async def test_stage_undo_and_zoom_out(pg):
     check('stage: zoomed out on a big canvas uses a smaller copy (mip level)', info['on'] and info['level'] >= 1, info)
     c = await screen_px(pg, [await grid_screen(pg, 1000, 1000), await grid_screen(pg, 1900, 1900)])
     check('stage: zoomed-out copy shows the content', all(near_rgb(x, [255, 0, 0], 10) for x in c), c)
+
+async def test_big_canvas_4096(pg):
+    check('big: the size limit is 4096', await pg.evaluate("() => MAX_CANVAS_SIDE === 4096 && document.getElementById('resize-new-w').max === '4096'"))
+    await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(500)
+    check('big: a 4096x4096 canvas opens on the stage', await pg.evaluate("() => gridW === 4096 && gridH === 4096 && stage.on"))
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 0; y < 2048; y++) for (let x = 0; x < 2048; x++) l.setU32(x, y, 0xff3366ff); }); commitEdit(s);
+        const s2 = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 4000, 4000, 0); applyBucketMask(m.mask); commitEdit(s2);
+        return [l.tiles.size, l.pixelData[4095][4095], l.pixelData[10][10]]; }""")
+    check('big: painting and a whole-canvas bucket fill work', r == [256, '#00FF00', '#FF6633'], r)
+    r = await pg.evaluate("() => { undo(); return [activeLayer().tiles.size, activeLayer().pixelData[4095][4095]]; }")
+    check('big: undo of the big fill', r == [64, None], r)
+    r = await pg.evaluate("() => { flipActiveLayerH(); return [activeLayer().pixelData[4095][10], activeLayer().pixelData[10][10]]; }")
+    check('big: flip', r == ['#FF6633', None], r)
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('t')));
+        openProjectFromSaveData(d, {}, () => res([gridW, activeLayer().tiles.size, activeLayer().pixelData[4095][10], activeLayer().pixelData[2047][2047]])); })""")
+    check('big: save and reopen keeps the pixels', r == [4096, 64, '#FF6633', None], r)
+    r = await pg.evaluate("() => { const c = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, null); const d = c.getContext('2d').getImageData(4095, 10, 1, 1).data; return [c.width, c.height, d[0], d[3]]; }")
+    check('big: export is full size', r == [4096, 4096, 255, 255], r)
+    check('big: gallery thumbnail renders', await pg.evaluate("() => generateThumbnailDataURL(frames, gridW, gridH, null).length > 1000"))
+    await pg.evaluate("() => { zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => ({ on: stage.on, level: stage.level })")
+    c = await screen_px(pg, [await grid_screen(pg, 3900, 100)])
+    check('big: zoomed all the way out the stage shows the content', info['on'] and info['level'] >= 3 and c[0][0] > 200 and c[0][1] < 150, [info, c])
 
 async def test_stage_idle(pg):
     await pg.evaluate("() => { selectedColor = '#ff0000'; plot(1, 1); }")
@@ -2254,7 +2280,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g != 'stage') for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:
