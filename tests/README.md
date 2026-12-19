@@ -33,7 +33,7 @@ Each test prints how long it took, each group (static, browser) prints its total
 | `core` | boot, New Canvas, pencil, `plot()`, undo/redo |
 | `tiles` | tiled layer storage, tile undo, partial alpha, old photo-layer saves (`pixel_beta.html` only; skipped on the main app) |
 | `stage` | the stage renderer: WebGL2 / WebGL1 / Canvas2D (`?renderer=`), matches the old layer canvases (`stageForceDom` switches to them for side-by-side checks), follows pan/pinch/rotation/scroll, all 16 blend modes, groups, masks, clips, vector and reference layers, falls back to DOM layers for a vector layer with a mask, undo, zoomed-out mip levels, nothing drawn while idle (`pixel_beta.html` only) |
-| `big-canvas` | a 4096×4096 canvas (`MAX_CANVAS_SIDE`): size limits, paint, whole-canvas bucket fill, undo, flip, save and reopen, export, gallery thumbnail, zoomed-out stage (`pixel_beta.html` only) |
+| `big-canvas` | big canvases (`MAX_CANVAS_SIDE` 11000): size limits, a 4096×4096 canvas (paint, whole-canvas bucket fill, undo, flip, save and reopen, export, gallery thumbnail, zoomed-out stage), strip PNG and spritesheet exports match the normal ones, and an 11000×11000 canvas (only painted tiles, windowed fill, wand, transform screen, vector layer tiles, resize screen) (`pixel_beta.html` only) |
 | `tile-select` | tile-aware bucket fill and selections: windowed fill matches a whole-picture fill (close gaps, 8-way, grow), global fill by tiles, window-sized preview, `SelMask` selections (wand, lasso, add/subtract, undo, copy-on-write snapshots), the screen-sized selection overlay, 4096 canvas (`pixel_beta.html` only) |
 | `layout` | floating bars, panels and drawers |
 | `fill` | bucket fill and its gestures |

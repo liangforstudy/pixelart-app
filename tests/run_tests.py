@@ -68,8 +68,8 @@ GROUPS = {
               ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
               ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
-    'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (4096): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, gallery thumbnail, stage zoomed out. pixel_beta.html only.',
-                   ['test_big_canvas_4096', 'test_big_paths_match']),
+    'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (11000): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, spritesheet strips, gallery thumbnail, stage zoomed out; at 11000: vector layer tiles, transform screen, resize screen, image import in strips. pixel_beta.html only.',
+                   ['test_big_canvas_4096', 'test_big_paths_match', 'test_big_canvas_11000']),
     'tile-select': ('Tile-aware bucket fill and selections (engine move 4b step 2): buildBucketSample (sampler), computeBucketMask windows (bucketFillWindow, bucketGlobalFill, bucketPass), computeBucketMaskMirrored parts, showBucketPreview, SelMask (wandSelection), wandWindowed, performWandSelection/performReferenceWandSelection, performLassoSelection, applySelectionMask, selection undo, the screen-space #selectionOverlay (drawSelectionAnts). pixel_beta.html only.',
                     ['test_fill_window_matches_whole', 'test_selection_tiles', 'test_selection_big_canvas']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
@@ -108,8 +108,8 @@ SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, histor
 # (optional elements, guarded with `if (el)`). V1_47 docs list 9.
 KNOWN_MISSING_IDS_MAX = 9
 # Engine move: every place that builds a canvas or array the size of the whole
-# picture fails on iPhone above 4096 px. The budget only goes down.
-FULL_SIZE_BUDGET = 32
+# picture fails on iPhone above 4096 px (the canvas can now be 11000). The budget only goes down.
+FULL_SIZE_BUDGET = 21
 FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,]\s*[\w.]*\.?height\s*=\s*(gridH|gH|H|this\.gridH|h)\b)|(new (Uint8Array|Uint8ClampedArray|Uint32Array|Float32Array|Int32Array)\(\s*(N|W\s*\*\s*H|gridW\s*\*\s*gridH|W\*H|gW\s*\*\s*gH)\s*(\*\s*4)?\s*\))|createImageData\(\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\s*\)|getImageData\(0,\s*0,\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\)|\.toU32\(\)|\.toRGBA\(\)")
 
 def static_checks():
@@ -568,15 +568,19 @@ async def test_stage_falls_back_to_dom(pg):
     await pg.evaluate("() => { selectedColor = '#ff0000'; plot(6, 6); }")
     await pg.wait_for_timeout(100)
     check('stage: the old full-size pixel layer canvases are freed while the stage draws', await pg.evaluate("() => stage.on && layers.every(l => !isPixelLike(l) || (l.el.width === 1 && l.el.height === 1))"))
-    await pg.evaluate("() => { addVectorLayer(); const v = activeLayer(); v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20}]}); v.render(); addMaskLayer(); }")
+    await pg.evaluate("() => { addVectorLayer(); const v = activeLayer(); v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20}]}); v.render(); addMaskLayer(); const m = activeLayer(); const s = beginEdit(); for (let x = 0; x < 16; x++) for (let y = 0; y < 32; y++) m.plot(x, y, '#000000'); commitEdit(s); }")
     await pg.wait_for_timeout(150)
-    st = await pg.evaluate("() => ({ on: stage.on, why: stage.why, vis: getComputedStyle(layers.find(l => l.type === 'vector').el).visibility })")
-    check('stage: a vector layer with a mask falls back to the DOM layers', not st['on'] and st['vis'] == 'visible', st)
-    r = await pg.evaluate("() => { const l = layers[0]; return [l.el.width, l.el.height, Array.from(l.el.getContext('2d').getImageData(6, 6, 1, 1).data)]; }")
-    check('stage: falling back restores the old canvases with their pixels', r[:2] == [32, 32] and r[2] == [255, 0, 0, 255], r)
-    await pg.evaluate("() => { const m = layers.find(l => l.type === 'mask'); m.visible = false; m.applyVisualState(); }")
+    st = await pg.evaluate("() => ({ on: stage.on, why: stage.why, w: layers.find(l => l.type === 'vector').el.width })")
+    check('stage: a vector layer with a mask draws on the stage from its tiles (no DOM fallback)', st['on'] and st['w'] == 1, st)
+    on, d = await stage_vs_dom(pg)
+    check('stage: the masked vector layer matches the DOM layers', on and d <= 12, [on, d])
+    await pg.evaluate("() => { stageForceDom = true; stageKick(); }")
     await pg.wait_for_timeout(150)
-    check('stage: back on once the mask is hidden', await pg.evaluate("() => stage.on"))
+    r = await pg.evaluate("() => { const l = layers[0], v = layers.find(l => l.type === 'vector'); return [stage.on, l.el.width, l.el.height, Array.from(l.el.getContext('2d').getImageData(6, 6, 1, 1).data), v.el.width]; }")
+    check('stage: falling back restores the old canvases with their pixels', r[0] is False and r[1:3] == [32, 32] and r[3] == [255, 0, 0, 255] and r[4] == 32, r)
+    await pg.evaluate("() => { stageForceDom = false; stageKick(); }")
+    await pg.wait_for_timeout(150)
+    check('stage: back on after the fallback', await pg.evaluate("() => stage.on"))
 
 async def test_stage_undo_and_zoom_out(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
@@ -633,9 +637,18 @@ async def test_big_paths_match(pg):
         openProjectFromSaveData(d, {}, () => { const url = generateThumbnailDataURL(frames, gridW, gridH, null); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
             res([img.width, Array.from(g.getImageData(100, 200, 1, 1).data), Array.from(g.getImageData(300, 200, 1, 1).data)]); }; img.src = url; }); })""")
     check('big paths: gallery thumbnail of a canvas bigger than the thumbnail is drawn from the tiles', r[0] == 400 and r[1][0] > 200 and r[1][3] == 255 and r[2][3] < 255, r)
+    r = await pg.evaluate("""async () => { addFrame && addFrame(); selectedColor = '#00ff88'; plot(3, 4);
+        const sheet = document.createElement('canvas'); sheet.width = gridW * frames.length; sheet.height = gridH; const g = sheet.getContext('2d');
+        frames.forEach((f, i) => g.drawImage(flattenLayersToCanvas(f.layerTree, backgroundColor), i * gridW, 0)); const ref = g.getImageData(0, 0, sheet.width, sheet.height).data;
+        const img = new Image(); img.src = URL.createObjectURL(await spritesheetPngBlob()); await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let worst = 0; for (let i = 0; i < d.length; i++) worst = Math.max(worst, Math.abs(d[i] - ref[i]));
+        return [frames.length, img.width, img.height, worst, gridW * frames.length, gridH]; }""")
+    check('big paths: the strip spritesheet export matches the canvas one', r[0] >= 2 and r[1:3] == r[4:6] and r[3] <= 1, r)
 
 async def test_big_canvas_4096(pg):
-    check('big: the size limit is 4096', await pg.evaluate("() => MAX_CANVAS_SIDE === 4096 && document.getElementById('resize-new-w').max === '4096'"))
+    check('big: the size limit is 11000', await pg.evaluate("() => MAX_CANVAS_SIDE === 11000 && document.getElementById('resize-new-w').max === '11000'"))
     await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(500)
     check('big: a 4096x4096 canvas opens on the stage', await pg.evaluate("() => gridW === 4096 && gridH === 4096 && stage.on"))
     r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 0; y < 2048; y++) for (let x = 0; x < 2048; x++) l.setU32(x, y, 0xff3366ff); }); commitEdit(s);
@@ -657,6 +670,26 @@ async def test_big_canvas_4096(pg):
     info = await pg.evaluate("() => ({ on: stage.on, level: stage.level })")
     c = await screen_px(pg, [await grid_screen(pg, 3900, 100)])
     check('big: zoomed all the way out the stage shows the content', info['on'] and info['level'] >= 3 and c[0][0] > 200 and c[0][1] < 150, [info, c])
+
+async def test_big_canvas_11000(pg):
+    await pg.evaluate(TILE_OPEN, [11000, 11000]); await pg.wait_for_timeout(600)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 10000; y < 10400; y++) for (let x = 10000; x < 10400; x++) l.setU32(x, y, 0xff3366ff);
+        for (let x = 600; x <= 640; x++) { l.setU32(x, 600, 0xff000000); l.setU32(x, 640, 0xff000000); } for (let y = 600; y <= 640; y++) { l.setU32(600, y, 0xff000000); l.setU32(640, y, 0xff000000); } }); commitEdit(s);
+        return [gridW, gridH, stage.on, l.tiles.size, l.el.width]; }""")
+    check('big 11000: an 11000x11000 canvas opens on the stage with only painted tiles', r[:3] == [11000, 11000, True] and r[3] <= 8 and r[4] == 1, r)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 620, 620); applyBucketMask(m); commitEdit(s);
+        return [m.count, m.w, m.h, l.pixelData[620][620], l.pixelData[700][700]]; }""")
+    check('big 11000: a small fill stays in a 1024 window', r == [39 * 39, 1024, 1024, '#00FF00', None], r)
+    r = await pg.evaluate("""() => { wandGlobal = false; wandFuzzy = false; pixelSelectionMode = 'replace'; performWandSelection(10100, 10100); return [wandSelectionCount, JSON.stringify(selection)]; }""")
+    check('big 11000: wand selects the painted block', r == [160000, '{"x0":10000,"y0":10000,"x1":10399,"y1":10399}'], r)
+    r = await pg.evaluate("""() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; xfOpen(); const live = xfLiveComposite({ x: 9900, y: 9900, w: 700, h: 700, k: 1 }); XF.st.cx -= 300; xfDone();
+        const l = activeLayer(); return [live.width, l.pixelData[9750][10100], l.pixelData[10300][10300], wandSelectionCount, JSON.stringify(selection)]; }""")
+    check('big 11000: transform screen moves the selection from tiles (region preview, no whole-picture buffers)', r == [700, '#FF6633', None, 160000, '{"x0":9700,"y0":10000,"x1":10099,"y1":10399}'], r)
+    r = await pg.evaluate("""() => { undo(); setSelectionRaw(null, 0, null); addVectorLayer(); const v = activeLayer(); v.splines.push({ closed: false, filled: false, color: '#0000ff', width: 3, points: [{ x: 10500, y: 10500 }, { x: 10900, y: 10800 }] }); v.render();
+        return [v.tiles.size, v.el.width, [...v.tiles.keys()].every(k => tileKeyX(k) >= 40 && tileKeyY(k) >= 40), activeLayer().pixelData ? 1 : 0]; }""")
+    check('big 11000: a vector layer keeps only the tiles its splines touch', r[0] >= 1 and r[0] <= 6 and r[1] == 1 and r[2], r)
+    r = await pg.evaluate("""() => { enterResizeScreen('canvas'); RS.rect = { x: 0, y: 0, w: 10200, h: 11000 }; const n = rsCroppedPixelCount(); const art = RS.art.width; exitResizeScreen(); return [n, art]; }""")
+    check('big 11000: the resize screen counts cropped pixels from tiles, preview capped at 4096', r[0] > 0 and r[1] <= 4096, r)
 
 async def test_stage_idle(pg):
     await pg.evaluate("() => { selectedColor = '#ff0000'; plot(1, 1); }")

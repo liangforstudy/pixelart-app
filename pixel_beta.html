@@ -1232,9 +1232,9 @@
             <div class="sheet-title">Resize Canvas</div>
             <div class="sheet-hint" id="resize-current-size">Current: 1 × 1</div>
             <div class="resize-size-row">
-                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-w" value="1" min="1" max="4096">
+                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-w" value="1" min="1" max="11000">
                 <div style="display:flex;align-items:center;color:#888;font-size:20px;">×</div>
-                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-h" value="1" min="1" max="4096">
+                <input type="number" inputmode="numeric" class="resize-size-field" id="resize-new-h" value="1" min="1" max="11000">
             </div>
             <div class="panel-subtitle" style="text-align:center;">Anchor Artwork</div>
             <div id="resize-anchor-grid">
@@ -1273,7 +1273,7 @@
 
         <div class="picker-label" style="margin-top:14px;">Import Image</div>
         <button class="btn-start" id="hubImportImageBtn" style="width:260px; background:#2a2a2a;" onclick="handleImportImageClick()">🖼️ IMPORT AS NEW PROJECT</button>
-        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 4096px per side, scaled down proportionally if larger).</div>
+        <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:4px;">Canvas is sized to match the image (capped at 11000px per side, scaled down proportionally if larger).</div>
         <input type="file" id="hubImageInput" accept="image/*" style="display:none">
 
         <div style="font-size:9px; color:#666; width:260px; text-align:center; margin-top:10px;">No persistent storage yet -- projects only exist as files you save/load yourself.</div>
@@ -1810,9 +1810,9 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_6';
+const BUILD_VERSION = 'V2_9_7';
 
-const MAX_CANVAS_SIDE = 4096;
+const MAX_CANVAS_SIDE = 11000, MAX_PREVIEW_SIDE = 4096;
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
 const tileKey = (tx, ty) => ty * 65536 + tx;
 const tileKeyX = k => k % 65536, tileKeyY = k => Math.floor(k / 65536);
@@ -4749,7 +4749,7 @@ function stageLayerItem(l, i) {
     if (blend == null) return { bad: 'blend ' + l.blendMode };
     const above = layers[i + 1];
     const effect = (l.type === 'pixel' || l.type === 'vector') && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === l.id && above.visible ? above : null;
-    if (l.type === 'pixel') return { kind: 'pixel', l, op, blend, effect };
+    if (l.type === 'pixel' || (l.type === 'vector' && !debugUnrestrictedVector)) return { kind: 'pixel', l, op, blend, effect };
     if (l.type === 'vector' || l.type === 'reference') {
         if (effect) return { bad: 'hooked ' + l.type };
         return { kind: 'el', l, op, blend };
@@ -4796,7 +4796,10 @@ function stageSetOn(st, on) {
     st.on = on;
     st.canvas.style.display = on ? 'block' : 'none';
     container.classList.toggle('stage-on', on);
-    const all = stageAllPixelLayers();
+    const all = stageAllPixelLayers(), vec = new Set();
+    (frames || []).forEach(f => (f.layers || []).forEach(l => { if (l && l.type === 'vector') vec.add(l); }));
+    (layers || []).forEach(l => { if (l && l.type === 'vector') vec.add(l); });
+    if (!debugUnrestrictedVector) vec.forEach(l => l.paintEl());
     if (on) { all.forEach(l => { l.el.width = 1; l.el.height = 1; }); return; }
     all.forEach(l => { l.el.width = l.gridW; l.el.height = l.gridH; l.paintAll(); });
     refreshHookedComposites();
@@ -5007,8 +5010,13 @@ function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs,
         const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
         if (l.type === 'vector' && debugUnrestrictedVector) { octx.drawImage(l.el, 0, 0, gW, gH); continue; }
         const hooked = aboveLayer && aboveLayer.visible && (aboveLayer.type === 'mask' || aboveLayer.type === 'clip') && aboveLayer.hookedTo === l.id ? aboveLayer : null;
-        const overridden = xfPreviewOverride && (xfPreviewOverride.layer === l || (hooked && xfPreviewOverride.layer === hooked));
-        if (l.type === 'pixel' && !overridden) { regionDrawPixelLayer(octx, l, hooked, rx, ry, rw, rh, k); continue; }
+        const ov = xfPreviewOverride, overridden = ov && (ov.layer === l || (hooked && ov.layer === hooked));
+        if (overridden && ov.tmp) {
+            const drawE = hooked && ov.layer === hooked ? Object.assign(ov.tmp, { type: hooked.type, opacity: hooked.opacity }) : hooked;
+            regionDrawPixelLayer(octx, ov.layer === l ? ov.tmp : l, drawE, rx, ry, rw, rh, k); continue;
+        }
+        if (overridden && ov.draw) { if (ov.layer === l) ov.draw(octx, rx, ry, rw, rh, k); else regionDrawPixelLayer(octx, l, null, rx, ry, rw, rh, k); continue; }
+        if (l.type === 'pixel' || l.type === 'vector') { regionDrawPixelLayer(octx, l, hooked, rx, ry, rw, rh, k); continue; }
         if (hooked) {
             try { octx.drawImage(compositeMaskOrClip(l, hooked), 0, 0); } catch (e) { octx.drawImage(xfSourceFor(l), 0, 0); }
         } else {
@@ -5387,13 +5395,18 @@ class PixelLayer extends Layer {
         this.el.style.height = (this.gridH * scale) + 'px';
     }
     loadFromImage(img, dx = 0, dy = 0, w = null, h = null, hardAlpha = false) {
+        const gw = this.gridW, rows = Math.max(1, Math.min(TILE_SIZE, Math.floor(4194304 / gw)));
         const tmp = document.createElement('canvas');
-        tmp.width = this.gridW; tmp.height = this.gridH;
+        tmp.width = gw; tmp.height = Math.min(rows, this.gridH);
         const tctx = tmp.getContext('2d', { willReadFrequently: true });
-        if (w == null) tctx.drawImage(img, dx, dy); else tctx.drawImage(img, dx, dy, w, h);
-        const data = tctx.getImageData(0, 0, this.gridW, this.gridH).data;
-        if (hardAlpha) for (let i = 3; i < data.length; i += 4) if (data[i]) data[i] = 255;
-        this.fromRGBA(data);
+        for (let y0 = 0; y0 < this.gridH; y0 += rows) {
+            const n = Math.min(rows, this.gridH - y0);
+            tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, gw, tmp.height);
+            tctx.setTransform(1, 0, 0, 1, 0, -y0);
+            if (w == null) tctx.drawImage(img, dx, dy); else tctx.drawImage(img, dx, dy, w, h);
+            const u = new Uint32Array(tctx.getImageData(0, 0, gw, n).data.buffer);
+            for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < gw; x++, i++) { let v = u[i]; if (hardAlpha && v >>> 24) v = (v | 0xff000000) >>> 0; this.setU32(x, y0 + y, v >>> 24 ? v : 0); }
+        }
         this.redrawFromData();
     }
 }
@@ -5670,6 +5683,68 @@ class VectorLayer extends Layer {
         // vector layer -- editable, maskable, deletable independently of
         // the pixel layer it was created for).
         this.gradientHostFor = null;
+        this.gridW = gridW; this.gridH = gridH;
+        this.tiles = new Map();
+        this.stageDirty = new Set();
+    }
+    stageTakeDirty() { const d = this.stageDirty; this.stageDirty = new Set(); return d; }
+    paintInto(ctx) { for (const [k, t] of this.tiles) ctx.putImageData(t.img, tileKeyX(k) * TILE_SIZE, tileKeyY(k) * TILE_SIZE); }
+    toCanvas() { const c = document.createElement('canvas'); c.width = this.gridW; c.height = this.gridH; this.paintInto(c.getContext('2d')); return c; }
+    paintEl() {
+        const own = stageOwnsPixels();
+        if (own) { if (this.el.width !== 1 || this.el.height !== 1) { this.el.width = 1; this.el.height = 1; } stageKick(); return; }
+        if (this.el.width !== this.gridW || this.el.height !== this.gridH) { this.el.width = this.gridW; this.el.height = this.gridH; }
+        else this.ctx.clearRect(0, 0, this.gridW, this.gridH);
+        this.paintInto(this.ctx);
+    }
+    contentRect() {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        const add = sp => {
+            if (!sp || !sp.points || !sp.points.length) return;
+            if (sp.stops) { x0 = y0 = 0; x1 = gridW; y1 = gridH; return; }
+            const m = Math.max(1, sp.width || 1) + 3;
+            sp.points.forEach(p => { x0 = Math.min(x0, p.x - m); y0 = Math.min(y0, p.y - m); x1 = Math.max(x1, p.x + m); y1 = Math.max(y1, p.y + m); });
+            if (sp.points.length > 2) { const c = catmullRomPath(sp.points, sp.closed); c.forEach(p => { x0 = Math.min(x0, p.x - m); y0 = Math.min(y0, p.y - m); x1 = Math.max(x1, p.x + m); y1 = Math.max(y1, p.y + m); }); }
+        };
+        this.splines.forEach(add); add(this.draftPreview);
+        x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(gridW, Math.ceil(x1)); y1 = Math.min(gridH, Math.ceil(y1));
+        return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+    }
+    rasterTiles() {
+        this.gridW = gridW; this.gridH = gridH;
+        const next = new Map(), r = this.contentRect(), CH = 2048, keepCtx = this.ctx;
+        if (r) {
+            const chunk = document.createElement('canvas'), cctx = chunk.getContext('2d', { willReadFrequently: true });
+            const ax = r.x0 & ~TILE_MASK, ay = r.y0 & ~TILE_MASK;
+            try {
+                for (let cy = ay; cy < r.y1; cy += CH) for (let cx = ax; cx < r.x1; cx += CH) {
+                    const cw = Math.min(CH, gridW - cx), chh = Math.min(CH, gridH - cy);
+                    if (chunk.width !== cw || chunk.height !== chh) { chunk.width = cw; chunk.height = chh; } else cctx.clearRect(0, 0, cw, chh);
+                    cctx.setTransform(1, 0, 0, 1, -cx, -cy);
+                    this.ctx = cctx; this._chunk = { x: cx, y: cy, w: cw, h: chh };
+                    this.drawSplines();
+                    cctx.setTransform(1, 0, 0, 1, 0, 0);
+                    const d = new Uint32Array(cctx.getImageData(0, 0, cw, chh).data.buffer);
+                    for (let ty = 0; ty * TILE_SIZE < chh; ty++) for (let tx = 0; tx * TILE_SIZE < cw; tx++) {
+                        const ox = tx * TILE_SIZE, oy = ty * TILE_SIZE, tw = Math.min(TILE_SIZE, cw - ox), th = Math.min(TILE_SIZE, chh - oy);
+                        let px = null;
+                        for (let y = 0; y < th; y++) {
+                            const row = d.subarray((oy + y) * cw + ox, (oy + y) * cw + ox + tw);
+                            if (!px) { let any = false; for (let i = 0; i < tw; i++) if (row[i]) { any = true; break; } if (!any) continue; px = new Uint32Array(TILE_CELLS); }
+                            px.set(row, y * TILE_SIZE);
+                        }
+                        if (px) next.set(tileKey((cx + ox) >> TILE_SHIFT, (cy + oy) >> TILE_SHIFT), px);
+                    }
+                }
+            } finally { this.ctx = keepCtx; this._chunk = null; }
+        }
+        for (const k of [...this.tiles.keys()]) if (!next.has(k)) { this.tiles.delete(k); this.stageDirty.add(k); }
+        for (const [k, px] of next) {
+            const old = this.tiles.get(k);
+            if (old) { let same = true; for (let i = 0; i < TILE_CELLS; i++) if (old.px[i] !== px[i]) { same = false; break; } if (same) continue; }
+            const t = newTile(); t.px.set(px); this.tiles.set(k, t); this.stageDirty.add(k);
+        }
+        this._elVer = (this._elVer || 0) + 1;
     }
     layoutCSS() {
         if (debugUnrestrictedVector) {
@@ -5690,8 +5765,6 @@ class VectorLayer extends Layer {
         // are rasterized down to that resolution below -- they don't
         // render as smooth vector curves at display resolution, since that
         // would look inconsistent with the rest of the pixel art.
-        this.el.width = gridW;
-        this.el.height = gridH;
         this.el.style.width = (gridW * scale) + 'px';
         this.el.style.height = (gridH * scale) + 'px';
         this.render();
@@ -5730,7 +5803,12 @@ class VectorLayer extends Layer {
         if (this.draftPreview) drawOne(this.draftPreview, true);
     }
     render() {
-        this.ctx.clearRect(0, 0, gridW, gridH);
+        if (debugUnrestrictedVector) { this.renderUnrestricted(); return; }
+        this.rasterTiles();
+        this.paintEl();
+        stageKick();
+    }
+    drawSplines() {
         // Gradient splines (sp.stops non-null) render only their actual
         // fill result here -- never a backbone/guide line -- so that
         // masking a vector layer only clips the gradient's rendered
@@ -5777,12 +5855,15 @@ class VectorLayer extends Layer {
     // soft blend. Shared by renderSpline()'s width>=2/fill path and
     // renderSplineBresenham()'s fill path.
     rasterizeThresholded(drawFn) {
+        const o = this._chunk || { x: 0, y: 0, w: gridW, h: gridH };
         const scratch = document.createElement('canvas');
-        scratch.width = gridW; scratch.height = gridH;
+        scratch.width = o.w; scratch.height = o.h;
         const sctx = scratch.getContext('2d');
+        sctx.setTransform(1, 0, 0, 1, -o.x, -o.y);
         drawFn(sctx);
-        if (gridW > 0 && gridH > 0) {
-            const img = sctx.getImageData(0, 0, gridW, gridH);
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        if (o.w > 0 && o.h > 0) {
+            const img = sctx.getImageData(0, 0, o.w, o.h);
             const d = img.data;
             for (let i = 0; i < d.length; i += 4) {
                 if (d[i + 3] > 80) d[i + 3] = 255;
@@ -5790,7 +5871,7 @@ class VectorLayer extends Layer {
             }
             sctx.putImageData(img, 0, 0);
         }
-        this.ctx.drawImage(scratch, 0, 0);
+        this.ctx.drawImage(scratch, o.x, o.y);
     }
     renderSpline(sp, isDraft) {
         const pts = sp.points;
@@ -6313,7 +6394,15 @@ function enterResizeScreen(returnTo){
     closePanel(); closeDrawer();
     RS.returnTo = returnTo; RS.open = true;
     RS.rect = {x:0,y:0,w:gridW,h:gridH}; RS.lock=false; RS.snap=false; RS.drag=null; RS.pinch=null; RS.pointers.clear();
-    try { RS.art = flattenToCanvas(); RS.alpha = RS.art.getContext('2d').getImageData(0,0,gridW,gridH).data; }
+    try {
+        const tree=frames[activeFrameIndex].layerTree, k=Math.min(1, MAX_PREVIEW_SIDE/Math.max(gridW,gridH));
+        RS.art=flattenTreeRegion(tree,0,0,gridW,gridH,k,false,undefined,false);
+        const a=new SelMask(gridW,gridH), rows=Math.max(1,Math.min(TILE_SIZE,Math.floor(4194304/gridW)));
+        for(let y=0;y<gridH;y+=rows){ const n=Math.min(rows,gridH-y), d=flattenTreeRegion(tree,0,y,gridW,n,1,undefined,undefined,false).getContext('2d').getImageData(0,0,gridW,n).data, m=new Uint8Array(gridW*n);
+            for(let i=0;i<m.length;i++) if(d[i*4+3]>0) m[i]=1;
+            a.addWindow(m,0,y,gridW,n); }
+        RS.alpha=a;
+    }
     catch(err){ console.error('resize screen: flatten failed', err && err.message); RS.art=null; RS.alpha=null; }
     const scr=document.getElementById('resizeScreen'); scr.style.display='flex';
     document.getElementById('rsHint').textContent = returnTo==='new'
@@ -6335,12 +6424,15 @@ function rsDiscard(){
 }
 // Opaque pixels of the (current frame's) drawing that fall outside the rectangle.
 function rsCroppedPixelCount(){
-    if(!RS.alpha) return 0; const r=RS.rect; let n=0;
-    for(let y=0;y<gridH;y++) for(let x=0;x<gridW;x++){
-        if(x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h) continue;
-        if(RS.alpha[(y*gridW+x)*4+3]>0) n++;
+    if(!RS.alpha) return 0; const r=RS.rect, a=RS.alpha; let inside=0;
+    const x0=Math.max(0,r.x), y0=Math.max(0,r.y), x1=Math.min(gridW,r.x+r.w), y1=Math.min(gridH,r.y+r.h);
+    for(const [k,t] of a.tiles){
+        const ox=tileKeyX(k)*TILE_SIZE, oy=tileKeyY(k)*TILE_SIZE;
+        if(ox>=x1||oy>=y1||ox+TILE_SIZE<=x0||oy+TILE_SIZE<=y0) continue;
+        if(ox>=x0&&oy>=y0&&ox+TILE_SIZE<=x1&&oy+TILE_SIZE<=y1){ inside+=a.tc.get(k); continue; }
+        for(let y=Math.max(y0,oy);y<Math.min(y1,oy+TILE_SIZE);y++) for(let x=Math.max(x0,ox),i=(y-oy)*TILE_SIZE+x-ox;x<Math.min(x1,ox+TILE_SIZE);x++,i++) if(t[i]) inside++;
     }
-    return n;
+    return a.count-inside;
 }
 function rsConfirm(){
     const btn=document.getElementById('rsConfirmBtn'), r=RS.rect;
@@ -7745,7 +7837,7 @@ function makeThumbnail(layer, cssSize) {
         for (let yy = 0, r = 0; yy < size; yy += sq, r++) for (let xx = (r % 2) * sq; xx < size; xx += sq * 2) cx.fillRect(xx, yy, sq, sq);
         try {
             if (isPixelLike(layer)) { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
-            else if (layer.type === 'vector') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
+            else if (layer.type === 'vector') { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
             else if (layer.type === 'reference') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
         } catch (e) { console.warn('thumbnail draw skipped:', e && e.message); }
         return c.toDataURL();
@@ -8527,7 +8619,28 @@ function togglePlay() {
 }
 
 // Flattens every frame to a PNG and lays them out left-to-right into one spritesheet image file.
+function spritesheetPngBlob() {
+    const n = frames.length, sw = gridW * n, sh = gridH, rows = Math.max(1, Math.min(TILE_SIZE, Math.floor(4194304 / sw)));
+    return encodePngStrips(sw, sh, y => {
+        const m = Math.min(rows, sh - y), buf = new Uint8Array(sw * m * 4);
+        frames.forEach((f, i) => {
+            const d = flattenTreeRegion(f.layerTree, 0, y, gridW, m, 1, undefined, backgroundColor).getContext('2d').getImageData(0, 0, gridW, m).data;
+            for (let r = 0; r < m; r++) buf.set(d.subarray(r * gridW * 4, (r + 1) * gridW * 4), (r * sw + i * gridW) * 4);
+        });
+        return buf;
+    });
+}
 function exportSpritesheet() {
+    if (needsBigPath(gridW * frames.length, gridH)) {
+        showAppToast('Saving spritesheet\u2026');
+        spritesheetPngBlob().then(blob => {
+            const link = document.createElement('a');
+            link.download = 'spritesheet.png';
+            link.href = URL.createObjectURL(blob); link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        }).catch(err => showAppToast('Spritesheet export failed: ' + (err && err.message)));
+        return;
+    }
     const sheet = document.createElement('canvas');
     sheet.width = gridW * frames.length; sheet.height = gridH;
     const sctx = sheet.getContext('2d');
@@ -11394,9 +11507,11 @@ function setupDrawingEvents() {
             if (activeL && activeL.type === 'reference' && eyedropSampleSize > 1) {
                 // Averaged: draw just this reference at grid size, then average.
                 try {
-                    const c = document.createElement('canvas'); c.width = gridW; c.height = gridH;
-                    activeL.drawInto(c.getContext('2d'), true);
-                    selectedColor = averageCanvasColour(c, x, y, eyedropSampleSize);
+                    const hs = Math.floor(eyedropSampleSize / 2), rx0 = Math.max(0, x - hs), ry0 = Math.max(0, y - hs), rx1 = Math.min(gridW - 1, x + hs), ry1 = Math.min(gridH - 1, y + hs);
+                    const c = document.createElement('canvas'); c.width = Math.max(1, rx1 - rx0 + 1); c.height = Math.max(1, ry1 - ry0 + 1);
+                    const cx = c.getContext('2d'); cx.translate(-rx0, -ry0);
+                    activeL.drawInto(cx, true);
+                    selectedColor = rx1 < rx0 || ry1 < ry0 ? null : averageCanvasColour(c, x - rx0, y - ry0, eyedropSampleSize);
                     if (selectedColor) createSwatch(selectedColor); else updateUI();
                 } catch (err) { console.error('reference layer eyedrop failed:', err && err.message); }
             } else if (activeL && activeL.type === 'reference') {
@@ -12848,14 +12963,13 @@ function setupDrawingEvents() {
 // come from the preview canvas instead of its own data, in every
 // composite path (flatten, mask/clip), so the preview shows the real
 // result with opacity, blend modes, groups and masks.
-let xfPreviewOverride = null; // { layer, canvas }
-function xfSourceFor(l) { return xfPreviewOverride && xfPreviewOverride.layer === l ? xfPreviewOverride.canvas : (isPixelLike(l) ? l.toCanvas() : l.el); }
+let xfPreviewOverride = null;
+function xfSourceFor(l) { return isPixelLike(l) || (l.type === 'vector' && !debugUnrestrictedVector) ? l.toCanvas() : l.el; }
 function renderRawPixelLayer(layer) {
-    if (xfPreviewOverride && xfPreviewOverride.layer === layer) { const k = document.createElement('canvas'); k.width = gridW; k.height = gridH; k.getContext('2d').drawImage(xfPreviewOverride.canvas, 0, 0); return k; }
     const c = document.createElement('canvas');
     c.width = gridW; c.height = gridH;
     const ctx = c.getContext('2d');
-    if (layer.type === 'vector') { ctx.drawImage(layer.el, 0, 0); return c; }
+    if (layer.type === 'vector' && debugUnrestrictedVector) { ctx.drawImage(layer.el, 0, 0); return c; }
     layer.paintInto(ctx);
     return c;
 }
@@ -12892,8 +13006,7 @@ function compositeMaskOrClip(base, effect) {
     maskCanvas.width = gridW; maskCanvas.height = gridH;
     const mctx = maskCanvas.getContext('2d');
     const maskImg = mctx.createImageData(gridW, gridH);
-    const ov = xfPreviewOverride && xfPreviewOverride.layer === effect ? xfPreviewOverride.canvas.getContext('2d').getImageData(0, 0, gridW, gridH).data : null;
-    const src = ov || effect.toRGBA(), md = maskImg.data;
+    const src = effect.toRGBA(), md = maskImg.data;
     for (let i = 0; i < md.length; i += 4) {
         const a = src[i + 3] / 255;
         const lum = a ? Math.round((0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) * a + 255 * (1 - a)) : 255;
@@ -12939,7 +13052,7 @@ function refreshHookedComposites() {
             l.ctx.clearRect(0, 0, gridW, gridH);
             l.ctx.drawImage(composited, 0, 0);
         } else if (l.type === 'vector') {
-            l.render();
+            if (debugUnrestrictedVector) l.render(); else l.paintEl();
         } else {
             l.redrawFromData();
         }
@@ -14198,7 +14311,7 @@ function openImportSheet() {
     hintBox.className = 'import-hint-box';
     hintBox.innerHTML = '<strong>How to import:</strong><br>' +
         '1. Tap the button below to pick an image from your photos or files.<br>' +
-        '2. The canvas size is matched to the image (capped at 4096px per side).<br>' +
+        '2. The canvas size is matched to the image (capped at 11000px per side).<br>' +
         '3. The image is placed on a new pixel layer you can paint over.<br>' +
         '4. To open an existing project instead, use <strong>Load Project</strong> below.';
     sheet.appendChild(hintBox);
@@ -14433,8 +14546,47 @@ const XF = { open: false, layer: null, kind: null, src: null, srcData: null, src
     hadSelection: false, selBefore: null, st: null, st0: null, view: { zoom: 1, panX: 0, panY: 0 }, ptrs: new Map(), drag: null, pinch: null };
 const XF_HANDLES = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]];
 
-function xfLayerRGBA(layer) { return layer.toRGBA(); }
-function xfCanvasFrom(data, w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0); return c; }
+function tileContentBounds(layer) {
+    let x0 = Infinity, y0 = Infinity, x1 = -1, y1 = -1;
+    for (const [k, t] of layer.tiles) {
+        const ox = tileKeyX(k) * TILE_SIZE, oy = tileKeyY(k) * TILE_SIZE;
+        if (ox >= x0 && ox + TILE_MASK <= x1 && oy >= y0 && oy + TILE_MASK <= y1) continue;
+        for (let i = 0; i < TILE_CELLS; i++) if (t.px[i]) {
+            const x = ox + (i & TILE_MASK), y = oy + (i >> TILE_SHIFT);
+            if (x >= layer.gridW || y >= layer.gridH) continue;
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+    }
+    return x1 < 0 ? null : { x0, y0, x1, y1 };
+}
+const XF_PREVIEW_MAX = 4096;
+function xfMaskCanvas(isSel, x0, y0, w, h, k) {
+    const cw = Math.max(1, Math.ceil(w * k)), ch = Math.max(1, Math.ceil(h * k)), c = document.createElement('canvas');
+    c.width = cw; c.height = ch;
+    const img = new ImageData(cw, ch), d = img.data;
+    for (let y = 0; y < ch; y++) { const gy = y0 + Math.min(h - 1, Math.floor(y / k)); for (let x = 0; x < cw; x++) if (isSel(x0 + Math.min(w - 1, Math.floor(x / k)), gy)) d[(y * cw + x) * 4 + 3] = 255; }
+    c.getContext('2d').putImageData(img, 0, 0);
+    return c;
+}
+function xfPieceCanvas(layer, x0, y0, w, h, isSel) {
+    const k = Math.min(1, XF_PREVIEW_MAX / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.ceil(w * k)); c.height = Math.max(1, Math.ceil(h * k));
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+    regionDrawPixelLayer(g, layer, null, x0, y0, w, h, k);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    if (isSel) { g.globalCompositeOperation = 'destination-in'; g.drawImage(xfMaskCanvas(isSel, x0, y0, w, h, k), 0, 0); g.globalCompositeOperation = 'source-over'; }
+    return c;
+}
+const xfPx = new Uint8ClampedArray(4), xfPx32 = new Uint32Array(xfPx.buffer);
+function xfOver(dst, r, g, b, a8) {
+    if (!a8) return dst;
+    const A = a8 / 255, B = (dst >>> 24) / 255, oa = A + B * (1 - A);
+    xfPx[0] = (r * A + (dst & 255) * B * (1 - A)) / oa; xfPx[1] = (g * A + ((dst >>> 8) & 255) * B * (1 - A)) / oa;
+    xfPx[2] = (b * A + ((dst >>> 16) & 255) * B * (1 - A)) / oa; xfPx[3] = Math.round(oa * 255);
+    return xfPx[3] ? xfPx32[0] : 0;
+}
 
 // Opens the screen for the active layer. Returns false (with a toast) if
 // there's nothing it can transform.
@@ -14443,40 +14595,25 @@ function xfOpen() {
     const layer = activeLayer();
     if (!layer || !(isPixelLike(layer) || layer.type === 'reference')) { showAppToast(layer && layer.type === 'vector' ? 'Vector layer transform is planned (roadmap 12).' : 'Select a pixel, image, mask, clip or reference layer to transform.', 4000); return false; }
     const W = gridW, H = gridH;
-    XF.layer = layer; XF.hadSelection = false; XF.selBefore = null; XF.srcMask = null; XF.base = null; XF.baseData = null;
+    XF.layer = layer; XF.hadSelection = false; XF.selBefore = null; XF.srcMask = null; XF.srcRead = null; XF.isSel = null; XF.cutCanvas = null;
     if (layer.type === 'reference') {
         XF.kind = 'reference';
         XF.src = layer.mapartMatchActive() ? layer.image : layer.el; XF.srcData = null;
         XF.st0 = { cx: layer.gx + layer.gw / 2, cy: layer.gy + layer.gh / 2, w: layer.gw, h: layer.gh, rot: layer.rotation || 0, fh: !!layer.flipH, fv: !!layer.flipV };
     } else {
         XF.kind = 'pixel';
-        const rgba = xfLayerRGBA(layer);
         const sel = hasWandSelection() ? wandSelection : null;
         const rect = !sel && selection ? selection : null;
-        const isSel = (x, y) => sel ? !!sel.get(x, y) : rect ? (x >= rect.x0 && x <= rect.x1 && y >= rect.y0 && y <= rect.y1) : true;
         const selecting = !!(sel || rect);
-        // Bounds: the selection's shape when selecting (transparent selected
-        // cells move too), otherwise the layer's visible pixels.
-        let x0 = W, y0 = H, x1 = -1, y1 = -1;
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-            if (!isSel(x, y)) continue;
-            if (!selecting && rgba[(y * W + x) * 4 + 3] === 0) continue;
-            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-        }
-        if (x1 < 0) { showAppToast(selecting ? 'The selection is empty.' : 'Nothing on this layer to transform.', 3500); return false; }
-        const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
-        const srcData = new Uint8ClampedArray(sw * sh * 4), srcMask = new Uint8Array(sw * sh);
-        const baseData = new Uint8ClampedArray(rgba);
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-            if (!isSel(x, y)) continue;
-            const si = (y * W + x) * 4, di = ((y - y0) * sw + (x - x0)) * 4;
-            srcData[di] = rgba[si]; srcData[di + 1] = rgba[si + 1]; srcData[di + 2] = rgba[si + 2]; srcData[di + 3] = rgba[si + 3];
-            srcMask[(y - y0) * sw + (x - x0)] = 1;
-            baseData[si] = baseData[si + 1] = baseData[si + 2] = baseData[si + 3] = 0;
-        }
-        XF.srcData = srcData; XF.srcW = sw; XF.srcH = sh; XF.src = xfCanvasFrom(srcData, sw, sh);
-        XF.baseData = baseData; XF.base = xfCanvasFrom(baseData, W, H);
-        if (selecting) { XF.hadSelection = true; XF.selBefore = selectionSnapshot(); XF.srcMask = srcMask; }
+        const b = sel ? sel.bounds() : rect ? { x0: Math.max(0, rect.x0), y0: Math.max(0, rect.y0), x1: Math.min(W - 1, rect.x1), y1: Math.min(H - 1, rect.y1) } : tileContentBounds(layer);
+        if (!b || b.x1 < b.x0 || b.y1 < b.y0) { showAppToast(selecting ? 'The selection is empty.' : 'Nothing on this layer to transform.', 3500); return false; }
+        const x0 = b.x0, y0 = b.y0, sw = b.x1 - b.x0 + 1, sh = b.y1 - b.y0 + 1;
+        const isSel = sel ? (x, y) => !!sel.get(x, y) : () => true;
+        XF.isSel = isSel; XF.srcX = x0; XF.srcY = y0; XF.srcW = sw; XF.srcH = sh;
+        XF.srcRead = (u, v) => isSel(x0 + u, y0 + v) ? layer.getU32(x0 + u, y0 + v) : 0;
+        XF.srcMask = selecting ? (u, v) => isSel(x0 + u, y0 + v) : null;
+        XF.src = xfPieceCanvas(layer, x0, y0, sw, sh, sel ? isSel : null);
+        if (selecting) { XF.hadSelection = true; XF.selBefore = selectionSnapshot(); }
         XF.st0 = { cx: x0 + sw / 2, cy: y0 + sh / 2, w: sw, h: sh, rot: 0, fh: false, fv: false };
     }
     XF.st = { ...XF.st0 };
@@ -14540,7 +14677,7 @@ function xfFinishClose() {
     if (!XF.open) {
         document.body.classList.remove('xf-open');
         scr.style.display = 'none';
-        XF.src = XF.base = XF.backdrop = XF.comp = null; XF.compKey = null; XF.srcData = XF.baseData = XF.srcMask = null;
+        XF.src = XF.backdrop = XF.comp = null; XF.compKey = null; XF.srcRead = XF.srcMask = XF.isSel = null; XF.srcData = null;
     }
 }
 function xfClose() {
@@ -14616,9 +14753,14 @@ function xfDraw() {
     ctx.fillStyle = xfChecker; ctx.fillRect(m.ox, m.oy, gridW * m.sc, gridH * m.sc);
     ctx.save(); ctx.translate(m.ox, m.oy); ctx.scale(m.sc, m.sc);
     ctx.imageSmoothingEnabled = false;
-    const key = JSON.stringify(XF.st) + xfPrefs.interp;
-    if (XF.compKey !== key || !XF.comp) { XF.comp = xfLiveComposite(); XF.compKey = key; }
-    ctx.drawImage(XF.comp, 0, 0);
+    const vx0 = Math.max(0, Math.floor(-m.ox / m.sc) - 1), vy0 = Math.max(0, Math.floor(-m.oy / m.sc) - 1);
+    const vx1 = Math.min(gridW, Math.ceil((m.rect.width - m.ox) / m.sc) + 1), vy1 = Math.min(gridH, Math.ceil((m.rect.height - m.oy) / m.sc) + 1);
+    if (vx1 > vx0 && vy1 > vy0) {
+        const kk = Math.min(1, Math.pow(2, Math.ceil(Math.log2(Math.max(1e-4, m.sc * dpr))))), R = { x: vx0, y: vy0, w: vx1 - vx0, h: vy1 - vy0, k: kk };
+        const useR = kk < 1 || gridW * gridH > 4000000, key = JSON.stringify(XF.st) + xfPrefs.interp + '|' + (useR ? [R.x, R.y, R.w, R.h, kk].join(',') : 'full');
+        if (XF.compKey !== key || !XF.comp) { XF.comp = xfLiveComposite(useR ? R : null); XF.compKey = key; }
+        ctx.drawImage(XF.comp, XF.comp.gx, XF.comp.gy, XF.comp.gw, XF.comp.gh);
+    }
     ctx.restore();
     // Outline + handles in screen space.
     const scr = ([gx, gy]) => [m.ox + gx * m.sc, m.oy + gy * m.sc];
@@ -14649,43 +14791,59 @@ function xfDraw() {
 // order, opacity, blend mode, group and mask/clip, with this layer's
 // pixels replaced by the transformed preview (grid resolution, so the
 // pixels look like the result). Shown even if the layer is hidden.
-function xfLiveComposite() {
-    const layer = XF.layer, st = XF.st, keepVis = layer.visible;
+function xfLiveComposite(R) {
+    R = R || { x: 0, y: 0, w: gridW, h: gridH, k: 1 };
+    const layer = XF.layer, st = XF.st, keepVis = layer.visible, tree = frames[activeFrameIndex].layerTree;
+    const flat = () => { const c = flattenTreeRegion(tree, R.x, R.y, R.w, R.h, R.k, false, backgroundColor, true); c.gx = R.x; c.gy = R.y; c.gw = R.w; c.gh = R.h; return c; };
     layer.visible = true;
     try {
         if (XF.kind === 'reference') {
             const keep = { gx: layer.gx, gy: layer.gy, gw: layer.gw, gh: layer.gh, rotation: layer.rotation, flipH: layer.flipH, flipV: layer.flipV };
             Object.assign(layer, { gx: st.cx - st.w / 2, gy: st.cy - st.h / 2, gw: st.w, gh: st.h, rotation: st.rot, flipH: st.fh, flipV: st.fv });
-            try { return flattenTreeToCanvas(frames[activeFrameIndex].layerTree, gridW, gridH, false, backgroundColor, true); }
+            try { return flat(); }
             finally { Object.assign(layer, keep); }
         }
-        const pv = document.createElement('canvas'); pv.width = gridW; pv.height = gridH;
-        const p = pv.getContext('2d');
-        // Exact: the same resampling Done uses (incl. mapart snapping), so
-        // the preview IS the result. Only very large pieces with smooth
-        // resampling fall back to a quick browser draw while dragging.
         const area = st.w * st.h * (xfPrefs.interp === 'nearest' ? 1 : xfPrefs.interp === 'bilinear' ? 4 : 16);
-        if (area <= 1500000) {
-            const out = xfComposeResult(xfSnappedState(st)).out;
+        const ex0 = R.x & ~TILE_MASK, ey0 = R.y & ~TILE_MASK, ex1 = Math.min(gridW, (R.x + R.w + TILE_MASK) & ~TILE_MASK), ey1 = Math.min(gridH, (R.y + R.h + TILE_MASK) & ~TILE_MASK);
+        if (area <= 1500000 && (ex1 - ex0) * (ey1 - ey0) <= 4200000) {
+            const ss = xfSnappedState(st), res = xfResult(ss), ew = ex1 - ex0, eh = ey1 - ey0, out = xfLayerRegion(res, ex0, ey0, ew, eh);
             if (selectedProfile === 'mapart' && layer.type === 'pixel') {
-                for (let i = 0; i < out.length; i += 4) {
-                    if (!out[i + 3]) continue;
-                    if (out[i + 3] < 128) { out[i + 3] = 0; continue; }
-                    const hx = mapartSnapRGB(out[i], out[i + 1], out[i + 2]);
-                    out[i] = parseInt(hx.slice(1, 3), 16); out[i + 1] = parseInt(hx.slice(3, 5), 16); out[i + 2] = parseInt(hx.slice(5, 7), 16); out[i + 3] = 255;
+                for (let i = 0; i < out.length; i++) {
+                    const v = out[i]; if (!v) continue;
+                    if ((v >>> 24) < 128) { out[i] = 0; continue; }
+                    const hx = mapartSnapRGB(v & 255, (v >>> 8) & 255, (v >>> 16) & 255);
+                    out[i] = packRGBA(parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16), 255);
                 }
             }
-            p.putImageData(new ImageData(out, gridW, gridH), 0, 0);
+            const tmp = { id: -1, type: layer.type, opacity: layer.opacity, gridW, gridH, tiles: new Map(), stageTakeDirty: () => new Set() };
+            for (let ty = 0; ty * TILE_SIZE < eh; ty++) for (let tx = 0; tx * TILE_SIZE < ew; tx++) {
+                const ox = tx * TILE_SIZE, oy = ty * TILE_SIZE, tw = Math.min(TILE_SIZE, ew - ox), th = Math.min(TILE_SIZE, eh - oy);
+                let t = null;
+                for (let y = 0; y < th; y++) {
+                    const row = out.subarray((oy + y) * ew + ox, (oy + y) * ew + ox + tw);
+                    if (!t) { if (!row.some(v => v)) continue; t = newTile(); }
+                    t.px.set(row, y * TILE_SIZE);
+                }
+                if (t) tmp.tiles.set(tileKey((ex0 + ox) >> TILE_SHIFT, (ey0 + oy) >> TILE_SHIFT), t);
+            }
+            xfPreviewOverride = { layer, tmp };
         } else {
-            p.drawImage(XF.base, 0, 0);
-            p.save();
-            p.translate(st.cx, st.cy); p.rotate(st.rot * Math.PI / 180); p.scale(st.fh ? -1 : 1, st.fv ? -1 : 1);
-            p.imageSmoothingEnabled = xfPrefs.interp !== 'nearest'; if (p.imageSmoothingEnabled) p.imageSmoothingQuality = xfPrefs.interp === 'bicubic' ? 'high' : 'low';
-            p.drawImage(XF.src, -st.w / 2, -st.h / 2, st.w, st.h);
-            p.restore();
+            xfPreviewOverride = { layer, draw: (octx, rx, ry, rw, rh, k) => {
+                const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(rw * k)); c.height = Math.max(1, Math.ceil(rh * k));
+                const g = c.getContext('2d');
+                g.setTransform(k, 0, 0, k, -rx * k, -ry * k);
+                regionDrawPixelLayer(g, layer, null, rx, ry, rw, rh, k);
+                g.globalCompositeOperation = 'destination-out';
+                if (XF.srcMask) { if (!XF.cutCanvas) XF.cutCanvas = xfMaskCanvas(XF.isSel, XF.srcX, XF.srcY, XF.srcW, XF.srcH, Math.min(1, XF_PREVIEW_MAX / Math.max(XF.srcW, XF.srcH))); g.drawImage(XF.cutCanvas, XF.srcX, XF.srcY, XF.srcW, XF.srcH); }
+                else g.fillRect(XF.srcX, XF.srcY, XF.srcW, XF.srcH);
+                g.globalCompositeOperation = 'source-over';
+                g.translate(st.cx, st.cy); g.rotate(st.rot * Math.PI / 180); g.scale(st.fh ? -1 : 1, st.fv ? -1 : 1);
+                g.imageSmoothingEnabled = xfPrefs.interp !== 'nearest'; if (g.imageSmoothingEnabled) g.imageSmoothingQuality = xfPrefs.interp === 'bicubic' ? 'high' : 'low';
+                g.drawImage(XF.src, -st.w / 2, -st.h / 2, st.w, st.h);
+                octx.save(); octx.setTransform(1, 0, 0, 1, 0, 0); octx.drawImage(c, 0, 0); octx.restore();
+            } };
         }
-        xfPreviewOverride = { layer, canvas: pv };
-        try { return flattenTreeToCanvas(frames[activeFrameIndex].layerTree, gridW, gridH, false, backgroundColor, true); }
+        try { return flat(); }
         finally { xfPreviewOverride = null; }
     } finally { layer.visible = keepVis; }
 }
@@ -14850,25 +15008,27 @@ function xfCubic(t) { t = Math.abs(t); return t <= 1 ? (1.5 * t - 2.5) * t * t +
 // Transforms the lifted pixels into a canvas-sized RGBA buffer (premultiplied
 // filtering, straight-alpha output) and, if given, a mask the same way
 // (nearest). Only pixels inside the canvas are produced.
-function xfResample(st, src, sw, sh, interp, mask) {
-    const W = gridW, H = gridH, out = new Uint8ClampedArray(W * H * 4), outMask = mask ? new Uint8Array(W * H) : null;
+function xfResample(st, read, sw, sh, interp, mask) {
+    const W = gridW, H = gridH;
     const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => xfBoxPoint(st, a, b));
     const bx0 = Math.max(0, Math.floor(Math.min(...pts.map(p => p[0])) - 2)), bx1 = Math.min(W - 1, Math.ceil(Math.max(...pts.map(p => p[0])) + 2));
     const by0 = Math.max(0, Math.floor(Math.min(...pts.map(p => p[1])) - 2)), by1 = Math.min(H - 1, Math.ceil(Math.max(...pts.map(p => p[1])) + 2));
+    const bw = Math.max(0, bx1 - bx0 + 1), bh = Math.max(0, by1 - by0 + 1);
+    const out = new Uint8ClampedArray(bw * bh * 4), outMask = mask ? new Uint8Array(bw * bh) : null;
     const a = -st.rot * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), kx = sw / st.w, ky = sh / st.h;
-    const px = (ix, iy, k) => (ix < 0 || iy < 0 || ix >= sw || iy >= sh) ? 0 : src[(iy * sw + ix) * 4 + k];
+    const px = (ix, iy) => (ix < 0 || iy < 0 || ix >= sw || iy >= sh) ? 0 : read(ix, iy);
     const taps = interp === 'bicubic' ? 2 : 1;
     for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
         const dx = x + 0.5 - st.cx, dy = y + 0.5 - st.cy;
         let lx = dx * ca - dy * sa, ly = dx * sa + dy * ca;
         if (st.fh) lx = -lx; if (st.fv) ly = -ly;
         const u = (lx + st.w / 2) * kx, v = (ly + st.h / 2) * ky;
-        const o = (y * W + x) * 4;
-        if (mask) { const iu = Math.floor(u), iv = Math.floor(v); if (iu >= 0 && iv >= 0 && iu < sw && iv < sh && mask[iv * sw + iu]) outMask[y * W + x] = 1; }
+        const li = (y - by0) * bw + (x - bx0), o = li * 4;
+        if (mask) { const iu = Math.floor(u), iv = Math.floor(v); if (iu >= 0 && iv >= 0 && iu < sw && iv < sh && mask(iu, iv)) outMask[li] = 1; }
         if (interp === 'nearest') {
             const iu = Math.floor(u), iv = Math.floor(v);
             if (iu < 0 || iv < 0 || iu >= sw || iv >= sh) continue;
-            const i = (iv * sw + iu) * 4; out[o] = src[i]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + 2]; out[o + 3] = src[i + 3];
+            const c = read(iu, iv); out[o] = c & 255; out[o + 1] = (c >>> 8) & 255; out[o + 2] = (c >>> 16) & 255; out[o + 3] = c >>> 24;
             continue;
         }
         const fu = u - 0.5, fv = v - 0.5, iu = Math.floor(fu), iv = Math.floor(fv), tu = fu - iu, tv = fv - iv;
@@ -14880,16 +15040,16 @@ function xfResample(st, src, sw, sh, interp, mask) {
             for (let i = 1 - taps; i <= taps; i++) {
                 const wx = interp === 'bicubic' ? xfCubic(i - tu) : (i === 0 ? 1 - tu : tu);
                 if (!wx) continue;
-                const w = wx * wy, A = px(iu + i, iv + j, 3) / 255;
+                const c = px(iu + i, iv + j), w = wx * wy, A = (c >>> 24) / 255;
                 if (!A) continue;
-                r += px(iu + i, iv + j, 0) * A * w; g += px(iu + i, iv + j, 1) * A * w; b += px(iu + i, iv + j, 2) * A * w; al += A * w;
+                r += (c & 255) * A * w; g += ((c >>> 8) & 255) * A * w; b += ((c >>> 16) & 255) * A * w; al += A * w;
             }
         }
         if (al <= 0.0005) continue;
         const A = Math.min(1, al);
         out[o] = r / al; out[o + 1] = g / al; out[o + 2] = b / al; out[o + 3] = Math.round(A * 255);
     }
-    return { data: out, mask: outMask };
+    return { data: out, mask: outMask, x0: bx0, y0: by0, w: bw, h: bh };
 }
 // Whole-cell placement when unrotated / 90-degree (rotated extents), so
 // nearest copies stay exact. Shared by the live preview and Done.
@@ -14902,17 +15062,18 @@ function xfSnappedState(st) {
     }
     return s;
 }
-// Final RGBA of the layer: transformed piece source-over what stays behind.
-function xfComposeResult(s) {
-    const res = xfResample(s, XF.srcData, XF.srcW, XF.srcH, xfPrefs.interp, XF.srcMask);
-    const out = new Uint8ClampedArray(XF.baseData);
-    for (let i = 0; i < out.length; i += 4) {
-        const sa = res.data[i + 3]; if (!sa) continue;
-        const A = sa / 255, B = out[i + 3] / 255, oa = A + B * (1 - A);
-        out[i] = (res.data[i] * A + out[i] * B * (1 - A)) / oa; out[i + 1] = (res.data[i + 1] * A + out[i + 1] * B * (1 - A)) / oa;
-        out[i + 2] = (res.data[i + 2] * A + out[i + 2] * B * (1 - A)) / oa; out[i + 3] = Math.round(oa * 255);
+function xfResult(s) { return xfResample(s, XF.srcRead, XF.srcW, XF.srcH, xfPrefs.interp, XF.srcMask); }
+function xfInCut(x, y) { return x >= XF.srcX && y >= XF.srcY && x < XF.srcX + XF.srcW && y < XF.srcY + XF.srcH && XF.isSel(x, y); }
+function xfLayerRegion(res, rx, ry, rw, rh) {
+    const layer = XF.layer, out = layer.regionU32(rx, ry, rw, rh);
+    const cx0 = Math.max(rx, XF.srcX), cy0 = Math.max(ry, XF.srcY), cx1 = Math.min(rx + rw, XF.srcX + XF.srcW), cy1 = Math.min(ry + rh, XF.srcY + XF.srcH);
+    for (let y = cy0; y < cy1; y++) for (let x = cx0; x < cx1; x++) if (XF.isSel(x, y)) out[(y - ry) * rw + (x - rx)] = 0;
+    const d = res.data, px0 = Math.max(rx, res.x0), py0 = Math.max(ry, res.y0), px1 = Math.min(rx + rw, res.x0 + res.w), py1 = Math.min(ry + rh, res.y0 + res.h);
+    for (let y = py0; y < py1; y++) for (let x = px0; x < px1; x++) {
+        const o = ((y - res.y0) * res.w + (x - res.x0)) * 4;
+        if (d[o + 3]) { const i = (y - ry) * rw + (x - rx); out[i] = xfOver(out[i], d[o], d[o + 1], d[o + 2], d[o + 3]); }
     }
-    return { out, mask: res.mask };
+    return out;
 }
 function xfDone() {
     if (!XF.open) return;
@@ -14928,17 +15089,23 @@ function xfDone() {
         return;
     }
     const W = gridW, H = gridH;
-    const res = xfComposeResult(xfSnappedState(st)), out = res.out;
-    const hadSel = XF.hadSelection, selBefore = XF.selBefore;
+    const res = xfResult(xfSnappedState(st));
+    const hadSel = XF.hadSelection, selBefore = XF.selBefore, sx0 = XF.srcX, sy0 = XF.srcY, sw = XF.srcW, sh = XF.srcH, isSel = XF.isSel;
     xfClose();
     let selAfter = null;
     if (hadSel) {
-        const m = SelMask.fromArray(res.mask, W, H);
+        const m = new SelMask(W, H);
+        if (res.w && res.h) m.addWindow(res.mask, res.x0, res.y0, res.w, res.h);
         selAfter = { mask: m, count: m.count, rect: m.count ? m.bounds() : null };
     }
     const entry = { type: 'layerTransform', kind: 'pixel', frameIndex: activeFrameIndex, layerId: layer.id, selBefore, selAfter };
     const pending = beginLayerCapture(layer, activeFrameIndex);
-    layer.fromRGBA(out);
+    for (let y = sy0; y < sy0 + sh; y++) for (let x = sx0; x < sx0 + sw; x++) if (isSel(x, y)) layer.setU32(x, y, 0);
+    const d = res.data;
+    for (let y = 0; y < res.h; y++) for (let x = 0; x < res.w; x++) {
+        const o = (y * res.w + x) * 4;
+        if (d[o + 3]) { const gx = res.x0 + x, gy = res.y0 + y; layer.setU32(gx, gy, xfOver(layer.getU32(gx, gy), d[o], d[o + 1], d[o + 2], d[o + 3])); }
+    }
     if (selectedProfile === 'mapart' && layer.type === 'pixel') mapartMapCells(layer, mapartSnapColor);
     entry.tiles = endLayerCapture(layer, pending);
     if (!entry.tiles.length && !hadSel) return;
