@@ -25,7 +25,10 @@ check(...), and add its name to a group in GROUPS. Every test gets a fresh
 import asyncio, functools, http.server, os, re, shutil, subprocess, sys, threading, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP = os.path.join(ROOT, 'Pixel_Art_App.html')
+APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
+APP = os.path.join(ROOT, APP_FILE)
+TILED = 'class ImageLayer' not in open(APP, encoding='utf-8').read()
+STAGED = 'function makeStage' in open(APP, encoding='utf-8').read()
 results = []
 
 def fmt(sec):
@@ -61,6 +64,14 @@ GROUPS = {
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
+    'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
+              ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
+    'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
+              ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
+    'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (11000): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, spritesheet strips, gallery thumbnail, stage zoomed out; at 11000: vector layer tiles, transform screen, resize screen, image import in strips. pixel_beta.html only.',
+                   ['test_big_canvas_4096', 'test_big_paths_match', 'test_big_canvas_11000']),
+    'tile-select': ('Tile-aware bucket fill and selections (engine move 4b step 2): buildBucketSample (sampler), computeBucketMask windows (bucketFillWindow, bucketGlobalFill, bucketPass), computeBucketMaskMirrored parts, showBucketPreview, SelMask (wandSelection), wandWindowed, performWandSelection/performReferenceWandSelection, performLassoSelection, applySelectionMask, selection undo, the screen-space #selectionOverlay (drawSelectionAnts). pixel_beta.html only.',
+                    ['test_fill_window_matches_whole', 'test_selection_tiles', 'test_selection_big_canvas']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
                ['test_file_button_top']),
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
@@ -90,18 +101,28 @@ GROUPS = {
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
     'pdn': ('paint.net import (Load Project accepts .pdn): parsePdn (PDN3 + BinaryFormatter + gzip chunks), pdnInflateGzip, encodePngExact, pdnToSaveData, importPdnFile, loadProjectFile routing, #projectInput accept; reference folders: enforceRefFolders (via syncActiveLayersFromTree), isRefFolderNode, groupRefFlags (history, save/load), refFolder/refSourceFolder group fields; Copy as: copyReferencesAs, copySelectedReferencesAs, buildReferenceCopyAsRow, #copyRefsAsSelect.',
             ['test_pdn_parse_matches_thumbnail', 'test_pdn_import_pixel_art', 'test_pdn_import_mapart_ref_folder', 'test_pdn_ref_folder_rules', 'test_pdn_copy_refs_as', 'test_pdn_fallbacks']),
+    '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
+           ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
+    'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
+                  ['test_mem_probe']),
+    'pxtiles': ('Opening .pxtiles project files from the tiled-engine beta: pxtilesToSaveData, openPxtilesFile, #pxtilesInput, #openPxtilesBtn, loadProjectFile sniffing PXTILES1. pixel_beta.html only.',
+                ['test_pxtiles_open']),
 }
 # Editing any of these can break every group: run them all.
-SHARED_CODE = 'PixelLayer / ImageLayer classes, plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
+SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
 
 # ---------------------------------------------------------------- static
 # getElementById targets that are looked up but intentionally missing
 # (optional elements, guarded with `if (el)`). V1_47 docs list 9.
 KNOWN_MISSING_IDS_MAX = 9
+# Engine move: every place that builds a canvas or array the size of the whole
+# picture fails on iPhone above 4096 px (the canvas can now be 11000). The budget only goes down.
+FULL_SIZE_BUDGET = 21
+FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,]\s*[\w.]*\.?height\s*=\s*(gridH|gH|H|this\.gridH|h)\b)|(new (Uint8Array|Uint8ClampedArray|Uint32Array|Float32Array|Int32Array)\(\s*(N|W\s*\*\s*H|gridW\s*\*\s*gridH|W\*H|gW\s*\*\s*gH)\s*(\*\s*4)?\s*\))|createImageData\(\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\s*\)|getImageData\(0,\s*0,\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\)|\.toU32\(\)|\.toRGBA\(\)")
 
 def static_checks():
     html = open(APP, encoding='utf-8').read()
-    scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>', html)
+    scripts = re.findall(r'<script(?![^>]*\b(?:src=|type="importmap"))[^>]*>([\s\S]*?)</script>', html)
     node = shutil.which('node')
     if node:
         for i, src in enumerate(scripts):
@@ -119,6 +140,9 @@ def static_checks():
     created = set(re.findall(r"\.id\s*=\s*'([^']+)'", html))
     missing = sorted(looked_up - set(ids) - created)
     check(f'static: unresolved getElementById targets <= {KNOWN_MISSING_IDS_MAX}', len(missing) <= KNOWN_MISSING_IDS_MAX, missing)
+    if 'function makeStage' in html:
+        hits = [html.count('\n', 0, m.start()) + 1 for m in FULL_SIZE_PATTERN.finditer(html)]
+        check(f'static: whole-picture canvases/arrays <= {FULL_SIZE_BUDGET} (lower the budget as they are removed; never raise it)', len(hits) <= FULL_SIZE_BUDGET, [len(hits), hits])
     check('static: declares <meta charset="utf-8"> (emoji/symbols break without it)', re.search(r'<meta charset="utf-8">', html[:400], re.I))
     m = re.search(r"const BUILD_VERSION = '([^']+)'", html)
     check('static: BUILD_VERSION present', bool(m), '')
@@ -126,7 +150,7 @@ def static_checks():
 
 # ---------------------------------------------------------------- browser helpers
 async def new_canvas(pg):
-    await pg.goto(BASE_URL + 'Pixel_Art_App.html')
+    await pg.goto(BASE_URL + APP_FILE)
     await pg.wait_for_timeout(1200)
     await pg.get_by_text('NEW CANVAS').click()
     await pg.wait_for_timeout(600)
@@ -328,8 +352,377 @@ async def test_pinch_rebases_live(pg):
     await t('touchEnd', []); await pg.wait_for_timeout(200)
     check('pinch: release snaps to a zoom step with camera scale 1', await pg.evaluate("() => ZOOM_STEPS.includes(scale) && cameraScale === 1"))
 
+TILE_OPEN = "([w, h]) => new Promise(r => { const d = currentProjectSaveData('t'); d.gridW = w; d.gridH = h; d.frames.forEach(f => f.layers.forEach(l => l.dataURL = (() => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.toDataURL(); })())); openProjectFromSaveData(d, {}, () => r()); })"
+TILE_HASH = "() => { const u = activeLayer().toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; }"
+async def shown_matches_data(pg, pts):
+    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; resetCameraPanZoom(); layoutAll(); }")
+    worst = 0
+    for gx, gy in pts:
+        x, y = await grid_screen(pg, gx, gy)
+        await pg.evaluate("([x, y]) => { viewport.scrollLeft += x - innerWidth / 2; viewport.scrollTop += y - innerHeight / 2; }", [x, y])
+        sp = [await grid_screen(pg, gx + dx, gy + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+        a = await screen_px(pg, sp)
+        await pg.evaluate("() => { stageForceDom = true; stageKick(); }"); await pg.wait_for_timeout(80)
+        b = await screen_px(pg, sp)
+        await pg.evaluate("() => { stageForceDom = false; stageKick(); }"); await pg.wait_for_timeout(80)
+        d = max(abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v))
+        if d > worst: worst = d; bad = [gx, gy, a, b]
+    if worst > 8: print('      shown vs data:', bad)
+    return worst <= 8
+
+async def open_tiles(pg, w, h):
+    await pg.evaluate(TILE_OPEN, [w, h]); await pg.wait_for_timeout(500)
+
+async def test_tiles_undo_across_edges(pg):
+    await open_tiles(pg, 600, 520)
+    r = await pg.evaluate("() => { selectedColor = '#FF0000'; const s = beginEdit(); for (let x = 250; x < 262; x++) plot(x, 255); for (let y = 250; y < 262; y++) plot(256, y); plot(599, 519); commitEdit(s); return [activeLayer().tiles.size, undoStack.length, undoStack[0].tiles.length]; }")
+    check('tiles: a stroke over a tile corner touches only those tiles', r == [4, 1, 4], r)
+    await pg.evaluate("() => undo()")
+    check('tiles: undo empties every tile', await pg.evaluate("() => activeLayer().tiles.size") == 0)
+    check('tiles: undo repaints', await shown_matches_data(pg, [(255, 255), (256, 261), (300, 300)]))
+    await pg.evaluate("() => redo()")
+    check('tiles: redo restores', [await px(pg, 255, 255), await px(pg, 256, 261), await px(pg, 599, 519)] == ['#FF0000'] * 3)
+    check('tiles: redo repaints', await shown_matches_data(pg, [(255, 255), (256, 261), (300, 300)]))
+
+async def test_tiles_random_undo(pg):
+    await open_tiles(pg, 400, 300)
+    r = await pg.evaluate("""() => {
+        let seed = 7; const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+        const hash = () => { const u = activeLayer().toU32(); let h = 0; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h; };
+        const l = activeLayer(), hs = [hash()];
+        for (let n = 0; n < 40; n++) {
+            const s = beginEdit(), kind = rnd(6);
+            if (kind === 0) l.flipHorizontal(); else if (kind === 1) l.flipVertical(); else if (kind === 2 && n % 4 === 0) l.clear();
+            bulkPixelWrite(() => { for (let i = 0; i < 300; i++) l.plot(rnd(400), rnd(300), rnd(4) ? 'rgba(' + rnd(256) + ',' + rnd(256) + ',9,0.' + (1 + rnd(9)) + ')' : null); });
+            const before = undoStack.length; commitEdit(s); if (undoStack.length > before) hs.push(hash());
+        }
+        const n = undoStack.length;
+        for (let pass = 0; pass < 2; pass++) {
+            for (let i = n - 1; i >= 0; i--) { undo(); if (hash() !== hs[i]) return 'undo ' + i; }
+            for (let i = 1; i <= n; i++) { redo(); if (hash() !== hs[i]) return 'redo ' + i; }
+        }
+        const sum = undoStack.reduce((a, e) => a + e.__historyBytes, 0);
+        return sum === historyMemoryBytes ? 'ok' : 'bytes ' + sum + ' vs ' + historyMemoryBytes;
+    }""")
+    check('tiles: 40 random edits undo and redo exactly, twice, and the byte count stays right', r == 'ok', r)
+    check('tiles: canvas matches the data afterwards', await shown_matches_data(pg, [(20, 20), (200, 150), (390, 290)]))
+
+async def test_tiles_alpha_survives_save(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, 'rgba(255,0,0,0.5020)'); l.plot(4, 4, '#00FF00');
+        openProjectFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('t'))), {}, () => res([activeLayer().pixelData[3][3], activeLayer().pixelData[4][4], activeLayer().pixelData[5][5]])); })""")
+    check('tiles: half-transparent pixels survive save and reopen', r == ['rgba(255,0,0,0.5020)', '#00FF00', None], r)
+
+async def test_tiles_large_canvas_and_old_saves(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); d.gridW = 1300; d.gridH = 1100;
+        const c = document.createElement('canvas'); c.width = 1300; c.height = 1100; const x = c.getContext('2d'); x.fillStyle = '#123456'; x.fillRect(1200, 1000, 50, 50);
+        d.frames[0].layers = [{ ...d.frames[0].layers[0], type: 'image', blendMode: 'multiply', dataURL: c.toDataURL() }];
+        openProjectFromSaveData(d, {}, () => { addPixelLayer(); res([layers.map(l => l.type), layers[0].pixelData[1210][1010], layers[0].blendMode, layers[0].tiles.size, currentProjectSaveData('t').frames[0].layers[0].type]); }); })""")
+    check('tiles: an old photo-layer save opens as a normal layer', r[0] == ['pixel', 'pixel'] and r[1] == '#123456' and r[2] == 'multiply' and r[4] == 'pixel', r)
+    check('tiles: only painted tiles take memory', r[3] <= 2, r)
+
+async def test_tiles_masked_layer_saves_unmasked(pg):
+    r = await pg.evaluate("""() => new Promise(res => { const l = activeLayer(); l.plot(3, 3, '#FF0000'); addHookedLayer('mask');
+        const m = activeLayer(); const s = beginEdit(); m.plot(3, 3, '#000000'); commitEdit(s); refreshHookedComposites();
+        const shown = compositeMaskOrClip(l, m).getContext('2d').getImageData(3, 3, 1, 1).data[3];
+        openProjectFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('t'))), {}, () => res([m.type, shown, layers[0].pixelData[3][3]])); })""")
+    check('tiles: saving a masked layer keeps the hidden pixels', r == ['mask', 0, '#FF0000'], r)
+
+async def test_tiles_wand(pg):
+    r = await pg.evaluate("""() => { const l = activeLayer(); for (let x = 2; x < 8; x++) l.plot(x, 2, '#FF0000'); l.plot(5, 2, 'rgba(255,0,0,0.5020)'); l.plot(20, 20, '#FF0000'); l.plot(8, 2, '#F00000');
+        const run = (f, t, g) => { wandFuzzy = f; wandTolerance = t; wandGlobal = g; pixelSelectionMode = 'replace'; performWandSelection(2, 2); return wandSelectionCount; };
+        return [run(false, 0, false), run(false, 0, true), run(true, 10, true), run(true, 60, false)]; }""")
+    check('tiles: wand exact/global/tolerance, with part-transparent pixels', r == [3, 6, 7, 7], r)
+
+async def test_tiles_resize_undo(pg):
+    await open_tiles(pg, 300, 300)
+    await pg.evaluate("() => { selectedColor = '#0000FF'; const s = beginEdit(); plot(0, 0); plot(299, 299); plot(150, 150); commitEdit(s); }")
+    h = await pg.evaluate(TILE_HASH)
+    await pg.evaluate("() => applyCanvasResizeOffset(700, 500, 130, -100)")
+    check('tiles: resize moves pixels across tiles and crops', [await px(pg, 280, 50), await px(pg, 429, 199), await pg.evaluate("() => { let n = 0; activeLayer().eachCell(() => n++); return n; }")] == ['#0000FF', '#0000FF', 2])
+    await pg.evaluate("() => undo()")
+    check('tiles: resize undo is exact', await pg.evaluate(TILE_HASH) == h)
+    await pg.evaluate("() => undo()")
+    check('tiles: the stroke before the resize still undoes', await pg.evaluate("() => activeLayer().tiles.size") == 0)
+
 async def test_boot_and_canvas(pg):
     check('boot: 32x32 pixel canvas created', await pg.evaluate("() => gridW === 32 && gridH === 32 && activeLayer().type === 'pixel'"))
+
+SCREEN_PX = """async (pts) => {
+    const img = new Image(); img.src = 'data:image/png;base64,' + window.__shot;
+    await img.decode();
+    const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    return pts.map(([x, y]) => Array.from(g.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)));
+}"""
+
+async def screen_px(pg, pts):
+    import base64
+    await pg.wait_for_timeout(150)
+    b = await pg.screenshot()
+    await pg.evaluate("s => { window.__shot = s; }", base64.b64encode(b).decode())
+    return await pg.evaluate(SCREEN_PX, pts)
+
+async def grid_screen(pg, gx, gy):
+    return await pg.evaluate("""([gx, gy]) => {
+        const r = container.getBoundingClientRect(), k = scale * cameraScale, a = cameraRotation * Math.PI / 180;
+        const dx = (gx + 0.5 - gridW / 2) * k, dy = (gy + 0.5 - gridH / 2) * k;
+        return [r.left + r.width / 2 + dx * Math.cos(a) - dy * Math.sin(a), r.top + r.height / 2 + dx * Math.sin(a) + dy * Math.cos(a)];
+    }""", [gx, gy])
+
+def near_rgb(a, b, tol=6):
+    return all(abs(x - y) <= tol for x, y in zip(a, b))
+
+async def checker_rgbs(pg):
+    return await pg.evaluate("""() => { const cs = getComputedStyle(container); return ['--checker-a', '--checker-b'].map(v => { const p = parseStoredColor(cs.getPropertyValue(v).trim()); return [p.r, p.g, p.b]; }); }""")
+
+async def test_stage_draws_layers(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(3, 3); selectedColor = '#00ff00'; plot(7, 2); selectedColor = 'rgba(0,0,255,0.5)'; plot(12, 12); }")
+    info = await pg.evaluate("() => ({ name: stage && stage.name, on: stage && stage.on, hidden: getComputedStyle(activeLayer().el).visibility })")
+    check('stage: WebGL renderer is on for plain pixel layers', info['on'] and info['name'].startswith('WebGL'), info)
+    check('stage: the old layer canvas is hidden', info['hidden'] == 'hidden', info)
+    pts = [await grid_screen(pg, 3, 3), await grid_screen(pg, 7, 2), await grid_screen(pg, 20, 20), await grid_screen(pg, 12, 12)]
+    c = await screen_px(pg, pts)
+    ca, cb = await checker_rgbs(pg)
+    check('stage: red pixel drawn', near_rgb(c[0], [255, 0, 0]), c[0])
+    check('stage: green pixel drawn', near_rgb(c[1], [0, 255, 0]), c[1])
+    check('stage: empty pixel shows the checker', near_rgb(c[2], ca) or near_rgb(c[2], cb), [c[2], ca, cb])
+    check('stage: half-transparent blue blends over the checker', c[3][2] > 120 and c[3][0] < 110 and c[3][0] > 20, c[3])
+    origin = (await screen_px(pg, [await grid_screen(pg, 0, 0)]))[0]
+    check('stage: checker starts with colour A at the top-left, like the CSS checker', near_rgb(origin, ca), [origin, ca])
+
+async def test_stage_follows_camera(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(24, 6); }")
+    await pg.evaluate("() => { cameraRotation = 37; cameraScale = 1.4; cameraPanX = 60; cameraPanY = -30; applyCameraTransform(); }")
+    c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
+    check('stage: pixel follows pan, pinch scale and rotation', near_rgb(c[0], [255, 0, 0], 10), c[0])
+    await pg.evaluate("() => { viewport.scrollLeft += 30; viewport.scrollTop += 20; }")
+    c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
+    check('stage: pixel follows viewport scrolling', near_rgb(c[0], [255, 0, 0], 10), c[0])
+
+STAGE_SCENE = """() => {
+  const l1 = activeLayer();
+  bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) l1.setU32(x, y, packRGBA(x*8, 255-y*8, (x*y)&255, y < 4 ? 120 : 255)); });
+  l1.redrawFromData();
+  addPixelLayer();
+  const l2 = activeLayer();
+  bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=4;x<28;x++) l2.setU32(x, y, packRGBA(255-x*8, (x*5+y*3)&255, y*8, x > 24 ? 90 : 255)); });
+  l2.redrawFromData();
+  l2.opacity = 0.85; l2.applyVisualState();
+  window.__l1 = l1; window.__l2 = l2;
+}"""
+STAGE_GRID = [(x, y) for y in range(2, 32, 4) for x in range(2, 32, 4)]
+
+async def stage_vs_dom(pg):
+    pts = [await grid_screen(pg, x, y) for x, y in STAGE_GRID]
+    a = await screen_px(pg, pts)
+    on = await pg.evaluate("() => stage.on")
+    await pg.evaluate("() => { stageForceDom = true; stageKick(); }")
+    await pg.wait_for_timeout(100)
+    b = await screen_px(pg, pts)
+    await pg.evaluate("() => { stageForceDom = false; stageKick(); }")
+    await pg.wait_for_timeout(100)
+    return on, max(abs(p - q) for u, v in zip(a, b) for p, q in zip(u, v))
+
+async def test_stage_blend_modes(pg):
+    await pg.evaluate(STAGE_SCENE)
+    worst = {}
+    for m in ['source-over', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'color-dodge', 'color-burn', 'hard-light', 'soft-light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity']:
+        await pg.evaluate(f"() => {{ __l2.blendMode = '{m}'; __l2.applyVisualState(); }}")
+        on, d = await stage_vs_dom(pg)
+        worst[m] = d if on else 'off'
+    check('stage: all 16 layer blend modes draw on the stage and match the DOM layers', all(v != 'off' and v <= 12 for v in worst.values()), worst)
+
+async def test_stage_groups_masks_clips(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { setActiveLayer(layers.indexOf(__l1)); addMaskLayer(); const mk = activeLayer();
+        bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<16;x++) mk.setU32(x, y, packRGBA(y*8, y*8, y*8, x < 8 ? 255 : 128)); }); mk.redrawFromData();
+        mk.opacity = 0.9; mk.applyVisualState(); refreshHookedComposites(); window.__mk = mk; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a mask draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""() => { const mk = __mk; layers.splice(layers.indexOf(mk), 1); mk.el.remove(); setActiveLayer(layers.indexOf(__l1)); addClipLayer(); const c = activeLayer();
+        bulkPixelWrite(() => { for (let y=8;y<24;y++) for (let x=0;x<32;x++) c.setU32(x, y, packRGBA(255, 0, 200, x < 16 ? 255 : 100)); }); c.redrawFromData();
+        c.opacity = 0.7; c.applyVisualState(); refreshHookedComposites(); }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a clip layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""() => { setActiveLayer(layers.indexOf(__l2)); createGroupFromSelected(); const g = frames[activeFrameIndex].layerTree.find(n => n.kind === 'group'); g.blendMode = 'multiply'; applyGroupBlendMode(g); window.__g = g; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a group blend mode draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __g.blendMode = 'screen'; applyGroupBlendMode(__g); __g.opacity = 0.6; applyGroupVisualState(__g); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: group opacity draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __g.visible = false; applyGroupVisualState(__g); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a hidden group is hidden on the stage too', on and d <= 12, [on, d])
+
+async def test_stage_vector_and_reference(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { addVectorLayer(); const v = activeLayer();
+        v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20},{x:10,y:30}]});
+        v.splines.push({closed:true, filled:true, color:'rgba(255,200,0,0.6)', width:1, points:[{x:20,y:2},{x:30,y:6},{x:24,y:12}]});
+        v.render(); v.opacity = 0.8; v.blendMode = 'difference'; v.applyVisualState(); }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a vector layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("""async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 30; const g = c.getContext('2d');
+        const gr = g.createLinearGradient(0, 0, 40, 30); gr.addColorStop(0, '#f00'); gr.addColorStop(1, 'rgba(0,0,255,0.5)'); g.fillStyle = gr; g.fillRect(0, 0, 40, 30); g.fillStyle = '#0f0'; g.fillRect(5, 5, 6, 6);
+        const img = new Image(); img.src = c.toDataURL(); await img.decode(); const l = new ReferenceLayer('ref', img); addLayer(l); reindexDom();
+        l.gx = 3; l.gy = 4; l.gw = 20; l.gh = 15; l.layoutCSS(); window.__r = l; }""")
+    on, d = await stage_vs_dom(pg)
+    check('stage: a reference layer draws on the stage and matches', on and d <= 12, [on, d])
+    await pg.evaluate("() => { __r.gw = 40; __r.gh = 30; __r.gx = -4; __r.gy = 0; __r.flipH = true; __r.layoutCSS(); }")
+    on, d = await stage_vs_dom(pg)
+    check('stage: moving and flipping a reference redraws the stage', on and d <= 12, [on, d])
+
+async def test_stage_falls_back_to_dom(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(6, 6); }")
+    await pg.wait_for_timeout(100)
+    check('stage: the old full-size pixel layer canvases are freed while the stage draws', await pg.evaluate("() => stage.on && layers.every(l => !isPixelLike(l) || (l.el.width === 1 && l.el.height === 1))"))
+    await pg.evaluate("() => { addVectorLayer(); const v = activeLayer(); v.splines.push({closed:false, filled:false, color:'#0000ff', width:2, points:[{x:2,y:2},{x:28,y:20}]}); v.render(); addMaskLayer(); const m = activeLayer(); const s = beginEdit(); for (let x = 0; x < 16; x++) for (let y = 0; y < 32; y++) m.plot(x, y, '#000000'); commitEdit(s); }")
+    await pg.wait_for_timeout(150)
+    st = await pg.evaluate("() => ({ on: stage.on, why: stage.why, w: layers.find(l => l.type === 'vector').el.width })")
+    check('stage: a vector layer with a mask draws on the stage from its tiles (no DOM fallback)', st['on'] and st['w'] == 1, st)
+    on, d = await stage_vs_dom(pg)
+    check('stage: the masked vector layer matches the DOM layers', on and d <= 12, [on, d])
+    await pg.evaluate("() => { stageForceDom = true; stageKick(); }")
+    await pg.wait_for_timeout(150)
+    r = await pg.evaluate("() => { const l = layers[0], v = layers.find(l => l.type === 'vector'); return [stage.on, l.el.width, l.el.height, Array.from(l.el.getContext('2d').getImageData(6, 6, 1, 1).data), v.el.width]; }")
+    check('stage: falling back restores the old canvases with their pixels', r[0] is False and r[1:3] == [32, 32] and r[3] == [255, 0, 0, 255] and r[4] == 32, r)
+    await pg.evaluate("() => { stageForceDom = false; stageKick(); }")
+    await pg.wait_for_timeout(150)
+    check('stage: back on after the fallback', await pg.evaluate("() => stage.on"))
+
+async def test_stage_undo_and_zoom_out(pg):
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
+    await tap(pg, 9, 9)
+    await pg.mouse.move(2, 400)
+    await pg.evaluate("() => { pixelCursor.style.display = 'none'; }")
+    p = await grid_screen(pg, 9, 9)
+    c = await screen_px(pg, [p])
+    check('stage: pencil stroke shows on screen', near_rgb(c[0], [0x11, 0x22, 0x33]), c[0])
+    await pg.evaluate("() => undo()")
+    c = await screen_px(pg, [p])
+    ca, cb = await checker_rgbs(pg)
+    check('stage: undo clears it on screen', near_rgb(c[0], ca) or near_rgb(c[0], cb), c[0])
+    await pg.evaluate("""() => { const l = activeLayer(); l.resizeAnchored(2000, 2000, 0, 0); gridW = 2000; gridH = 2000;
+        bulkPixelWrite(() => { for (let y = 0; y < 2000; y++) for (let x = 0; x < 2000; x++) l.setU32(x, y, 0xff0000ff); }); l.redrawFromData();
+        zoomIndex = ZOOM_STEPS.indexOf(0.25); scale = 0.25; layoutAll(); }""")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => ({ on: stage.on, level: stage.level, blanks: stage.blanks })")
+    check('stage: zoomed out on a big canvas uses a smaller copy (mip level)', info['on'] and info['level'] >= 1, info)
+    c = await screen_px(pg, [await grid_screen(pg, 1000, 1000), await grid_screen(pg, 1900, 1900)])
+    check('stage: zoomed-out copy shows the content', all(near_rgb(x, [255, 0, 0], 10) for x in c), c)
+
+async def test_big_paths_match(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { __l2.blendMode = 'overlay'; __l2.applyVisualState(); setActiveLayer(layers.indexOf(__l1)); addClipLayer(); const c = activeLayer();
+        bulkPixelWrite(() => { for (let y = 8; y < 24; y++) for (let x = 0; x < 32; x++) c.setU32(x, y, packRGBA(255, 0, 200, x < 16 ? 255 : 100)); }); c.redrawFromData(); c.opacity = 0.7;
+        setActiveLayer(layers.indexOf(__l2)); createGroupFromSelected(); const g = frames[activeFrameIndex].layerTree.find(n => n.kind === 'group'); g.blendMode = 'multiply'; g.opacity = 0.8; applyGroupBlendMode(g);
+        setBackgroundColor('#336699'); }""")
+    r = await pg.evaluate("""async () => {
+        const ref = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor).getContext('2d').getImageData(0, 0, gridW, gridH).data;
+        const blob = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, false);
+        const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let worst = 0; for (let i = 0; i < d.length; i++) worst = Math.max(worst, Math.abs(d[i] - ref[i]));
+        return [img.width, img.height, worst]; }""")
+    check('big paths: the strip PNG export matches the normal export (blend modes, clip, group, background)', r[:2] == [32, 32] and r[2] <= 1, r)
+    r = await pg.evaluate("""async () => {
+        const blob = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, null, false);
+        const saved = window.CompressionStream; window.CompressionStream = undefined;
+        let blob2; try { blob2 = await exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, null, false); } finally { window.CompressionStream = saved; }
+        const read = async b => { const img = new Image(); img.src = URL.createObjectURL(b); await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; };
+        const a = await read(blob), b = await read(blob2); let same = a.length === b.length; for (let i = 0; same && i < a.length; i++) same = a[i] === b[i];
+        return [same, blob2.size > blob.size]; }""")
+    check('big paths: PNG export also works without CompressionStream (older iOS)', r == [True, True], r)
+    r = await pg.evaluate("""() => new Promise(res => { const hash = l => { const u = l.toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; };
+        const plain = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); bigPathMinArea = 0;
+        const d = JSON.parse(JSON.stringify(currentProjectSaveData('t'))); bigPathMinArea = CANVAS_AREA_LIMIT;
+        const tiled = d.frames[0].layers.filter(l => l.type !== 'vector').every(l => Array.isArray(l.tiles) && !l.dataURL);
+        openProjectFromSaveData(plain, {}, () => { const before = layers.filter(isPixelLike).map(hash);
+            openProjectFromSaveData(d, {}, () => res([tiled, saveDataLooksValid(d), JSON.stringify(layers.filter(isPixelLike).map(hash)) === JSON.stringify(before), layers.map(l => l.type).join(','), layers.some(l => l.type === 'clip' && l.hookedTo === layers[layers.indexOf(l) - 1].id)])); }); })""")
+    check('big paths: tiled save stores only tiles and reopens the same pixels as a normal save, clip still hooked', r[0] and r[1] and r[2] and r[4], r)
+    r = await pg.evaluate("""() => new Promise(res => { const d = currentProjectSaveData('t'); d.gridW = 1000; d.gridH = 700; d.frames.forEach(f => f.layers.forEach(l => { const c = document.createElement('canvas'); c.width = 1000; c.height = 700; const g = c.getContext('2d'); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 500, 700); l.dataURL = c.toDataURL(); }));
+        openProjectFromSaveData(d, {}, () => { const url = generateThumbnailDataURL(frames, gridW, gridH, null); const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+            res([img.width, Array.from(g.getImageData(100, 200, 1, 1).data), Array.from(g.getImageData(300, 200, 1, 1).data)]); }; img.src = url; }); })""")
+    check('big paths: gallery thumbnail of a canvas bigger than the thumbnail is drawn from the tiles', r[0] == 400 and r[1][0] > 200 and r[1][3] == 255 and r[2][3] < 255, r)
+    r = await pg.evaluate("""async () => { addFrame && addFrame(); selectedColor = '#00ff88'; plot(3, 4);
+        const sheet = document.createElement('canvas'); sheet.width = gridW * frames.length; sheet.height = gridH; const g = sheet.getContext('2d');
+        frames.forEach((f, i) => g.drawImage(flattenLayersToCanvas(f.layerTree, backgroundColor), i * gridW, 0)); const ref = g.getImageData(0, 0, sheet.width, sheet.height).data;
+        const img = new Image(); img.src = URL.createObjectURL(await spritesheetPngBlob()); await img.decode();
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0);
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let worst = 0; for (let i = 0; i < d.length; i++) worst = Math.max(worst, Math.abs(d[i] - ref[i]));
+        return [frames.length, img.width, img.height, worst, gridW * frames.length, gridH]; }""")
+    check('big paths: the strip spritesheet export matches the canvas one', r[0] >= 2 and r[1:3] == r[4:6] and r[3] <= 1, r)
+
+async def test_big_canvas_4096(pg):
+    check('big: the size limit is 11000', await pg.evaluate("() => MAX_CANVAS_SIDE === 11000 && document.getElementById('resize-new-w').max === '11000'"))
+    await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(500)
+    check('big: a 4096x4096 canvas opens on the stage', await pg.evaluate("() => gridW === 4096 && gridH === 4096 && stage.on"))
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 0; y < 2048; y++) for (let x = 0; x < 2048; x++) l.setU32(x, y, 0xff3366ff); }); commitEdit(s);
+        const s2 = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 4000, 4000, 0); applyBucketMask(m); commitEdit(s2);
+        return [l.tiles.size, l.pixelData[4095][4095], l.pixelData[10][10]]; }""")
+    check('big: painting and a whole-canvas bucket fill work', r == [256, '#00FF00', '#FF6633'], r)
+    r = await pg.evaluate("() => { undo(); return [activeLayer().tiles.size, activeLayer().pixelData[4095][4095]]; }")
+    check('big: undo of the big fill', r == [64, None], r)
+    r = await pg.evaluate("() => { flipActiveLayerH(); return [activeLayer().pixelData[4095][10], activeLayer().pixelData[10][10]]; }")
+    check('big: flip', r == ['#FF6633', None], r)
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('t')));
+        openProjectFromSaveData(d, {}, () => res([gridW, activeLayer().tiles.size, activeLayer().pixelData[4095][10], activeLayer().pixelData[2047][2047]])); })""")
+    check('big: save and reopen keeps the pixels', r == [4096, 64, '#FF6633', None], r)
+    r = await pg.evaluate("() => { const c = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, null); const d = c.getContext('2d').getImageData(4095, 10, 1, 1).data; return [c.width, c.height, d[0], d[3]]; }")
+    check('big: export is full size', r == [4096, 4096, 255, 255], r)
+    check('big: gallery thumbnail renders', await pg.evaluate("() => generateThumbnailDataURL(frames, gridW, gridH, null).length > 1000"))
+    await pg.evaluate("() => { zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => ({ on: stage.on, level: stage.level })")
+    c = await screen_px(pg, [await grid_screen(pg, 3900, 100)])
+    check('big: zoomed all the way out the stage shows the content', info['on'] and info['level'] >= 3 and c[0][0] > 200 and c[0][1] < 150, [info, c])
+
+async def test_big_canvas_11000(pg):
+    await pg.evaluate(TILE_OPEN, [11000, 11000]); await pg.wait_for_timeout(600)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); bulkPixelWrite(() => { for (let y = 10000; y < 10400; y++) for (let x = 10000; x < 10400; x++) l.setU32(x, y, 0xff3366ff);
+        for (let x = 600; x <= 640; x++) { l.setU32(x, 600, 0xff000000); l.setU32(x, 640, 0xff000000); } for (let y = 600; y <= 640; y++) { l.setU32(600, y, 0xff000000); l.setU32(640, y, 0xff000000); } }); commitEdit(s);
+        return [gridW, gridH, stage.on, l.tiles.size, l.el.width]; }""")
+    check('big 11000: an 11000x11000 canvas opens on the stage with only painted tiles', r[:3] == [11000, 11000, True] and r[3] <= 8 and r[4] == 1, r)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); selectedColor = '#00ff00'; const m = computeBucketMask(buildBucketSample(l), 620, 620); applyBucketMask(m); commitEdit(s);
+        return [m.count, m.w, m.h, l.pixelData[620][620], l.pixelData[700][700]]; }""")
+    check('big 11000: a small fill stays in a 1024 window', r == [39 * 39, 1024, 1024, '#00FF00', None], r)
+    r = await pg.evaluate("""() => { wandGlobal = false; wandFuzzy = false; pixelSelectionMode = 'replace'; performWandSelection(10100, 10100); return [wandSelectionCount, JSON.stringify(selection)]; }""")
+    check('big 11000: wand selects the painted block', r == [160000, '{"x0":10000,"y0":10000,"x1":10399,"y1":10399}'], r)
+    r = await pg.evaluate("""() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; xfOpen(); const live = xfLiveComposite({ x: 9900, y: 9900, w: 700, h: 700, k: 1 }); XF.st.cx -= 300; xfDone();
+        const l = activeLayer(); return [live.width, l.pixelData[9750][10100], l.pixelData[10300][10300], wandSelectionCount, JSON.stringify(selection)]; }""")
+    check('big 11000: transform screen moves the selection from tiles (region preview, no whole-picture buffers)', r == [700, '#FF6633', None, 160000, '{"x0":9700,"y0":10000,"x1":10099,"y1":10399}'], r)
+    r = await pg.evaluate("""() => { undo(); setSelectionRaw(null, 0, null); addVectorLayer(); const v = activeLayer(); v.splines.push({ closed: false, filled: false, color: '#0000ff', width: 3, points: [{ x: 10500, y: 10500 }, { x: 10900, y: 10800 }] }); v.render();
+        return [v.tiles.size, v.el.width, [...v.tiles.keys()].every(k => tileKeyX(k) >= 40 && tileKeyY(k) >= 40), activeLayer().pixelData ? 1 : 0]; }""")
+    check('big 11000: a vector layer keeps only the tiles its splines touch', r[0] >= 1 and r[0] <= 6 and r[1] == 1 and r[2], r)
+    r = await pg.evaluate("""() => { enterResizeScreen('canvas'); RS.rect = { x: 0, y: 0, w: 10200, h: 11000 }; const n = rsCroppedPixelCount(); const art = RS.art.width; exitResizeScreen(); return [n, art]; }""")
+    check('big 11000: the resize screen counts cropped pixels from tiles, preview capped at 4096', r[0] > 0 and r[1] <= 4096, r)
+
+async def test_stage_idle(pg):
+    await pg.evaluate("() => { selectedColor = '#ff0000'; plot(1, 1); }")
+    await pg.wait_for_timeout(400)
+    a = await pg.evaluate("() => stage.renders")
+    await pg.wait_for_timeout(1000)
+    b = await pg.evaluate("() => stage.renders")
+    check('stage: nothing is drawn while idle', a == b, [a, b])
+    await pg.evaluate("() => { selectedColor = '#00ff00'; plot(2, 2); }")
+    await pg.wait_for_timeout(100)
+    check('stage: a change draws again', await pg.evaluate("() => stage.renders") > b)
+
+async def test_stage_renderers(pg):
+    out = {}
+    for mode in ['webgl1', 'canvas2d']:
+        await pg.goto(BASE_URL + APP_FILE + '?renderer=' + mode)
+        await pg.wait_for_timeout(1200)
+        await pg.get_by_text('NEW CANVAS').click(); await pg.wait_for_timeout(600)
+        await pg.get_by_role('button', name='Create Canvas', exact=True).click(); await pg.wait_for_timeout(400)
+        await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(800)
+        await pg.evaluate("() => { selectedColor = '#ff0000'; plot(5, 5); }")
+        c = await screen_px(pg, [await grid_screen(pg, 5, 5)])
+        out[mode] = await pg.evaluate("() => stage.name + ' ' + stage.on")
+        check('stage: ' + mode + ' renderer draws the pixel', near_rgb(c[0], [255, 0, 0]), [out[mode], c[0]])
+    check('stage: ?renderer= picks WebGL1 and Canvas2D', out['webgl1'] == 'WebGL1 true' and out['canvas2d'] == 'Canvas2D true', out)
 
 async def test_pencil_and_undo(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
@@ -507,7 +900,7 @@ async def second_device(pg, gh):
     p2 = await ctx.new_page()
     errs = []
     p2.on('pageerror', lambda e: errs.append(str(e)))
-    await p2.goto(BASE_URL + 'Pixel_Art_App.html'); await p2.wait_for_timeout(1000)
+    await p2.goto(BASE_URL + APP_FILE); await p2.wait_for_timeout(1000)
     return ctx, p2, errs
 
 STORED_PIXEL = """async ([id, x, y]) => { const d = await getProjectDataP(id); const img = new Image(); img.src = d.frames[0].layers[0].dataURL; await img.decode(); const c = document.createElement('canvas'); c.width = d.gridW; c.height = d.gridH; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return Array.from(g.getImageData(x, y, 1, 1).data).slice(0, 3).join(','); }"""
@@ -670,10 +1063,10 @@ async def test_cloud_share_links(pg):
         check('share: recipient gets their own copy with the pixels', await px(p2, 3, 4) == '#00FF00' and await p2.evaluate("() => currentProjectId === null && currentProjectName === 'Green dot' && !location.hash"))
         await p2.evaluate("() => goToMainMenu()"); await p2.wait_for_timeout(500)
         check('share: the copy joins the recipient gallery', await p2.evaluate("() => projectStore.length === 1 && projectStore[0].name === 'Green dot'"))
-        await p2.goto(BASE_URL + 'Pixel_Art_App.html#p=AAAA'); await p2.wait_for_timeout(900)
+        await p2.goto(BASE_URL + APP_FILE + '#p=AAAA'); await p2.wait_for_timeout(900)
         check('share: a broken or cut-off link shows an in-page message', 'cut off' in (await p2.locator('#cloud-box .cloud-err').inner_text()))
         bad = '#p=' + await p2.evaluate("async () => shareCompress(JSON.stringify({version: 7, gridW: 2, gridH: 2, frames: [{layers: [{type: 'pixel', dataURL: 'https://example.com/x.png'}]}]}))")
-        await p2.goto(BASE_URL + 'Pixel_Art_App.html' + bad); await p2.wait_for_timeout(900)
+        await p2.goto(BASE_URL + APP_FILE + bad); await p2.wait_for_timeout(900)
         check('share: links whose images point at other websites are refused', await p2.locator('#cloud-box .cloud-err').count() == 1 and await p2.locator('#cloud-box button', has_text='OPEN MY COPY').count() == 0)
         await cloud_connect_ui(pg); await cloud_wait_idle(pg)
         await pg.evaluate("(id) => openShareSheet(id)", pid)
@@ -919,7 +1312,7 @@ async def test_fill_close_gaps(pg):
         bucketGapClose = 0; const leak = computeBucketMask(s, 20, 20).count;
         bucketGapClose = 2; const m = computeBucketMask(s, 20, 20); bucketGapClose = 0;
         let outside = 0; for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++)
-            if (m.mask[y*gridW+x] && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
+            if (bucketPartHas(m, x, y) && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
         return {leak, held: m.count, outside}; }""")
     check('fill: without close-gaps the fill leaks out', r['leak'] > 361, r)
     check('fill: close-gaps 2px keeps it inside (19x19 = 361)', r['held'] == 361, r)
@@ -957,6 +1350,79 @@ async def test_fill_swipe(pg):
     check('fill swipe: the lines crossed are not recoloured', got[3] == '#000000', got)
     await pg.evaluate("() => undo()")
     check('fill swipe: one undo removes the whole swipe', await px(pg, 3, 2) is None and await px(pg, 28, 2) is None)
+
+FILL_SCENE = """() => { const l = activeLayer(), s = beginEdit(); let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    bulkPixelWrite(() => { for (let n = 0; n < 60; n++) { const x0 = rnd() * gridW | 0, y0 = rnd() * gridH | 0, x1 = rnd() * gridW | 0, y1 = rnd() * gridH | 0, c = n % 5 ? 0xff000000 : 0xff2050e0;
+        const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)); for (let i = 0; i <= steps; i++) { if (rnd() < 0.004) { i += 3; continue; } l.setU32(Math.round(x0 + (x1 - x0) * i / steps), Math.round(y0 + (y1 - y0) * i / steps), c); } }
+        for (let n = 0; n < 25; n++) { const cx = rnd() * gridW | 0, cy = rnd() * gridH | 0, r = 8 + rnd() * 120 | 0; for (let a = 0; a < 6.3; a += 0.5 / r) l.setU32(Math.round(cx + r * Math.cos(a)), Math.round(cy + r * Math.sin(a)), 0xff000000); } });
+    commitEdit(s); }"""
+FILL_SAME = """([pts, combos]) => { const out = []; const smp = buildBucketSample(activeLayer());
+    for (const [gap, eight, grow] of combos) { bucketGapClose = gap; bucket8Way = eight; bucketGrow = grow;
+        for (const [x, y] of pts) { const a = computeBucketMask(smp, x, y), b = computeBucketMask(smp, x, y, undefined, 1 << 20);
+            let miss = 0; bucketEach(a, (px, py) => { if (!bucketPartHas(b, px, py)) miss++; });
+            out.push([gap, eight, grow, x, y, a.count, b.count, miss, a.w, a.h]); } }
+    bucketGapClose = 0; bucket8Way = false; bucketGrow = 0; return out; }"""
+
+async def test_fill_window_matches_whole(pg):
+    await pg.evaluate(TILE_OPEN, [1500, 1300]); await pg.wait_for_timeout(300)
+    await pg.evaluate(FILL_SCENE)
+    pts = [[5, 5], [750, 650], [1490, 1290], [300, 1100], [1200, 200], [40, 700]]
+    rows = await pg.evaluate(FILL_SAME, [pts, [[0, False, 0], [2, False, 0], [0, True, 1], [3, True, 2]]])
+    bad = [r for r in rows if r[5] != r[6] or r[7]]
+    check('fill window: windowed fill = whole-picture fill (gaps 0/2/3, 4/8-way, grow 0-2, 6 seeds)', not bad and len(rows) == 24, bad or rows[:3])
+    check('fill window: some fills stay inside a window smaller than the picture', any(r[8] * r[9] < 1500 * 1300 for r in rows), [r[8:] for r in rows])
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); for (let x = 600; x <= 640; x++) { l.setU32(x, 600, 0xff000000); l.setU32(x, 640, 0xff000000); } for (let y = 600; y <= 640; y++) { l.setU32(600, y, 0xff000000); l.setU32(640, y, 0xff000000); } commitEdit(s);
+        const m = computeBucketMask(buildBucketSample(l), 620, 620); showBucketPreview(m); const c = document.getElementById('shapePreview'); const out = [m.count, m.w, m.h, c.width, c.height, parseFloat(c.style.left) / scale]; hideShapePreview(); return out; }""")
+    check('fill window: a small closed shape fills in a 1024 window, preview canvas is window-sized and placed on it', 0 < r[0] <= 39 * 39 and r[1] == 1024 and r[2] == 1024 and r[3] == 1024 and r[5] == 620 - 512, r)
+    r = await pg.evaluate("""() => { bucketGlobal = true; const l = activeLayer(), smp = buildBucketSample(l), m = computeBucketMask(smp, 3, 3); bucketGlobal = false;
+        const u = l.regionU32(0, 0, gridW, 1); let row0 = 0; for (let x = 0; x < gridW; x++) if (!u[x]) row0++;
+        let n0 = 0; bucketEach({ parts: m.parts.filter(p => p.y0 === 0) }, (x, y) => { if (y === 0) n0++; });
+        let empty = 0; for (let y = 0; y < gridH; y += 7) { const r = l.regionU32(0, y, gridW, 1); for (let x = 0; x < gridW; x++) if (!r[x]) empty++; }
+        let got = 0; bucketEach(m, (x, y) => { if (y % 7 === 0) got++; });
+        return [m.parts.every(p => p.w <= 256 && p.h <= 256), n0 === row0, got === empty, m.parts.some(p => p.mask === BUCKET_ONES)]; }""")
+    check('fill window: global fill works tile by tile and matches every empty pixel', all(r), r)
+    r = await pg.evaluate("""() => { const l = activeLayer(); const sel = new SelMask(); sel.fillRect(0, 0, 99, 99); setSelectionRaw(sel, sel.count, sel.bounds());
+        const m = computeBucketMask(buildBucketSample(l), 5, 5); let out = 0; bucketEach(m, (x, y) => { if (x > 99 || y > 99) out++; }); setSelectionRaw(null, 0, null); return [m.count > 0, out]; }""")
+    check('fill window: a fill stays inside the selection', r == [True, 0], r)
+
+async def test_selection_tiles(pg):
+    await pg.evaluate("() => { const l = activeLayer(); for (let x = 4; x < 12; x++) for (let y = 4; y < 12; y++) l.plot(x, y, '#FF0000'); l.plot(20, 20, '#FF0000'); }")
+    r = await pg.evaluate("""() => { wandFuzzy = false; wandGlobal = false; pixelSelectionMode = 'replace'; performWandSelection(5, 5);
+        const a = [wandSelection instanceof SelMask, wandSelectionCount, JSON.stringify(selection)];
+        pixelSelectionMode = 'add'; performWandSelection(20, 20); a.push(wandSelectionCount);
+        pixelSelectionMode = 'subtract'; performLassoSelection([{x: 4, y: 4}, {x: 8, y: 4}, {x: 8, y: 12}, {x: 4, y: 12}]); a.push(wandSelectionCount, wandSelection.get(5, 5), wandSelection.get(9, 5));
+        undo(); a.push(wandSelectionCount); undo(); a.push(wandSelectionCount); redo(); redo(); a.push(wandSelectionCount); pixelSelectionMode = 'replace'; return a; }""")
+    check('selection: wand / add / lasso subtract on tile masks, undo and redo', r == [True, 64, '{"x0":4,"y0":4,"x1":11,"y1":11}', 65, 33, 0, 1, 65, 64, 33], r)
+    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; resetCameraPanZoom(); layoutAll(); }")
+    await pg.wait_for_timeout(300)
+    info = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.parentElement.id, o.width === Math.round(innerWidth * (devicePixelRatio || 1))]; }")
+    check('selection: overlay is one screen-sized canvas over the viewport', info == ['block', 'viewport', True], info)
+    c = await screen_px(pg, [await grid_screen(pg, 10, 6), await grid_screen(pg, 2, 2)])
+    check('selection: tint shows on selected pixels only', c[0][2] > c[0][1] + 10 and abs(c[1][2] - c[1][1]) < 8, c)
+    r = await pg.evaluate("() => { selectedColor = '#00FF00'; fillWholeSelection(); const l = activeLayer(); const a = [l.pixelData[10][6], l.pixelData[5][5], l.pixelData[20][20]]; undo(); performWandDelete(); a.push(l.pixelData[10][6], l.pixelData[5][5], wandSelectionCount); return a; }")
+    check('selection: fill selection and delete pixels use the tile mask', r == ['#00FF00', '#FF0000', '#00FF00', None, '#FF0000', 0], r)
+    await pg.evaluate("() => { const l = activeLayer(); l.plot(1, 1, '#123456'); }")
+    r = await pg.evaluate("""() => { const sel = new SelMask(); sel.fillRect(0, 0, 3, 3); setSelectionRaw(sel, sel.count, sel.bounds()); const snap = selectionSnapshot();
+        wandSelection.set(0, 0, 0); return [snap.mask.get(0, 0), wandSelection.get(0, 0), snap.mask.count, wandSelection.count]; }""")
+    check('selection: snapshots share tiles but copy on write', r == [1, 0, 16, 15], r)
+    await pg.evaluate("() => setSelectionRaw(null, 0, null)")
+    await pg.wait_for_timeout(100)
+    check('selection: overlay hidden with no selection', await pg.evaluate("() => document.getElementById('selectionOverlay').style.display === 'none'"))
+
+async def test_selection_big_canvas(pg):
+    await pg.evaluate(TILE_OPEN, [4096, 4096]); await pg.wait_for_timeout(400)
+    r = await pg.evaluate("""() => { const l = activeLayer(), s = beginEdit(); for (let x = 3000; x < 3100; x++) l.setU32(x, 3050, 0xff0000ff); commitEdit(s);
+        const t0 = performance.now(); wandFuzzy = false; wandGlobal = false; pixelSelectionMode = 'replace'; performWandSelection(10, 10);
+        const a = [wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection)]; performWandSelection(3050, 3050); a.push(wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection));
+        return a.concat([Math.round(performance.now() - t0)]); }""")
+    check('big selection: wand on a 4096 canvas, whole-canvas and small selections', r[0] == 4096 * 4096 - 100 and r[1] == 256 and r[3] == 100 and r[4] == 2 and r[5] == '{"x0":3000,"y0":3050,"x1":3099,"y1":3050}', r)
+    await pg.evaluate("() => { performWandSelection(10, 10); zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.wait_for_timeout(400)
+    r = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.width <= Math.round(innerWidth * (devicePixelRatio || 1)), selOv.L, selOv.tint.size]; }")
+    check('big selection: zoomed out the overlay draws small tile copies, no whole-picture canvas', r[0] == 'block' and r[1] and r[2] >= 2 and 0 < r[3] <= 256, r)
+    r = await pg.evaluate("""() => { selectedColor = '#00FF00'; const l = activeLayer(), s = beginEdit(); fillWholeSelection(); commitEdit(s);
+        const a = [l.tiles.size, l.pixelData[0][0], l.pixelData[3050][3050]]; undo(); setSelectionRaw(null, 0, null); return a; }""")
+    check('big selection: fill whole selection on 4096', r == [256, '#00FF00', '#0000FF'] or r[1] == '#00FF00', r)
 
 # Baseline for the resize rework: how applyCanvasResize behaves today.
 async def test_resize_anchor_top_left(pg):
@@ -1262,7 +1728,7 @@ async def test_gallery_thumbnail_privacy(pg):
 
 # ---------------------------------------------------------------- new canvas (V2_1)
 async def open_new_canvas_sheet(pg):
-    await pg.goto(BASE_URL + 'Pixel_Art_App.html'); await pg.wait_for_timeout(1200)
+    await pg.goto(BASE_URL + APP_FILE); await pg.wait_for_timeout(1200)
     await pg.get_by_text('NEW CANVAS').click(); await pg.wait_for_timeout(500)
 
 async def test_new_canvas_size_on_screen(pg):
@@ -1866,26 +2332,26 @@ async def test_transform_selection_and_kinds(pg):
     await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
     await pg.evaluate(DRAW, [[[x, 10] for x in range(2, 8)], '#123456'])
     # select only x 2..4 of the row
-    await pg.evaluate("() => { const m = new Uint8Array(gridW * gridH); for (let x = 2; x <= 4; x++) m[10 * gridW + x] = 1; setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
+    await pg.evaluate("() => { const m = new SelMask(); for (let x = 2; x <= 4; x++) m.set(x, 10, 1); setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
     check('xf: with a selection the button says TRANSFORM SELECTION', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').textContent.includes('SELECTION'); }"))
     await pg.evaluate("() => { xfOpen(); XF.st.cy += 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: only the selected pixels move, the rest stays', g == {'2,15':'#123456','3,15':'#123456','4,15':'#123456','5,10':'#123456','6,10':'#123456','7,10':'#123456'}, g)
-    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection[15 * gridW + 3] === 1 && !wandSelection[10 * gridW + 3] && wandSelectionCount === 3"))
+    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection.get(3, 15) === 1 && !wandSelection.get(3, 10) && wandSelectionCount === 3"))
     await pg.evaluate("() => undo()")
-    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection[10 * gridW + 3] === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
+    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection.get(3, 10) === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
     await pg.evaluate("() => setSelectionRaw(null, 0, null)")
     # bicubic gives smooth in-between colours, no garbage
     await pg.evaluate("() => { xfPrefs.interp = 'bicubic'; xfOpen(); XF.st.rot = 30; XF.st.w *= 2; XF.st.h *= 2; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: bicubic rotate/scale makes smooth edges (partial alpha), valid colours', any(v.startswith('rgba(') for v in g.values()) and all(v.startswith('#') or v.startswith('rgba(') for v in g.values()) and 'NaN' not in ''.join(g.values()), list(g.values())[:3])
     await pg.evaluate("() => undo()")
-    # image layer
-    ok = await pg.evaluate("""() => { const l = new ImageLayer('img', gridW, gridH); addLayer(l); reindexDom(); setActiveLayer(layers.length - 1);
-        const d = l.imageData.data; const i = (3 * gridW + 3) * 4; d[i] = 200; d[i + 3] = 255; l.redrawFromData();
-        xfPrefs.interp = 'nearest'; xfOpen(); XF.st.cx += 2; xfDone();
-        const j = (3 * gridW + 5) * 4; return [l.imageData.data[i + 3], l.imageData.data[j], l.imageData.data[j + 3], undoStack[undoStack.length - 1].kind]; }""")
-    check('xf: image layers transform too', ok == [0, 200, 255, 'image'], ok)
+    if not TILED:
+        ok = await pg.evaluate("""() => { const l = new ImageLayer('img', gridW, gridH); addLayer(l); reindexDom(); setActiveLayer(layers.length - 1);
+            const d = l.imageData.data; const i = (3 * gridW + 3) * 4; d[i] = 200; d[i + 3] = 255; l.redrawFromData();
+            xfPrefs.interp = 'nearest'; xfOpen(); XF.st.cx += 2; xfDone();
+            const j = (3 * gridW + 5) * 4; return [l.imageData.data[i + 3], l.imageData.data[j], l.imageData.data[j + 3], undoStack[undoStack.length - 1].kind]; }""")
+        check('xf: image layers transform too', ok == [0, 200, 255, 'image'], ok)
     # reference: lossless params
     import base64
     png = base64.b64decode(await pg.evaluate(REF_PNG))
@@ -2087,6 +2553,268 @@ async def test_pdn_fallbacks(pg):
     check('pdn fallback: explains why in a toast', await pg.evaluate("() => /whole maps/.test(document.body.textContent)"))
     await pg.evaluate("() => { parsePdn = window.__realParse; }")
 
+# ---------------------------------------------------------------- 3D layers, memory probe, .pxtiles (engine move phase 5)
+THREE_VER = '0.187.0'
+THREE_DIR = os.environ.get('THREE_DIR', os.path.join(ROOT, 'tests', 'node_modules', 'three'))
+
+# Serves three.js from tests/node_modules/three when it's there (npm pack three@0.187.0), else the real CDN is used.
+async def route_three(pg, offline=False):
+    prefix = f'https://cdn.jsdelivr.net/npm/three@{THREE_VER}/'
+    async def handle(route):
+        if offline: return await route.abort()
+        rel = route.request.url[len(prefix):].split('?')[0]
+        path = os.path.join(THREE_DIR, rel)
+        if os.path.isfile(path): await route.fulfill(path=path, content_type='text/javascript', headers={'Access-Control-Allow-Origin': '*'})
+        else: await route.continue_()
+    if offline or os.path.isdir(THREE_DIR): await pg.route(prefix + '**', handle)
+
+MAKE_GLB = """async ([hex, anim]) => { const THREE = await import('three'); const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const scene = new THREE.Scene(); const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: hex })); m.name = 'box'; scene.add(m);
+  const clips = anim ? [new THREE.AnimationClip('slide', 2, [new THREE.VectorKeyframeTrack('box.position', [0, 1, 2], [0, 0, 0, 0.6, 0, 0, 0, 0, 0])])] : [];
+  const u = new Uint8Array(await new GLTFExporter().parseAsync(scene, { binary: true, animations: clips })); let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }"""
+
+async def add_box(pg, hex_=0x808080, anim=True):
+    import base64
+    glb = await pg.evaluate(MAKE_GLB, [hex_, anim])
+    n = await pg.evaluate('() => layers.length')
+    await pg.set_input_files('#model3dInput', files=[{'name': 'box.glb', 'mimeType': 'model/gltf-binary', 'buffer': base64.b64decode(glb)}])
+    await pg.wait_for_function(f'() => layers.length > {n} && activeLayer().is3D && activeLayer()._m3key', timeout=8000)
+    await pg.wait_for_timeout(100)
+    return glb
+
+async def open_layers_settings(pg):
+    await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }")
+    await pg.wait_for_timeout(250)
+
+M3_IDLE = '() => new Promise(r => { const t = () => (m3Raf ? requestAnimationFrame(t) : r(true)); requestAnimationFrame(t); })'
+
+async def test_3d_import_and_render(pg):
+    acc = await pg.evaluate("() => document.getElementById('model3dInput').getAttribute('accept')")
+    check('3d: the 3D file picker has no type filter (iOS greys out .glb otherwise)', acc is None, acc)
+    await add_box(pg)
+    r = await pg.evaluate("() => { const l = activeLayer(); return [layers.length, l.type, l.is3D, !!l.m3, l.m3.clips.length, document.querySelector('.layer-row.active-layer .layer-type-badge').textContent, !!document.getElementById('m3Settings')]; }")
+    check('3d: a GLB becomes the active 3D layer with its animation, labelled 3d, with its settings shown', r == [2, 'reference', True, True, 1, '3d', True], r)
+    c = await screen_px(pg, [await grid_screen(pg, 16, 16), await grid_screen(pg, 1, 1)])
+    ca, cb = await checker_rgbs(pg)
+    check('3d: the unlit #808080 box shows as 128 grey in the middle (colour space handled)', near_rgb(c[0], [128, 128, 128], 6), c[0])
+    check('3d: outside the model the layer is transparent (checkerboard shows)', near_rgb(c[1], ca, 4) or near_rgb(c[1], cb, 4), [c[1], ca, cb])
+    check('3d: drawn through the stage like a reference layer', await pg.evaluate("() => stage.on && stage.why === ''"))
+    await open_layers_settings(pg)
+    check('3d: the Layers drawer has a 3D model button', await pg.locator('#add3dLayerBtn').is_visible())
+    bad = await pg.evaluate("async () => { const inp = document.getElementById('model3dInput'); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'notes.txt')); inp.files = dt.files; inp.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 150)); return [document.getElementById('appToast') ? document.getElementById('appToast').textContent : document.body.innerText, layers.length]; }")
+    check('3d: picking a non-3D file shows a message in the page instead of breaking', 'isn\u2019t a GLB' in bad[0] and bad[1] == 2, bad)
+
+async def test_3d_offline_message(pg):
+    ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    p2 = await ctx.new_page()
+    errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
+    await route_three(p2, offline=True)
+    await new_canvas(p2)
+    await p2.set_input_files('#model3dInput', files=[{'name': 'x.glb', 'mimeType': 'model/gltf-binary', 'buffer': b'glTF' + bytes(40)}])
+    await p2.wait_for_timeout(600)
+    r = await p2.evaluate("() => [document.body.innerText.includes('three.js'), layers.length]")
+    await p2.evaluate("() => { selectedColor = '#ff0000'; plot(2, 2); }")
+    ok = (await p2.evaluate("() => activeLayer().pixelData[2][2]") or '').lower()
+    check('3d offline: adding a model shows an in-page \u201ccan\u2019t download three.js\u201d message and the app keeps working', r == [True, 1] and ok == '#ff0000' and not errs, (r, ok, errs))
+    await ctx.close()
+
+async def test_3d_animation_and_idle(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.locator('#m3PlayBtn').click()
+    await pg.wait_for_timeout(600)
+    t = await pg.evaluate('() => [activeLayer().m3.action.time, !!m3Raf]')
+    check('3d: Play advances the animation and keeps frames coming', t[0] > 0.2 and t[1], t)
+    await pg.locator('#m3PlayBtn').click()
+    await pg.evaluate(M3_IDLE)
+    t2 = await pg.evaluate('() => [activeLayer().m3.action.time, m3Raf]')
+    await pg.wait_for_timeout(300)
+    t3 = await pg.evaluate('() => [activeLayer().m3.action.time, m3Raf, activeLayer()._m3key]')
+    check('3d: Pause stops the clip and no more 3D frames are drawn (idle)', t2[1] == 0 and t3[0] == t2[0] and t3[1] == 0, (t2, t3))
+    await pg.evaluate("() => { const s = document.getElementById('m3Scrub'); s.value = '1'; s.dispatchEvent(new Event('input')); }")
+    check('3d: the Time slider scrubs the clip', abs(await pg.evaluate('() => activeLayer().m3.action.time') - 1) < 1e-6)
+
+async def test_3d_pixel_look_and_map_colours(pg):
+    await add_box(pg, 0x4a90d9, False)
+    await open_layers_settings(pg)
+    await pg.locator('#m3LookRow button[data-look="pixel"]').click()
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate('() => { const l = activeLayer(); return [l.el.width, l.el.height, Math.round(l.gw), Math.round(l.gh), l.isPixelated()]; }')
+    check('3d: Pixel look renders one 3D pixel per canvas pixel', r[0] == r[2] and r[1] == r[3] and r[4], r)
+    await pg.locator('#m3MapRow button[data-map="stair"]').click()
+    await pg.wait_for_function("() => { const l = m3LayerLut(activeLayer()); return l && l.ready; }", timeout=60000)
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate("""() => { const l = activeLayer(), d = l.ctx.getImageData(0, 0, l.el.width, l.el.height).data, pal = new Set(m3MapPalette(true).map(c => c.join(',')));
+        let n = 0, bad = 0, soft = 0; for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; if (d[i + 3] !== 255) soft++; n++; if (!pal.has(d[i] + ',' + d[i + 1] + ',' + d[i + 2])) bad++; } return [n, bad, soft]; }""")
+    check('3d: Staircase map colours snap every visible pixel to the 183 map colours (hard edges)', r[0] > 20 and r[1] == 0 and r[2] == 0, r)
+    m = await pg.evaluate("""async () => { const lut = m3GetLut('mapartcraft', true), pal = m3MapPalette(true); let seed = 7, agree = 0; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 255;
+        for (let i = 0; i < 300; i++) { const r = rnd(), g = rnd(), b = rnd(), o = m3LutLookup(lut, r, g, b), e = m3ExactSnap('mapartcraft', true, r, g, b); if (lut.data[o] === e[0] && lut.data[o + 1] === e[1] && lut.data[o + 2] === e[2]) agree++; } return agree / 300; }""")
+    check('3d: the live colour table agrees with exact matching for nearly all colours', m >= 0.9, m)
+    await pg.evaluate("() => { const s = document.getElementById('m3MapMethodSelect'); s.value = 'euclidean'; s.dispatchEvent(new Event('change')); }")
+    check('3d: the matching method can be set per layer', await pg.evaluate("() => m3LayerLut(activeLayer()).key === 'euclidean|s'"))
+    await pg.evaluate("() => { const s = document.getElementById('m3MapMethodSelect'); s.value = 'main'; s.dispatchEvent(new Event('change')); mapartColourMethod = 'hct'; m3Kick(); }")
+    check('3d: Default follows the Customise colour matching method', await pg.evaluate("() => m3LayerLut(activeLayer()).key === 'hct|s'"))
+
+async def test_3d_orbit_and_light_orb(pg):
+    await add_box(pg)
+    await pg.evaluate("() => { const l = activeLayer(); l.gw = l.gh = 28; l.gx = l.gy = 2; l.layoutCSS(); }")
+    base = await pg.evaluate("() => layers[0].tiles.size")
+    await open_layers_settings(pg)
+    await pg.locator('#m3OrbitBtn').click()
+    check('3d: Orbit 3D shows the orbit pad and its bar (Done, Reset view, + Light)', await pg.locator('#orbitPad').is_visible() and await pg.locator('#orbitDoneBtn').is_visible() and await pg.locator('#orbitBar').bounding_box() is not None)
+    h = await pg.evaluate("() => document.getElementById('orbitDoneBtn').getBoundingClientRect().height")
+    check('3d: orbit bar buttons are at least 44 px tall', h >= 44, h)
+    cam0 = await pg.evaluate('() => activeLayer().m3.camera.position.toArray()')
+    x, y = await grid_screen(pg, 8, 8)
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 70, y + 30, steps=6); await pg.mouse.up()
+    cam1 = await pg.evaluate('() => activeLayer().m3.camera.position.toArray()')
+    check('3d: a drag on the pad orbits the camera and paints nothing', cam0 != cam1 and await pg.evaluate("() => layers[0].tiles.size") == base, (cam0, cam1))
+    pos = await pg.evaluate("""() => { const l = activeLayer(), s3 = l.m3, L = s3.lights[1], p = s3.target.clone(); p.x += s3.radius * 0.5; p.y += s3.radius * 0.6; p.z += s3.radius * 0.5; m3MoveLight(s3, L, p);
+        const c = m3OrbClient(l, L); return c ? [c[0], c[1], L.obj.position.toArray()] : null; }""")
+    if pos and 0 < pos[0] < 1000 and 0 < pos[1] < 800:
+        await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move(pos[0] - 60, pos[1] + 40, steps=5); await pg.mouse.up()
+        after = await pg.evaluate('() => [activeLayer().m3.lights[1].obj.position.toArray(), activeLayer().m3.camera.position.toArray()]')
+        check('3d: dragging a light orb moves the light, not the camera', after[0] != pos[2] and after[1] == cam1, (pos, after))
+    else:
+        check('3d: the light orb is on screen to drag', False, pos)
+    await pg.locator('#orbitLightBtn').click()
+    check('3d: + Light adds a light', await pg.evaluate('() => activeLayer().m3.lights.length') == 3)
+    await pg.locator('#orbitDoneBtn').click()
+    check('3d: Done hides the pad and the bar', not await pg.locator('#orbitPad').is_visible() and not await pg.locator('#orbitBar').is_visible())
+    await pg.evaluate("() => { const s = document.getElementById('m3Sky'); s.value = '2'; s.dispatchEvent(new Event('input')); }")
+    r = await pg.evaluate("() => [activeLayer().m3.hemi.intensity, document.getElementById('m3Sky').closest('.m3sl').classList.contains('changed')]")
+    await pg.locator('#m3Sky').locator('xpath=..').locator('.rs').click()
+    r2 = await pg.evaluate("() => [activeLayer().m3.hemi.intensity, document.getElementById('m3Sky').closest('.m3sl').classList.contains('changed')]")
+    check('3d: the sky light slider changes the light and its \u21ba button puts the default back', r == [2, True] and r2 == [0.9, False], (r, r2))
+
+async def test_3d_bake(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.evaluate("() => { const l = activeLayer(); l.gw = l.gh = 30; l.gx = l.gy = 1; l.layoutCSS(); }")
+    n = await pg.evaluate('() => layers.length')
+    await pg.locator('#m3BakeBtn').click()
+    await pg.wait_for_function(f'() => layers.length === {n + 1}')
+    r = await pg.evaluate("() => { const l = activeLayer(), c = l.pixelData; return [l.type, l.name, c[16][16], c[0][0]]; }")
+    check('3d: Bake makes a new pixel layer above with the 3D view at canvas resolution', r[0] == 'pixel' and r[1].endswith('(baked)') and r[2] is not None and r[3] is None, r)
+    g = await pg.evaluate("() => { const v = activeLayer().getU32(16, 16); return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24]; }")
+    check('3d: baked pixels keep the model colour (128 grey, opaque)', near_rgb(g[:3], [128, 128, 128], 6) and g[3] == 255, g)
+    await pg.evaluate('() => undo()')
+    check('3d: undo removes the baked layer', await pg.evaluate('() => layers.length') == n and await pg.evaluate('() => activeLayer().is3D || layers.some(l => l.is3D)'))
+
+async def test_3d_save_and_reopen(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.locator('#m3LookRow button[data-look="pixel"]').click()
+    await pg.evaluate("() => { const l = activeLayer(); l.gx = 3; l.gy = 4; l.rotation = 30; l.m3.camera.position.set(2, 1, 3); m3AddLight(l); l.layoutCSS(); }")
+    await pg.evaluate(M3_IDLE)
+    data = await pg.evaluate("() => JSON.stringify(currentProjectSaveData('t'))")
+    ld = await pg.evaluate("s => JSON.parse(s).frames[0].layers.find(l => l.model3d)", data)
+    check('3d: saved as a reference layer with its model, view and last picture', ld and ld['model3d']['glb'] and ld['dataURL'].startswith('data:image/png') and ld['model3d']['state']['look'] == 'pixel' and len(ld['model3d']['state']['lights']) == 3, ld and {k: (v if k != 'model3d' else '...') for k, v in ld.items() if k != 'dataURL'})
+    await pg.evaluate("s => new Promise(r => openProjectFromSaveData(JSON.parse(s), { name: 't' }, () => r()))", data)
+    await pg.wait_for_function("() => layers.some(l => l.is3D && l.m3 && l._m3key)", timeout=8000)
+    r = await pg.evaluate("() => { const l = layers.find(l => l.is3D); return [l.gx, l.gy, l.rotation, l.m3.look, l.m3.lights.length, l.m3.camera.position.toArray().map(v => Math.round(v * 100) / 100), l.m3.clips.length]; }")
+    check('3d: reopening loads the model with its place, look, lights, camera and animation', r == [3, 4, 30, 'pixel', 3, [2, 1, 3], 1], r)
+    ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    p2 = await ctx.new_page()
+    errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
+    await route_three(p2, offline=True)
+    await new_canvas(p2)
+    await p2.evaluate("s => new Promise(r => openProjectFromSaveData(JSON.parse(s), { name: 't' }, () => r()))", data)
+    await p2.wait_for_timeout(800)
+    r = await p2.evaluate("() => { const l = layers.find(l => l.is3D); return l ? [!!l.m3, l.el.width > 1, !!l.m3Failed, !!l.m3Src] : null; }")
+    d2 = await p2.evaluate("() => JSON.stringify(currentProjectSaveData('t'))")
+    keep = await p2.evaluate("s => { const l = JSON.parse(s).frames[0].layers.find(l => l.model3d); return l && l.model3d.glb && l.model3d.state.look; }", d2)
+    check('3d offline: the layer keeps its last picture and its model, and saves them again unchanged', r == [False, True, True, True] and keep == 'pixel' and not errs, (r, keep, errs))
+    await ctx.close()
+
+async def test_3d_duplicate_and_undo(pg):
+    await add_box(pg)
+    await pg.evaluate("() => duplicateActiveLayer()")
+    await pg.wait_for_function("() => layers.filter(l => l.is3D && l.m3).length === 2", timeout=8000)
+    r = await pg.evaluate("() => { const ls = layers.filter(l => l.is3D); return [ls.length, ls[0].m3 !== ls[1].m3, ls[1].name]; }")
+    check('3d: Duplicate makes an independent copy (its own scene)', r[0] == 2 and r[1] and r[2].endswith('copy'), r)
+    await pg.evaluate("() => { const ls = layers.filter(l => l.is3D); ls[1].m3.camera.position.set(9, 9, 9); }")
+    check('3d: moving the copy\u2019s camera leaves the original alone', await pg.evaluate("() => layers.filter(l => l.is3D)[0].m3.camera.position.x !== 9"))
+    await pg.evaluate('() => undo()')
+    await pg.evaluate('() => undo()')
+    check('3d: undo removes the copy and then the 3D layer', await pg.evaluate('() => layers.filter(l => l.is3D).length') == 0)
+    await pg.evaluate('() => redo()')
+    await pg.wait_for_timeout(200)
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate("() => { const l = layers.find(l => l.is3D); return l ? [!!l.m3, !!l._m3key, l.el.width > 1] : null; }")
+    check('3d: redo brings the 3D layer back and it draws again', r == [True, True, True], r)
+
+async def test_3d_demo(pg):
+    await pg.evaluate("() => toggleDrawer('debug')")
+    await pg.locator('#m3DemoBtn').click()
+    await pg.wait_for_function("() => activeLayer().is3D && activeLayer()._m3key", timeout=8000)
+    r = await pg.evaluate("() => [activeLayer().m3.clips.map(c => c.name), JSON.parse(JSON.stringify(currentProjectSaveData('t'))).frames[0].layers.find(l => l.model3d).model3d.demo]")
+    check('3d: the Debug drawer adds the demo model with its spin and bounce animations (saved as the demo)', r == [['spin', 'bounce'], True], r)
+
+async def test_mem_probe(pg):
+    await pg.evaluate("() => toggleDrawer('debug')")
+    check('probe: shows the last result area', await pg.locator('#memProbeOut').is_visible())
+    await pg.locator('#memProbeHold').fill('64')
+    await pg.locator('#memProbeStartBtn').click()
+    await pg.wait_for_function("() => /Holding 64 MB/.test(document.getElementById('memProbeOut').textContent)", timeout=5000)
+    st = await pg.evaluate("() => JSON.parse(localStorage.getItem('pixelAppMemProbe')).state")
+    check('probe: grows to the hold size, says to switch apps, and records it is holding', st == 'holding', st)
+    await pg.locator('#memProbeStopBtn').click()
+    out = await pg.evaluate("() => document.getElementById('memProbeOut').textContent")
+    check('probe: Stop frees the memory and records that it survived', 'Freed 64 MB' in out and 'Stopped by you' in out, out)
+    await pg.evaluate("() => localStorage.setItem('pixelAppMemProbe', JSON.stringify({ state: 'running', mb: 1408, other: 40, t: Date.now() }))")
+    await pg.evaluate("() => { window.removeEventListener('pagehide', () => {}); }")
+    await pg.reload(); await pg.wait_for_timeout(900)
+    await pg.evaluate("() => toggleDrawer('debug')")
+    out = await pg.evaluate("() => document.getElementById('memProbeOut').textContent")
+    check('probe: after a crash the next load reports where it died with a suggested undo budget', 'died while the probe was growing' in out and '1408 MB' in out and 'Suggested undo budget' in out, out)
+
+def make_pxtiles(project, tiles, blobs):
+    import struct, json, zlib
+    data, ents, bents, off = [], [], [], 0
+    for lid, k, raw in tiles:
+        c = zlib.compressobj(9, zlib.DEFLATED, -15); z = c.compress(raw) + c.flush()
+        ents.append({'lid': lid, 'k': k, 'z': 1, 'off': off, 'len': len(z)}); data.append(z); off += len(z)
+    for lid, raw in blobs:
+        bents.append({'lid': lid, 'off': off, 'len': len(raw)}); data.append(raw); off += len(raw)
+    head = json.dumps({'v': 1, 'build': 'beta 9.1', 'project': project, 'tiles': ents, 'blobs': bents}).encode()
+    return b'PXTILES1' + struct.pack('>I', len(head)) + head + b''.join(data)
+
+async def test_pxtiles_open(pg):
+    acc = await pg.evaluate("() => document.getElementById('pxtilesInput').getAttribute('accept')")
+    check('pxtiles: the picker has no type filter (iOS greys out .pxtiles otherwise)', acc is None, acc)
+    tile = bytearray(256 * 256 * 4)
+    for x, y in ((10, 20), (11, 20)):
+        i = (y * 256 + x) * 4; tile[i:i + 4] = bytes([255, 0, 0, 255])
+    tile2 = bytearray(256 * 256 * 4); i = (5 * 256 + 7) * 4; tile2[i:i + 4] = bytes([0, 0, 255, 128])
+    ref = bytearray(256 * 256 * 4)
+    for j in range(0, len(ref), 4): ref[j:j + 4] = bytes([0, 200, 0, 255])
+    proj = {'id': 1, 'name': 'Beta art', 'w': 300, 'h': 280, 'activeId': 2, 'layers': [
+        {'id': 1, 'kind': 'paint', 'name': 'Base', 'visible': True, 'opacity': 1, 'blend': 'normal', 'w': 300, 'h': 280, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}},
+        {'id': 2, 'kind': 'paint', 'name': 'Shade', 'visible': True, 'opacity': 0.5, 'blend': 'multiply', 'w': 300, 'h': 280, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}},
+        {'id': 3, 'kind': 'ref', 'name': 'Photo', 'visible': True, 'opacity': 0.6, 'blend': 'normal', 'sampling': 'pixel', 'w': 64, 'h': 32, 'tf': {'cx': 100, 'cy': 50, 's': 2, 'r': 0}},
+        {'id': 4, 'kind': '3d', 'name': 'Knot', 'visible': True, 'opacity': 1, 'blend': 'normal', 'demo': True, 'w': 120, 'h': 120, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}, 's3': {'look': 'pixel', 'map': 'flat', 'mapMethod': 'main', 'cam': [3, 2, 5], 'target': [0, 0, 0], 'lights': [{'type': 'sun', 'color': '#ffffff', 'intensity': 2, 'pos': [1, 2, 3]}], 'clip': 1, 'playing': False, 'loop': True, 'time': 0}}]}
+    f = make_pxtiles(proj, [(1, 0, bytes(tile)), (2, 65536 + 1, bytes(tile2)), (3, 0, bytes(ref))], [])
+    await pg.evaluate("() => togglePanel('file')")
+    check('pxtiles: the File panel has an Open beta project button', await pg.locator('#openPxtilesBtn').is_visible())
+    await pg.set_input_files('#pxtilesInput', files=[{'name': 'Beta art.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': f}])
+    await pg.wait_for_function("() => gridW === 300 && layers.length === 4", timeout=8000)
+    r = await pg.evaluate("""() => [currentProjectName, gridW, gridH, layers.map(l => (l.is3D ? '3d' : l.type) + ':' + l.name),
+        layers[0].pixelData[10][20], layers[0].pixelData[11][20], layers[0].pixelData[12][20], layers[1].blendMode, layers[1].opacity, (v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24])(layers[1].getU32(256 + 7, 256 + 5))]""")
+    check('pxtiles: opens as a project with the same size, layers, pixels and blend modes', r[:4] == ['Beta art', 300, 280, ['pixel:Base', 'pixel:Shade', 'reference:Photo', '3d:Knot']] and (r[4] or '').lower() == '#ff0000' and (r[5] or '').lower() == '#ff0000' and r[6] is None and r[7] == 'multiply' and r[8] == 0.5, r)
+    check('pxtiles: partial alpha survives', r[9][2] == 255 and abs(r[9][3] - 128) <= 1 if len(r[9]) == 4 else False, r[9])
+    g = await pg.evaluate("() => { const l = layers[2]; return [l.gx, l.gy, l.gw, l.gh, l.sampling, l.opacity, [...l.sampleAt(100, 50)]]; }")
+    check('pxtiles: the reference layer keeps its place, size, display mode and picture', g[:6] == [36, 18, 128, 64, 'pixel', 0.6] and g[6][:3] == [0, 200, 0], g)
+    await pg.wait_for_function("() => layers[3].m3 && layers[3]._m3key", timeout=8000)
+    t = await pg.evaluate("() => { const s3 = layers[3].m3; return [s3.look, s3.map, s3.clip, s3.lights.length, s3.camera.position.toArray()]; }")
+    check('pxtiles: the 3D layer loads with its view settings', t == ['pixel', 'flat', 1, 1, [3, 2, 5]], t)
+    await pg.set_input_files('#pxtilesInput', files=[{'name': 'x.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': b'not a project'}])
+    await pg.wait_for_timeout(300)
+    check('pxtiles: a wrong file shows a message and leaves the project open', await pg.evaluate("() => document.body.innerText.includes('isn\u2019t a project file from the tiled-engine beta') && gridW === 300"))
+    await pg.set_input_files('#projectInput', files=[{'name': 'Beta art.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': f}])
+    await pg.wait_for_timeout(1000)
+    check('pxtiles: Load Project also recognises a .pxtiles file', await pg.evaluate("() => gridW === 300 && layers.length === 4"))
+
 # ---------------------------------------------------------------- runner
 BASE_URL = ''
 SELECTED_GROUPS = list(GROUPS)
@@ -2106,7 +2834,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:
@@ -2124,6 +2852,7 @@ async def browser_checks():
             print(f'-- {name}')
             t0 = time.perf_counter()
             try:
+                await route_three(pg)
                 await new_canvas(pg)
                 await fn(pg)
             except Exception as e:

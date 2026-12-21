@@ -31,6 +31,10 @@ Each test prints how long it took, each group (static, browser) prints its total
 | Group | Covers |
 |---|---|
 | `core` | boot, New Canvas, pencil, `plot()`, undo/redo |
+| `tiles` | tiled layer storage, tile undo, partial alpha, old photo-layer saves (`pixel_beta.html` only; skipped on the main app) |
+| `stage` | the stage renderer: WebGL2 / WebGL1 / Canvas2D (`?renderer=`), matches the old layer canvases (`stageForceDom` switches to them for side-by-side checks), follows pan/pinch/rotation/scroll, all 16 blend modes, groups, masks, clips, vector and reference layers, falls back to DOM layers for a vector layer with a mask, undo, zoomed-out mip levels, nothing drawn while idle (`pixel_beta.html` only) |
+| `big-canvas` | big canvases (`MAX_CANVAS_SIDE` 11000): size limits, a 4096×4096 canvas (paint, whole-canvas bucket fill, undo, flip, save and reopen, export, gallery thumbnail, zoomed-out stage), strip PNG and spritesheet exports match the normal ones, and an 11000×11000 canvas (only painted tiles, windowed fill, wand, transform screen, vector layer tiles, resize screen) (`pixel_beta.html` only) |
+| `tile-select` | tile-aware bucket fill and selections: windowed fill matches a whole-picture fill (close gaps, 8-way, grow), global fill by tiles, window-sized preview, `SelMask` selections (wand, lasso, add/subtract, undo, copy-on-write snapshots), the screen-sized selection overlay, 4096 canvas (`pixel_beta.html` only) |
 | `layout` | floating bars, panels and drawers |
 | `fill` | bucket fill and its gestures |
 | `resize` | resize engine and the number sheet |
@@ -42,6 +46,9 @@ Each test prints how long it took, each group (static, browser) prints its total
 | `gallery` | hub, saving, long-press menu |
 | `pdn` | paint.net import: parser against paint.net's own thumbnail, Pixel Art (order, hidden, opacity, exact pixels), Mapart reference folder (locked to the bottom, references only, keeps partial alpha, save/load), Copy as pixel/mask/clip, fallbacks. Fixtures in `tests/fixtures/` |
 | `cloud` | Cloud Sync against a fake GitHub (two devices): nothing syncs until Save to Cloud, files in `pixel-app/`, upload/download, edits on both, deletes, unlink, relinking with a different cloud version (the choice sheet, Decide later), the open project left alone, disconnect; share links (drawing-in-the-link, Gist links, broken and unsafe links) |
+| `3d` | 3D layers: GLB import (three.js served from `tests/node_modules/three` when present), stage drawing, offline message, animation and idle, Pixel look, map colours (colour table vs exact), Orbit 3D pad and light orbs, sky slider reset, Bake, save/reopen (also offline), Duplicate vs undo, demo (`pixel_beta.html` only) |
+| `mem-probe` | Debug › Memory Probe: grow and hold, stop, crash reported on the next load (`pixel_beta.html` only) |
+| `pxtiles` | Opening `.pxtiles` files from the tiled-engine beta: size, paint/reference/3D layers, partial alpha, blend modes, wrong-file message, Load Project sniffing (`pixel_beta.html` only) |
 
 ## What's covered
 
@@ -66,6 +73,10 @@ Add an `async def test_something(pg):` function in `run_tests.py` that uses `che
 - **Feature deleted or changed on request:** the agent deletes or updates that feature's tests (and empty groups) itself, without asking again. It lists in its report which tests it removed or changed and why. A test failing in a feature nobody asked to change is a regression: fix the app, don't edit the test.
 - Run the tests before every commit; add a test with each new feature.
 
+## pixel_beta.html
+
+The engine move build runs the same suite: `APP=pixel_beta.html python3 tests/run_tests.py`.
+
 ## Tiled engine beta
 
 `beta/Pixel_Art_App.html` (the stage 1 tiled engine test build) has its own suite, grouped the same way:
@@ -76,3 +87,13 @@ python3 tests/run_beta_tests.py render     # one group
 ```
 
 The `3d` group serves three.js 0.187.0 from a local copy so it runs offline. Install it once with `npm install --prefix tests three@0.187.0` (the folder is git-ignored). Without it the tests try jsDelivr directly.
+
+### three.js for the 3D tests
+
+The `3d` and `pxtiles` groups serve three.js from `tests/node_modules/three` if it's there (it's git-ignored), so they run offline and don't hit the CDN:
+
+```
+cd tests && npm pack three@0.187.0 && mkdir -p node_modules && tar xzf three-0.187.0.tgz && mv package node_modules/three && rm three-0.187.0.tgz
+```
+
+Without it they fetch three.js from jsDelivr. Set `THREE_DIR` to use a copy somewhere else.
