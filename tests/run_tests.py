@@ -99,6 +99,12 @@ GROUPS = {
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
     'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu).',
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
+    '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
+           ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
+    'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
+                  ['test_mem_probe']),
+    'pxtiles': ('Opening .pxtiles project files from the tiled-engine beta: pxtilesToSaveData, openPxtilesFile, #pxtilesInput, #openPxtilesBtn, loadProjectFile sniffing PXTILES1. pixel_beta.html only.',
+                ['test_pxtiles_open']),
 }
 # Editing any of these can break every group: run them all.
 SHARED_CODE = 'PixelLayer (tiles), plot() / layer.plot(), bulkPixelWrite, history (pushUndo, beginEdit, commitEdit, undo, redo), layoutAll / camera, boot / init, the canvas gesture handlers (onStart, onMove, onEnd), CSS shared by many screens.'
@@ -114,7 +120,7 @@ FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,
 
 def static_checks():
     html = open(APP, encoding='utf-8').read()
-    scripts = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)</script>', html)
+    scripts = re.findall(r'<script(?![^>]*\b(?:src=|type="importmap"))[^>]*>([\s\S]*?)</script>', html)
     node = shutil.which('node')
     if node:
         for i, src in enumerate(scripts):
@@ -2411,6 +2417,268 @@ async def test_transform_live_preview(pg):
     check('xf live: the layer keeps its opacity and blend mode in the preview (50% multiply, not plain red)', keep[0] < 120 and keep[2] > 60, keep)
     check('xf live: opacity and blend mode untouched after Done', await pg.evaluate("() => { xfOpen(); XF.st.cx += 1; xfDone(); const l = activeLayer(); return l.opacity === 0.5 && l.blendMode === 'multiply'; }"))
 
+# ---------------------------------------------------------------- 3D layers, memory probe, .pxtiles (engine move phase 5)
+THREE_VER = '0.187.0'
+THREE_DIR = os.environ.get('THREE_DIR', os.path.join(ROOT, 'tests', 'node_modules', 'three'))
+
+# Serves three.js from tests/node_modules/three when it's there (npm pack three@0.187.0), else the real CDN is used.
+async def route_three(pg, offline=False):
+    prefix = f'https://cdn.jsdelivr.net/npm/three@{THREE_VER}/'
+    async def handle(route):
+        if offline: return await route.abort()
+        rel = route.request.url[len(prefix):].split('?')[0]
+        path = os.path.join(THREE_DIR, rel)
+        if os.path.isfile(path): await route.fulfill(path=path, content_type='text/javascript', headers={'Access-Control-Allow-Origin': '*'})
+        else: await route.continue_()
+    if offline or os.path.isdir(THREE_DIR): await pg.route(prefix + '**', handle)
+
+MAKE_GLB = """async ([hex, anim]) => { const THREE = await import('three'); const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+  const scene = new THREE.Scene(); const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: hex })); m.name = 'box'; scene.add(m);
+  const clips = anim ? [new THREE.AnimationClip('slide', 2, [new THREE.VectorKeyframeTrack('box.position', [0, 1, 2], [0, 0, 0, 0.6, 0, 0, 0, 0, 0])])] : [];
+  const u = new Uint8Array(await new GLTFExporter().parseAsync(scene, { binary: true, animations: clips })); let s = ''; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }"""
+
+async def add_box(pg, hex_=0x808080, anim=True):
+    import base64
+    glb = await pg.evaluate(MAKE_GLB, [hex_, anim])
+    n = await pg.evaluate('() => layers.length')
+    await pg.set_input_files('#model3dInput', files=[{'name': 'box.glb', 'mimeType': 'model/gltf-binary', 'buffer': base64.b64decode(glb)}])
+    await pg.wait_for_function(f'() => layers.length > {n} && activeLayer().is3D && activeLayer()._m3key', timeout=8000)
+    await pg.wait_for_timeout(100)
+    return glb
+
+async def open_layers_settings(pg):
+    await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }")
+    await pg.wait_for_timeout(250)
+
+M3_IDLE = '() => new Promise(r => { const t = () => (m3Raf ? requestAnimationFrame(t) : r(true)); requestAnimationFrame(t); })'
+
+async def test_3d_import_and_render(pg):
+    acc = await pg.evaluate("() => document.getElementById('model3dInput').getAttribute('accept')")
+    check('3d: the 3D file picker has no type filter (iOS greys out .glb otherwise)', acc is None, acc)
+    await add_box(pg)
+    r = await pg.evaluate("() => { const l = activeLayer(); return [layers.length, l.type, l.is3D, !!l.m3, l.m3.clips.length, document.querySelector('.layer-row.active-layer .layer-type-badge').textContent, !!document.getElementById('m3Settings')]; }")
+    check('3d: a GLB becomes the active 3D layer with its animation, labelled 3d, with its settings shown', r == [2, 'reference', True, True, 1, '3d', True], r)
+    c = await screen_px(pg, [await grid_screen(pg, 16, 16), await grid_screen(pg, 1, 1)])
+    ca, cb = await checker_rgbs(pg)
+    check('3d: the unlit #808080 box shows as 128 grey in the middle (colour space handled)', near_rgb(c[0], [128, 128, 128], 6), c[0])
+    check('3d: outside the model the layer is transparent (checkerboard shows)', near_rgb(c[1], ca, 4) or near_rgb(c[1], cb, 4), [c[1], ca, cb])
+    check('3d: drawn through the stage like a reference layer', await pg.evaluate("() => stage.on && stage.why === ''"))
+    await open_layers_settings(pg)
+    check('3d: the Layers drawer has a 3D model button', await pg.locator('#add3dLayerBtn').is_visible())
+    bad = await pg.evaluate("async () => { const inp = document.getElementById('model3dInput'); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'notes.txt')); inp.files = dt.files; inp.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 150)); return [document.getElementById('appToast') ? document.getElementById('appToast').textContent : document.body.innerText, layers.length]; }")
+    check('3d: picking a non-3D file shows a message in the page instead of breaking', 'isn\u2019t a GLB' in bad[0] and bad[1] == 2, bad)
+
+async def test_3d_offline_message(pg):
+    ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    p2 = await ctx.new_page()
+    errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
+    await route_three(p2, offline=True)
+    await new_canvas(p2)
+    await p2.set_input_files('#model3dInput', files=[{'name': 'x.glb', 'mimeType': 'model/gltf-binary', 'buffer': b'glTF' + bytes(40)}])
+    await p2.wait_for_timeout(600)
+    r = await p2.evaluate("() => [document.body.innerText.includes('three.js'), layers.length]")
+    await p2.evaluate("() => { selectedColor = '#ff0000'; plot(2, 2); }")
+    ok = (await p2.evaluate("() => activeLayer().pixelData[2][2]") or '').lower()
+    check('3d offline: adding a model shows an in-page \u201ccan\u2019t download three.js\u201d message and the app keeps working', r == [True, 1] and ok == '#ff0000' and not errs, (r, ok, errs))
+    await ctx.close()
+
+async def test_3d_animation_and_idle(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.locator('#m3PlayBtn').click()
+    await pg.wait_for_timeout(600)
+    t = await pg.evaluate('() => [activeLayer().m3.action.time, !!m3Raf]')
+    check('3d: Play advances the animation and keeps frames coming', t[0] > 0.2 and t[1], t)
+    await pg.locator('#m3PlayBtn').click()
+    await pg.evaluate(M3_IDLE)
+    t2 = await pg.evaluate('() => [activeLayer().m3.action.time, m3Raf]')
+    await pg.wait_for_timeout(300)
+    t3 = await pg.evaluate('() => [activeLayer().m3.action.time, m3Raf, activeLayer()._m3key]')
+    check('3d: Pause stops the clip and no more 3D frames are drawn (idle)', t2[1] == 0 and t3[0] == t2[0] and t3[1] == 0, (t2, t3))
+    await pg.evaluate("() => { const s = document.getElementById('m3Scrub'); s.value = '1'; s.dispatchEvent(new Event('input')); }")
+    check('3d: the Time slider scrubs the clip', abs(await pg.evaluate('() => activeLayer().m3.action.time') - 1) < 1e-6)
+
+async def test_3d_pixel_look_and_map_colours(pg):
+    await add_box(pg, 0x4a90d9, False)
+    await open_layers_settings(pg)
+    await pg.locator('#m3LookRow button[data-look="pixel"]').click()
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate('() => { const l = activeLayer(); return [l.el.width, l.el.height, Math.round(l.gw), Math.round(l.gh), l.isPixelated()]; }')
+    check('3d: Pixel look renders one 3D pixel per canvas pixel', r[0] == r[2] and r[1] == r[3] and r[4], r)
+    await pg.locator('#m3MapRow button[data-map="stair"]').click()
+    await pg.wait_for_function("() => { const l = m3LayerLut(activeLayer()); return l && l.ready; }", timeout=60000)
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate("""() => { const l = activeLayer(), d = l.ctx.getImageData(0, 0, l.el.width, l.el.height).data, pal = new Set(m3MapPalette(true).map(c => c.join(',')));
+        let n = 0, bad = 0, soft = 0; for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; if (d[i + 3] !== 255) soft++; n++; if (!pal.has(d[i] + ',' + d[i + 1] + ',' + d[i + 2])) bad++; } return [n, bad, soft]; }""")
+    check('3d: Staircase map colours snap every visible pixel to the 183 map colours (hard edges)', r[0] > 20 and r[1] == 0 and r[2] == 0, r)
+    m = await pg.evaluate("""async () => { const lut = m3GetLut('mapartcraft', true), pal = m3MapPalette(true); let seed = 7, agree = 0; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 255;
+        for (let i = 0; i < 300; i++) { const r = rnd(), g = rnd(), b = rnd(), o = m3LutLookup(lut, r, g, b), e = m3ExactSnap('mapartcraft', true, r, g, b); if (lut.data[o] === e[0] && lut.data[o + 1] === e[1] && lut.data[o + 2] === e[2]) agree++; } return agree / 300; }""")
+    check('3d: the live colour table agrees with exact matching for nearly all colours', m >= 0.9, m)
+    await pg.evaluate("() => { const s = document.getElementById('m3MapMethodSelect'); s.value = 'euclidean'; s.dispatchEvent(new Event('change')); }")
+    check('3d: the matching method can be set per layer', await pg.evaluate("() => m3LayerLut(activeLayer()).key === 'euclidean|s'"))
+    await pg.evaluate("() => { const s = document.getElementById('m3MapMethodSelect'); s.value = 'main'; s.dispatchEvent(new Event('change')); mapartColourMethod = 'hct'; m3Kick(); }")
+    check('3d: Default follows the Customise colour matching method', await pg.evaluate("() => m3LayerLut(activeLayer()).key === 'hct|s'"))
+
+async def test_3d_orbit_and_light_orb(pg):
+    await add_box(pg)
+    await pg.evaluate("() => { const l = activeLayer(); l.gw = l.gh = 28; l.gx = l.gy = 2; l.layoutCSS(); }")
+    base = await pg.evaluate("() => layers[0].tiles.size")
+    await open_layers_settings(pg)
+    await pg.locator('#m3OrbitBtn').click()
+    check('3d: Orbit 3D shows the orbit pad and its bar (Done, Reset view, + Light)', await pg.locator('#orbitPad').is_visible() and await pg.locator('#orbitDoneBtn').is_visible() and await pg.locator('#orbitBar').bounding_box() is not None)
+    h = await pg.evaluate("() => document.getElementById('orbitDoneBtn').getBoundingClientRect().height")
+    check('3d: orbit bar buttons are at least 44 px tall', h >= 44, h)
+    cam0 = await pg.evaluate('() => activeLayer().m3.camera.position.toArray()')
+    x, y = await grid_screen(pg, 8, 8)
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 70, y + 30, steps=6); await pg.mouse.up()
+    cam1 = await pg.evaluate('() => activeLayer().m3.camera.position.toArray()')
+    check('3d: a drag on the pad orbits the camera and paints nothing', cam0 != cam1 and await pg.evaluate("() => layers[0].tiles.size") == base, (cam0, cam1))
+    pos = await pg.evaluate("""() => { const l = activeLayer(), s3 = l.m3, L = s3.lights[1], p = s3.target.clone(); p.x += s3.radius * 0.5; p.y += s3.radius * 0.6; p.z += s3.radius * 0.5; m3MoveLight(s3, L, p);
+        const c = m3OrbClient(l, L); return c ? [c[0], c[1], L.obj.position.toArray()] : null; }""")
+    if pos and 0 < pos[0] < 1000 and 0 < pos[1] < 800:
+        await pg.mouse.move(pos[0], pos[1]); await pg.mouse.down(); await pg.mouse.move(pos[0] - 60, pos[1] + 40, steps=5); await pg.mouse.up()
+        after = await pg.evaluate('() => [activeLayer().m3.lights[1].obj.position.toArray(), activeLayer().m3.camera.position.toArray()]')
+        check('3d: dragging a light orb moves the light, not the camera', after[0] != pos[2] and after[1] == cam1, (pos, after))
+    else:
+        check('3d: the light orb is on screen to drag', False, pos)
+    await pg.locator('#orbitLightBtn').click()
+    check('3d: + Light adds a light', await pg.evaluate('() => activeLayer().m3.lights.length') == 3)
+    await pg.locator('#orbitDoneBtn').click()
+    check('3d: Done hides the pad and the bar', not await pg.locator('#orbitPad').is_visible() and not await pg.locator('#orbitBar').is_visible())
+    await pg.evaluate("() => { const s = document.getElementById('m3Sky'); s.value = '2'; s.dispatchEvent(new Event('input')); }")
+    r = await pg.evaluate("() => [activeLayer().m3.hemi.intensity, document.getElementById('m3Sky').closest('.m3sl').classList.contains('changed')]")
+    await pg.locator('#m3Sky').locator('xpath=..').locator('.rs').click()
+    r2 = await pg.evaluate("() => [activeLayer().m3.hemi.intensity, document.getElementById('m3Sky').closest('.m3sl').classList.contains('changed')]")
+    check('3d: the sky light slider changes the light and its \u21ba button puts the default back', r == [2, True] and r2 == [0.9, False], (r, r2))
+
+async def test_3d_bake(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.evaluate("() => { const l = activeLayer(); l.gw = l.gh = 30; l.gx = l.gy = 1; l.layoutCSS(); }")
+    n = await pg.evaluate('() => layers.length')
+    await pg.locator('#m3BakeBtn').click()
+    await pg.wait_for_function(f'() => layers.length === {n + 1}')
+    r = await pg.evaluate("() => { const l = activeLayer(), c = l.pixelData; return [l.type, l.name, c[16][16], c[0][0]]; }")
+    check('3d: Bake makes a new pixel layer above with the 3D view at canvas resolution', r[0] == 'pixel' and r[1].endswith('(baked)') and r[2] is not None and r[3] is None, r)
+    g = await pg.evaluate("() => { const v = activeLayer().getU32(16, 16); return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24]; }")
+    check('3d: baked pixels keep the model colour (128 grey, opaque)', near_rgb(g[:3], [128, 128, 128], 6) and g[3] == 255, g)
+    await pg.evaluate('() => undo()')
+    check('3d: undo removes the baked layer', await pg.evaluate('() => layers.length') == n and await pg.evaluate('() => activeLayer().is3D || layers.some(l => l.is3D)'))
+
+async def test_3d_save_and_reopen(pg):
+    await add_box(pg)
+    await open_layers_settings(pg)
+    await pg.locator('#m3LookRow button[data-look="pixel"]').click()
+    await pg.evaluate("() => { const l = activeLayer(); l.gx = 3; l.gy = 4; l.rotation = 30; l.m3.camera.position.set(2, 1, 3); m3AddLight(l); l.layoutCSS(); }")
+    await pg.evaluate(M3_IDLE)
+    data = await pg.evaluate("() => JSON.stringify(currentProjectSaveData('t'))")
+    ld = await pg.evaluate("s => JSON.parse(s).frames[0].layers.find(l => l.model3d)", data)
+    check('3d: saved as a reference layer with its model, view and last picture', ld and ld['model3d']['glb'] and ld['dataURL'].startswith('data:image/png') and ld['model3d']['state']['look'] == 'pixel' and len(ld['model3d']['state']['lights']) == 3, ld and {k: (v if k != 'model3d' else '...') for k, v in ld.items() if k != 'dataURL'})
+    await pg.evaluate("s => new Promise(r => openProjectFromSaveData(JSON.parse(s), { name: 't' }, () => r()))", data)
+    await pg.wait_for_function("() => layers.some(l => l.is3D && l.m3 && l._m3key)", timeout=8000)
+    r = await pg.evaluate("() => { const l = layers.find(l => l.is3D); return [l.gx, l.gy, l.rotation, l.m3.look, l.m3.lights.length, l.m3.camera.position.toArray().map(v => Math.round(v * 100) / 100), l.m3.clips.length]; }")
+    check('3d: reopening loads the model with its place, look, lights, camera and animation', r == [3, 4, 30, 'pixel', 3, [2, 1, 3], 1], r)
+    ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    p2 = await ctx.new_page()
+    errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
+    await route_three(p2, offline=True)
+    await new_canvas(p2)
+    await p2.evaluate("s => new Promise(r => openProjectFromSaveData(JSON.parse(s), { name: 't' }, () => r()))", data)
+    await p2.wait_for_timeout(800)
+    r = await p2.evaluate("() => { const l = layers.find(l => l.is3D); return l ? [!!l.m3, l.el.width > 1, !!l.m3Failed, !!l.m3Src] : null; }")
+    d2 = await p2.evaluate("() => JSON.stringify(currentProjectSaveData('t'))")
+    keep = await p2.evaluate("s => { const l = JSON.parse(s).frames[0].layers.find(l => l.model3d); return l && l.model3d.glb && l.model3d.state.look; }", d2)
+    check('3d offline: the layer keeps its last picture and its model, and saves them again unchanged', r == [False, True, True, True] and keep == 'pixel' and not errs, (r, keep, errs))
+    await ctx.close()
+
+async def test_3d_duplicate_and_undo(pg):
+    await add_box(pg)
+    await pg.evaluate("() => duplicateActiveLayer()")
+    await pg.wait_for_function("() => layers.filter(l => l.is3D && l.m3).length === 2", timeout=8000)
+    r = await pg.evaluate("() => { const ls = layers.filter(l => l.is3D); return [ls.length, ls[0].m3 !== ls[1].m3, ls[1].name]; }")
+    check('3d: Duplicate makes an independent copy (its own scene)', r[0] == 2 and r[1] and r[2].endswith('copy'), r)
+    await pg.evaluate("() => { const ls = layers.filter(l => l.is3D); ls[1].m3.camera.position.set(9, 9, 9); }")
+    check('3d: moving the copy\u2019s camera leaves the original alone', await pg.evaluate("() => layers.filter(l => l.is3D)[0].m3.camera.position.x !== 9"))
+    await pg.evaluate('() => undo()')
+    await pg.evaluate('() => undo()')
+    check('3d: undo removes the copy and then the 3D layer', await pg.evaluate('() => layers.filter(l => l.is3D).length') == 0)
+    await pg.evaluate('() => redo()')
+    await pg.wait_for_timeout(200)
+    await pg.evaluate(M3_IDLE)
+    r = await pg.evaluate("() => { const l = layers.find(l => l.is3D); return l ? [!!l.m3, !!l._m3key, l.el.width > 1] : null; }")
+    check('3d: redo brings the 3D layer back and it draws again', r == [True, True, True], r)
+
+async def test_3d_demo(pg):
+    await pg.evaluate("() => toggleDrawer('debug')")
+    await pg.locator('#m3DemoBtn').click()
+    await pg.wait_for_function("() => activeLayer().is3D && activeLayer()._m3key", timeout=8000)
+    r = await pg.evaluate("() => [activeLayer().m3.clips.map(c => c.name), JSON.parse(JSON.stringify(currentProjectSaveData('t'))).frames[0].layers.find(l => l.model3d).model3d.demo]")
+    check('3d: the Debug drawer adds the demo model with its spin and bounce animations (saved as the demo)', r == [['spin', 'bounce'], True], r)
+
+async def test_mem_probe(pg):
+    await pg.evaluate("() => toggleDrawer('debug')")
+    check('probe: shows the last result area', await pg.locator('#memProbeOut').is_visible())
+    await pg.locator('#memProbeHold').fill('64')
+    await pg.locator('#memProbeStartBtn').click()
+    await pg.wait_for_function("() => /Holding 64 MB/.test(document.getElementById('memProbeOut').textContent)", timeout=5000)
+    st = await pg.evaluate("() => JSON.parse(localStorage.getItem('pixelAppMemProbe')).state")
+    check('probe: grows to the hold size, says to switch apps, and records it is holding', st == 'holding', st)
+    await pg.locator('#memProbeStopBtn').click()
+    out = await pg.evaluate("() => document.getElementById('memProbeOut').textContent")
+    check('probe: Stop frees the memory and records that it survived', 'Freed 64 MB' in out and 'Stopped by you' in out, out)
+    await pg.evaluate("() => localStorage.setItem('pixelAppMemProbe', JSON.stringify({ state: 'running', mb: 1408, other: 40, t: Date.now() }))")
+    await pg.evaluate("() => { window.removeEventListener('pagehide', () => {}); }")
+    await pg.reload(); await pg.wait_for_timeout(900)
+    await pg.evaluate("() => toggleDrawer('debug')")
+    out = await pg.evaluate("() => document.getElementById('memProbeOut').textContent")
+    check('probe: after a crash the next load reports where it died with a suggested undo budget', 'died while the probe was growing' in out and '1408 MB' in out and 'Suggested undo budget' in out, out)
+
+def make_pxtiles(project, tiles, blobs):
+    import struct, json, zlib
+    data, ents, bents, off = [], [], [], 0
+    for lid, k, raw in tiles:
+        c = zlib.compressobj(9, zlib.DEFLATED, -15); z = c.compress(raw) + c.flush()
+        ents.append({'lid': lid, 'k': k, 'z': 1, 'off': off, 'len': len(z)}); data.append(z); off += len(z)
+    for lid, raw in blobs:
+        bents.append({'lid': lid, 'off': off, 'len': len(raw)}); data.append(raw); off += len(raw)
+    head = json.dumps({'v': 1, 'build': 'beta 9.1', 'project': project, 'tiles': ents, 'blobs': bents}).encode()
+    return b'PXTILES1' + struct.pack('>I', len(head)) + head + b''.join(data)
+
+async def test_pxtiles_open(pg):
+    acc = await pg.evaluate("() => document.getElementById('pxtilesInput').getAttribute('accept')")
+    check('pxtiles: the picker has no type filter (iOS greys out .pxtiles otherwise)', acc is None, acc)
+    tile = bytearray(256 * 256 * 4)
+    for x, y in ((10, 20), (11, 20)):
+        i = (y * 256 + x) * 4; tile[i:i + 4] = bytes([255, 0, 0, 255])
+    tile2 = bytearray(256 * 256 * 4); i = (5 * 256 + 7) * 4; tile2[i:i + 4] = bytes([0, 0, 255, 128])
+    ref = bytearray(256 * 256 * 4)
+    for j in range(0, len(ref), 4): ref[j:j + 4] = bytes([0, 200, 0, 255])
+    proj = {'id': 1, 'name': 'Beta art', 'w': 300, 'h': 280, 'activeId': 2, 'layers': [
+        {'id': 1, 'kind': 'paint', 'name': 'Base', 'visible': True, 'opacity': 1, 'blend': 'normal', 'w': 300, 'h': 280, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}},
+        {'id': 2, 'kind': 'paint', 'name': 'Shade', 'visible': True, 'opacity': 0.5, 'blend': 'multiply', 'w': 300, 'h': 280, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}},
+        {'id': 3, 'kind': 'ref', 'name': 'Photo', 'visible': True, 'opacity': 0.6, 'blend': 'normal', 'sampling': 'pixel', 'w': 64, 'h': 32, 'tf': {'cx': 100, 'cy': 50, 's': 2, 'r': 0}},
+        {'id': 4, 'kind': '3d', 'name': 'Knot', 'visible': True, 'opacity': 1, 'blend': 'normal', 'demo': True, 'w': 120, 'h': 120, 'tf': {'cx': 150, 'cy': 140, 's': 1, 'r': 0}, 's3': {'look': 'pixel', 'map': 'flat', 'mapMethod': 'main', 'cam': [3, 2, 5], 'target': [0, 0, 0], 'lights': [{'type': 'sun', 'color': '#ffffff', 'intensity': 2, 'pos': [1, 2, 3]}], 'clip': 1, 'playing': False, 'loop': True, 'time': 0}}]}
+    f = make_pxtiles(proj, [(1, 0, bytes(tile)), (2, 65536 + 1, bytes(tile2)), (3, 0, bytes(ref))], [])
+    await pg.evaluate("() => togglePanel('file')")
+    check('pxtiles: the File panel has an Open beta project button', await pg.locator('#openPxtilesBtn').is_visible())
+    await pg.set_input_files('#pxtilesInput', files=[{'name': 'Beta art.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': f}])
+    await pg.wait_for_function("() => gridW === 300 && layers.length === 4", timeout=8000)
+    r = await pg.evaluate("""() => [currentProjectName, gridW, gridH, layers.map(l => (l.is3D ? '3d' : l.type) + ':' + l.name),
+        layers[0].pixelData[10][20], layers[0].pixelData[11][20], layers[0].pixelData[12][20], layers[1].blendMode, layers[1].opacity, (v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, v >>> 24])(layers[1].getU32(256 + 7, 256 + 5))]""")
+    check('pxtiles: opens as a project with the same size, layers, pixels and blend modes', r[:4] == ['Beta art', 300, 280, ['pixel:Base', 'pixel:Shade', 'reference:Photo', '3d:Knot']] and (r[4] or '').lower() == '#ff0000' and (r[5] or '').lower() == '#ff0000' and r[6] is None and r[7] == 'multiply' and r[8] == 0.5, r)
+    check('pxtiles: partial alpha survives', r[9][2] == 255 and abs(r[9][3] - 128) <= 1 if len(r[9]) == 4 else False, r[9])
+    g = await pg.evaluate("() => { const l = layers[2]; return [l.gx, l.gy, l.gw, l.gh, l.sampling, l.opacity, [...l.sampleAt(100, 50)]]; }")
+    check('pxtiles: the reference layer keeps its place, size, display mode and picture', g[:6] == [36, 18, 128, 64, 'pixel', 0.6] and g[6][:3] == [0, 200, 0], g)
+    await pg.wait_for_function("() => layers[3].m3 && layers[3]._m3key", timeout=8000)
+    t = await pg.evaluate("() => { const s3 = layers[3].m3; return [s3.look, s3.map, s3.clip, s3.lights.length, s3.camera.position.toArray()]; }")
+    check('pxtiles: the 3D layer loads with its view settings', t == ['pixel', 'flat', 1, 1, [3, 2, 5]], t)
+    await pg.set_input_files('#pxtilesInput', files=[{'name': 'x.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': b'not a project'}])
+    await pg.wait_for_timeout(300)
+    check('pxtiles: a wrong file shows a message and leaves the project open', await pg.evaluate("() => document.body.innerText.includes('isn\u2019t a project file from the tiled-engine beta') && gridW === 300"))
+    await pg.set_input_files('#projectInput', files=[{'name': 'Beta art.pxtiles', 'mimeType': 'application/octet-stream', 'buffer': f}])
+    await pg.wait_for_timeout(1000)
+    check('pxtiles: Load Project also recognises a .pxtiles file', await pg.evaluate("() => gridW === 300 && layers.length === 4"))
+
 # ---------------------------------------------------------------- runner
 BASE_URL = ''
 SELECTED_GROUPS = list(GROUPS)
@@ -2430,7 +2698,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas', 'tile-select')) for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:
@@ -2448,6 +2716,7 @@ async def browser_checks():
             print(f'-- {name}')
             t0 = time.perf_counter()
             try:
+                await route_three(pg)
                 await new_canvas(pg)
                 await fn(pg)
             except Exception as e:

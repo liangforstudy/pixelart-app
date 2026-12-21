@@ -3,6 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}</script>
     <style>
         html, body {
             height: 100%; margin: 0; overflow: hidden;
@@ -954,6 +955,27 @@
         .log-warn { color: #ffd166 !important; }
         .log-touch { color: #6ab7ff; }
         .log-trace { color: #b98aff; }
+        /* 3D layers (engine move phase 5) */
+        #orbitPad { position: fixed; inset: 0; z-index: 8500; display: none; touch-action: none; background: transparent; }
+        #orbitBar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 8501; display: none; gap: 8px; align-items: center; padding: 8px; background: rgba(28,28,30,0.92); border: 1px solid #444; border-radius: 14px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
+        #orbitBar.show { display: flex; }
+        #orbitBar .orbit-title { font-size: 12px; color: #aaa; padding: 0 6px; white-space: nowrap; }
+        @media (max-width: 420px) { #orbitBar .orbit-title { display: none; } }
+        #orbitBar button { min-height: 44px; min-width: 44px; padding: 0 12px; white-space: nowrap; font-size: 14px; border-radius: 10px; border: 1px solid #555; background: #333; color: #fff; }
+        #orbitBar #orbitDoneBtn { background: #0a84ff; border-color: #0a84ff; font-weight: bold; }
+        .m3-ui { flex-direction: column; align-items: stretch; gap: 6px; }
+        .m3-sub { font-size: 9px; color: #888; text-align: center; margin-top: 4px; }
+        .m3-note { font-size: 10px; color: #aaa; line-height: 1.35; }
+        .m3-light { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid #3a3a3a; border-radius: 10px; }
+        .m3-colour { width: 44px; height: 44px; padding: 0; border: 1px solid #555; border-radius: 8px; background: none; flex: none; }
+        .m3sl { display: grid; grid-template-columns: 1fr 54px auto; align-items: center; column-gap: 8px; }
+        .m3sl label { font-size: 13px; grid-column: 1; grid-row: 1; margin-top: 4px; color: #ddd; }
+        .m3sl .val { grid-column: 2; grid-row: 1; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: #ccc; }
+        .m3sl .rs { grid-column: 3; grid-row: 1; min-height: 32px; min-width: 40px; padding: 0 8px; font-size: 17px; line-height: 1; margin: 2px 0; background: transparent; color: rgba(10,132,255,0.35); border: 1px solid rgba(150,150,150,0.3); border-radius: 10px; }
+        .m3sl.changed .rs { color: #0a84ff; border-color: #0a84ff; }
+        .m3sl:not(.changed) .rs { cursor: default; }
+        .m3sl input[type=range] { width: 100%; height: 44px; grid-column: 1 / -1; grid-row: 2; margin: 0; touch-action: pan-y; }
+        #memProbeHold { width: 90px; height: 44px; font-size: 16px; }
     </style>
 </head>
 <body>
@@ -1270,6 +1292,7 @@
 
         <div class="picker-label" style="margin-top:14px;">Open Project</div>
         <button class="btn-start" style="width:260px; background:#2a2a2a;" onclick="projectInput.click()">📂 Load Project File</button>
+        <button class="btn-start" id="hubOpenPxtilesBtn" style="width:260px; background:#2a2a2a; margin-top:6px;" onclick="pxtilesInput.click()">📦 Open Beta Project (.pxtiles)</button>
 
         <div class="picker-label" style="margin-top:14px;">Import Image</div>
         <button class="btn-start" id="hubImportImageBtn" style="width:260px; background:#2a2a2a;" onclick="handleImportImageClick()">🖼️ IMPORT AS NEW PROJECT</button>
@@ -1564,6 +1587,7 @@
                     <button class="layers-icon-btn" onclick="uiAction(addEmptyGroup)"><span>🗂️</span>Group</button>
                     <button class="layers-icon-btn" onclick="uiAction(openPixelLayerImport)"><span>🖼️</span>Import</button>
                     <button class="layers-icon-btn" onclick="uiAction(() => { traceLog('+ REFERENCE button pressed, opening file picker'); refInput.click(); })"><span>🌄</span>Reference</button>
+                    <button class="layers-icon-btn" id="add3dLayerBtn" onclick="uiAction(() => document.getElementById('model3dInput').click())"><span>🧊</span>3D model</button>
                     <button class="layers-icon-btn" onclick="uiAction(addMaskLayer)"><span>🎭</span>Mask</button>
                     <button class="layers-icon-btn" onclick="uiAction(addClipLayer)"><span>✂️</span>Clip</button>
                     <button class="layers-icon-btn" id="layersBgBtn" onclick="uiAction(openBackgroundPickerFromLayers)"><span id="layersBgSwatch" class="bg-mini bg-none"></span>Background</button>
@@ -1590,6 +1614,7 @@
                 </div>
                 <div style="font-size:9px; color:#888; text-align:center;">Mask/Clip attach to the pixel layer directly below them when created -- select a pixel layer first.</div>
                 <input type="file" id="refInput" accept="image/*" style="display:none">
+                <input type="file" id="model3dInput" style="display:none">
                 </div>
                 <div id="layersSplitHandle" class="layers-split-handle cdsplit" role="separator" aria-label="Drag to resize"></div>
                 <div id="layersListPane"><div id="layersList"></div></div>
@@ -1693,6 +1718,10 @@
             </div>
             <input type="file" id="projectInput" accept="application/json,.json" style="display:none">
             <div class="row">
+                <button class="btn" id="openPxtilesBtn" onclick="uiAction(() => pxtilesInput.click())">📦 OPEN BETA PROJECT (.PXTILES)</button>
+            </div>
+            <input type="file" id="pxtilesInput" style="display:none">
+            <div class="row">
                 <button class="btn" id="fileResizeBtn" onclick="uiAction(() => openResizeFor(resizePrefs.both ? 'screen' : 'auto', 'editor'))">📐 RESIZE CANVAS</button>
                 <button class="btn" id="fileResizeNumbersBtn" style="display:none;" onclick="uiAction(() => openResizeFor('sheet', 'editor'))">🔢 RESIZE (NUMBERS)</button>
             </div>
@@ -1763,6 +1792,8 @@
             </div>
         </div>
     <!-- Debug drawer: kept outside #pixel-canvas-screen so it remains reachable from the Hub (see the DEBUG button added to gallery-header). -->
+        <div id="orbitPad" aria-label="Orbit the 3D view"></div>
+        <div id="orbitBar"><span class="orbit-title">Orbit 3D</span><button id="orbitResetBtn">Reset view</button><button id="orbitLightBtn">+ Light</button><button id="orbitDoneBtn">Done</button></div>
         <div class="side-drawer right" id="debugDrawer">
             <div id="debugDrawerControls" class="cdsplit-top" style="display:flex; flex-direction:column; gap:8px;">
                 <div class="panel-title">JS Logs</div>
@@ -1787,6 +1818,21 @@
                     <input type="range" id="historyMemoryBudgetSlider" min="16" max="1024" step="16" oninput="uiAction(() => setHistoryMemoryBudgetMiB(this.value))" style="flex:1;">
                     <span id="historyMemoryBudgetLabel" style="font-size:10px;color:#ccc;width:52px;text-align:right;">64 MiB</span>
                 </div>
+                <div class="panel-subtitle">Memory Probe</div>
+                <div style="font-size:10px;color:#aaa;">Grabs memory 32 MB at a time until the page dies, to find this device's real limit. With "Hold at" set, it stops there so you can switch apps and come back. The result shows after a reload.</div>
+                <div class="row" style="align-items:center;">
+                    <label for="memProbeHold" style="font-size:11px;color:#ccc;">Hold at MB (0 = keep growing)</label>
+                    <input type="number" id="memProbeHold" class="num-input" min="0" step="32" value="0">
+                </div>
+                <div class="row">
+                    <button class="btn" id="memProbeStartBtn" onclick="uiAction(memProbeStart)">🧪 START PROBE</button>
+                    <button class="btn" id="memProbeStopBtn" onclick="uiAction(memProbeStop)">⏹ STOP + FREE</button>
+                </div>
+                <div id="memProbeOut" style="font-size:10px;color:#ccc;line-height:1.35;"></div>
+                <div class="panel-subtitle">3D</div>
+                <div class="row">
+                    <button class="btn" id="m3DemoBtn" onclick="uiAction(m3AddDemo)">🎲 ADD 3D DEMO LAYER</button>
+                </div>
                 <div class="panel-subtitle">Log Capture</div>
                 <div class="row">
                     <button class="btn" id="logToggle-touch" onclick="uiAction(() => setLogToggle('touch', !logTouchEnabled))">👆 TOUCH</button>
@@ -1810,7 +1856,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_9_7';
+const BUILD_VERSION = 'V2_9_8';
 
 const MAX_CANVAS_SIDE = 11000, MAX_PREVIEW_SIDE = 4096;
 const TILE_SIZE = 256, TILE_SHIFT = 8, TILE_MASK = 255, TILE_CELLS = TILE_SIZE * TILE_SIZE;
@@ -3313,7 +3359,7 @@ function duplicateTreeWithRemap(node,map){
         const g=makeGroupNode(node.name+' copy'); g.color=node.color||null; g.visible=node.visible; g.opacity=node.opacity; g.collapsed=node.collapsed; g.blendMode=node.blendMode||'source-over'; map.set(nodeId(node),nodeId(g));
         g.children=(node.children||[]).map(ch=>duplicateTreeWithRemap(ch,map)); return g;
     }
-    const nl=cloneLayer(node.layer); nl.name=node.layer.name+' copy'; const nn=makeLayerNode(nl); map.set(nodeId(node),nodeId(nn)); return nn;
+    const nl=cloneLayer(node.layer, true); nl.name=node.layer.name+' copy'; const nn=makeLayerNode(nl); map.set(nodeId(node),nodeId(nn)); return nn;
 }
 function remapDuplicatedHooks(node,map){
     if(node.kind==='group'){(node.children||[]).forEach(ch=>remapDuplicatedHooks(ch,map));return;}
@@ -4300,6 +4346,7 @@ function pixelLayerPreview(layer, maxSide) {
 function stageKick() {
     if (!stage) stage = makeStage();
     if (stage) stage.kick();
+    if (m3Live) m3Kick();
 }
 function stageRendererPref() {
     try { const v = new URLSearchParams(location.search).get('renderer'); if (['webgl2', 'webgl1', 'canvas2d', 'dom'].includes(v)) return v; } catch (e) {}
@@ -5658,6 +5705,852 @@ class ReferenceLayer extends Layer {
     }
 }
 
+
+/* ============================================================
+   3D LAYERS (engine move phase 5, ported from the tiled-engine beta)
+   A 3D layer is a reference layer whose picture is a live three.js
+   render of a GLB/glTF model: move/scale/rotate it like any reference,
+   orbit its camera, drag light orbs, play its animations, snap it to
+   Minecraft map colours, and bake the view into a pixel layer.
+   three.js comes from the jsDelivr ESM CDN only when a 3D layer is
+   used; offline, the layer keeps its last saved picture and the rest of
+   the app carries on. Rendering uses its own small WebGL context and
+   copies the frame into the layer canvas, which the stage draws like
+   any other reference layer. Frames are only drawn when something
+   changed or an animation is playing.
+   ============================================================ */
+const M3_THREE_VER = '0.187.0';
+var M3 = null, M3loading = null, m3R = null, m3Edit = null, m3Raf = 0, m3OrbDrag = null, m3Live = false, m3ScrubT = 0;
+async function m3LoadThree() {
+    if (M3) return M3;
+    if (M3loading) return M3loading;
+    M3loading = (async () => {
+        try {
+            const [THREE, g, o] = await Promise.all([import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/controls/OrbitControls.js')]);
+            M3 = { THREE, GLTFLoader: g.GLTFLoader, OrbitControls: o.OrbitControls };
+            return M3;
+        } catch (e) {
+            M3loading = null;
+            throw new Error('Can\u2019t download three.js right now (offline or blocked), so the 3D view can\u2019t be drawn. The rest of the app still works.');
+        }
+    })();
+    return M3loading;
+}
+function m3Renderer() {
+    if (m3R) return m3R;
+    if (!M3) return null;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+    let r;
+    try { r = new M3.THREE.WebGLRenderer({ canvas: cv, alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: true }); }
+    catch (e) { return null; }
+    r.setPixelRatio(1);
+    r.autoClear = false;
+    cv.addEventListener('webglcontextlost', ev => ev.preventDefault(), false);
+    cv.addEventListener('webglcontextrestored', () => { (layers || []).forEach(l => { if (l && l.m3) m3Touch(l); }); }, false);
+    m3R = r;
+    return r;
+}
+class Model3DLayer extends ReferenceLayer {
+    // nw/nh: the layer's own size in canvas pixels before scaling (like an image's size).
+    // placeholder: an image/canvas shown until the model has loaded (its last saved view).
+    constructor(name, nw, nh, placeholder) {
+        super(name, { naturalWidth: Math.max(1, nw), naturalHeight: Math.max(1, nh), src: '' });
+        this.is3D = true;
+        this.m3 = null;
+        this.m3Src = null;
+        this.m3Pending = null;
+        this.m3Failed = '';
+        this._m3key = '';
+        this._ph = placeholder || null;
+        m3Live = true;
+        this.drawSource();
+    }
+    drawSource() {
+        if (this.m3 || !this._ph) return;
+        const ph = this._ph, pw = ph.naturalWidth || ph.width || 1, phh = ph.naturalHeight || ph.height || 1;
+        if (this.el.width !== pw) this.el.width = pw;
+        if (this.el.height !== phh) this.el.height = phh;
+        this.ctx.clearRect(0, 0, pw, phh);
+        try { this.ctx.drawImage(ph, 0, 0); } catch (e) {}
+    }
+    m3State() { return this.m3 || this.m3Pending || {}; }
+    mapartMatchActive() { return false; }
+    isPixelated() { const s = this.m3State(); return s.look === 'pixel' || (!!s.map && s.map !== 'off'); }
+    layoutCSS() { super.layoutCSS(); m3Kick(); }
+}
+function m3Kick() { if (!m3Raf) m3Raf = requestAnimationFrame(m3Frame); }
+function m3Touch(l) { if (l && l.m3) l.m3.ver++; m3Kick(); }
+function m3IsLive(l) { return !!l && (layers || []).includes(l); }
+function m3Frame() {
+    m3Raf = 0;
+    if (m3Edit && (!m3IsLive(m3Edit.l) || !m3Edit.l.m3)) m3ExitEdit();
+    let again = false;
+    const now = performance.now();
+    for (const l of (layers || [])) {
+        if (!l || !l.is3D) continue;
+        if (!l.m3) {
+            if (l.m3Src && !l._m3Loading && !l.m3Failed) {
+                l._m3Loading = true;
+                m3Attach(l).finally(() => { l._m3Loading = false; m3Kick(); if (activeLayer() === l) renderLayersPanel(); });
+            }
+            continue;
+        }
+        const s3 = l.m3;
+        if (s3.playing && s3.action) {
+            const dt = s3.lastT ? Math.min(0.1, (now - s3.lastT) / 1000) : 0;
+            s3.lastT = now; s3.mixer.update(dt); s3.ver++; again = true;
+            if (!s3.loop && s3.action.time >= s3.action.getClip().duration - 1e-3) { s3.playing = false; s3.action.paused = true; again = false; if (activeLayer() === l) renderLayersPanel(); }
+            m3SyncScrub(l);
+        }
+        if (!(l.visible && l._groupVisible !== false)) continue;
+        const lut = m3LayerLut(l);
+        if (lut && !lut.ready) again = true;
+        const [tw, th] = m3TargetSize(l), editing = !!(m3Edit && m3Edit.l === l);
+        const key = [s3.ver, s3.look, s3.map, lut ? lut.key + (lut.ready ? '+' : '-') : '', tw, th, editing ? 1 : 0].join('|');
+        if (l._m3key !== key && m3Render(l, tw, th, lut, editing)) l._m3key = key;
+    }
+    if (again) m3Kick();
+}
+function m3TargetSize(l) {
+    const s3 = l.m3, gw = Math.max(1, Math.abs(l.gw)), gh = Math.max(1, Math.abs(l.gh));
+    let tw, th, cap;
+    if (s3.look === 'pixel' || s3.map !== 'off') { tw = gw; th = gh; cap = 2048; }
+    else {
+        const k = scale * (cameraScale || 1) * (window.devicePixelRatio || 1), zq = Math.pow(2, Math.ceil(Math.log2(Math.max(1e-3, k)) * 2) / 2);
+        tw = gw * zq; th = gh * zq; cap = 1536;
+    }
+    const f = Math.min(1, cap / Math.max(tw, th));
+    return [Math.max(1, Math.round(tw * f)), Math.max(1, Math.round(th * f))];
+}
+// Draws the scene into three.js's own canvas at rw x rh and returns that canvas.
+function m3Draw(s3, rw, rh, orbs) {
+    const r = m3Renderer();
+    if (!r) return null;
+    s3.camera.aspect = rw / rh; s3.camera.updateProjectionMatrix();
+    for (const L of s3.lights) L.orb.visible = orbs;
+    if (r.domElement.width !== rw || r.domElement.height !== rh) r.setSize(rw, rh, false);
+    r.setRenderTarget(null); r.setClearColor(0x000000, 0); r.clear(true, true, true);
+    r.render(s3.scene, s3.camera);
+    return r.domElement;
+}
+function m3Render(l, tw, th, lut, editing) {
+    const s3 = l.m3, pix = s3.look === 'pixel' || s3.map !== 'off';
+    const ss = pix ? 1 : Math.max(1, Math.min(2, 2048 / Math.max(tw, th)));
+    const rw = Math.max(1, Math.round(tw * ss)), rh = Math.max(1, Math.round(th * ss));
+    const src = m3Draw(s3, rw, rh, editing);
+    if (!src) return false;
+    const el = l.el, g = l.ctx;
+    if (el.width !== tw || el.height !== th) { el.width = tw; el.height = th; }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, tw, th);
+    g.imageSmoothingEnabled = ss > 1; g.imageSmoothingQuality = 'high';
+    g.drawImage(src, 0, 0, rw, rh, 0, 0, tw, th);
+    if (lut && lut.ready) { const im = g.getImageData(0, 0, tw, th); m3ApplyLut(im.data, lut); g.putImageData(im, 0, 0); }
+    l.el.style.imageRendering = l.isPixelated() ? 'pixelated' : 'auto';
+    return true;
+}
+
+/* ---- Minecraft map colours: a 64x64x64 colour table per method/palette, built in slices ---- */
+const M3_MAP_MODES = [['off', 'OFF', 'Normal colours'], ['flat', 'FLAT (61)', 'One shade per map colour (flat map, no staircase)'], ['stair', 'STAIRCASE (183)', 'Dark, normal and light shade of every map colour (staircase map)']];
+function m3MapPalette(stair) {
+    const out = [];
+    for (const c of MAPART_DATA) { if (stair) out.push(c[1], c[2], c[3]); else out.push(c[2]); }
+    return out.map(h => [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]);
+}
+const M3_TOPD = new Float64Array(8), M3_TOPI = new Int32Array(8);
+function m3Nearest(method, palM, r, g, b) {
+    const v = mapartMetricFor(method, r, g, b), de = method === 'ciede2000-d65' || method === 'ciede2000-d50';
+    if (!de) {
+        let best = 0, bd = Infinity;
+        for (let i = 0; i < palM.length; i++) { const q = palM[i], d0 = v[0] - q[0], d1 = v[1] - q[1], d2 = v[2] - q[2], d = d0 * d0 + d1 * d1 + d2 * d2; if (d < bd) { bd = d; best = i; } }
+        return best;
+    }
+    const K8 = 8, kd = M3_TOPD, ki = M3_TOPI;
+    let cnt = 0;
+    for (let i = 0; i < palM.length; i++) {
+        const q = palM[i], d0 = v[0] - q[0], d1 = v[1] - q[1], d2 = v[2] - q[2], d = d0 * d0 + d1 * d1 + d2 * d2;
+        if (cnt < K8) { let j = cnt++; while (j > 0 && kd[j - 1] > d) { kd[j] = kd[j - 1]; ki[j] = ki[j - 1]; j--; } kd[j] = d; ki[j] = i; }
+        else if (d < kd[K8 - 1]) { let j = K8 - 1; while (j > 0 && kd[j - 1] > d) { kd[j] = kd[j - 1]; ki[j] = ki[j - 1]; j--; } kd[j] = d; ki[j] = i; }
+    }
+    let best = ki[0], bd = Infinity;
+    for (let k = 0; k < cnt; k++) { const d = colourDeltaE2000(v, palM[ki[k]]); if (d < bd) { bd = d; best = ki[k]; } }
+    return best;
+}
+const m3LutCache = new Map();
+function m3GetLut(method, stair) {
+    const key = method + '|' + (stair ? 's' : 'f');
+    let lut = m3LutCache.get(key);
+    if (lut) return lut;
+    lut = { key, method, stair, data: new Uint8Array(64 * 64 * 64 * 4), ready: false, progress: 0 };
+    m3LutCache.set(key, lut);
+    m3BuildLut(lut);
+    return lut;
+}
+async function m3BuildLut(lut) {
+    const pal = m3MapPalette(lut.stair), palM = pal.map(c => mapartMetricFor(lut.method, c[0], c[1], c[2])), d = lut.data;
+    const lv = i => Math.round(i * 255 / 63), total = 64 * 64 * 64;
+    let n = 0;
+    while (n < total) {
+        const t0 = performance.now();
+        while (n < total && performance.now() - t0 < 12) {
+            for (let k = 0; k < 64 && n < total; k++, n++) {
+                const c = pal[m3Nearest(lut.method, palM, lv(n & 63), lv((n >> 6) & 63), lv(n >> 12))], o = n * 4;
+                d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255;
+            }
+        }
+        lut.progress = n / total;
+        await new Promise(r => setTimeout(r, 0));
+    }
+    lut.ready = true; lut.progress = 1;
+    m3Kick();
+    const al = activeLayer(); if (al && al.is3D) renderLayersPanel();
+}
+function m3LutLookup(lut, r, g, b) {
+    const r6 = Math.floor(r * 63 / 255 + 0.5), g6 = Math.floor(g * 63 / 255 + 0.5), b6 = Math.floor(b * 63 / 255 + 0.5);
+    return ((b6 << 12) | (g6 << 6) | r6) * 4;
+}
+function m3ApplyLut(px, lut) {
+    const d = lut.data;
+    for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) { px[i] = px[i + 1] = px[i + 2] = px[i + 3] = 0; continue; }
+        const o = m3LutLookup(lut, px[i], px[i + 1], px[i + 2]);
+        px[i] = d[o]; px[i + 1] = d[o + 1]; px[i + 2] = d[o + 2]; px[i + 3] = 255;
+    }
+}
+function m3MapMethod(s3) { return s3.mapMethod && s3.mapMethod !== 'main' && MAPART_COLOUR_METHODS.some(m => m.id === s3.mapMethod) ? s3.mapMethod : mapartColourMethod; }
+function m3LayerLut(l) {
+    const s3 = l.m3;
+    if (!s3 || !s3.map || s3.map === 'off') return null;
+    return m3GetLut(m3MapMethod(s3), s3.map === 'stair');
+}
+function m3ExactSnap(method, stair, r, g, b) {
+    const pal = m3MapPalette(stair), palM = pal.map(c => mapartMetricFor(method, c[0], c[1], c[2]));
+    return pal[m3Nearest(method, palM, r, g, b)];
+}
+async function m3ApplyExact(px, method, stair) {
+    const pal = m3MapPalette(stair), palM = pal.map(c => mapartMetricFor(method, c[0], c[1], c[2])), memo = new Map();
+    let t0 = performance.now();
+    for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] < 128) { px[i] = px[i + 1] = px[i + 2] = px[i + 3] = 0; continue; }
+        const key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+        let c = memo.get(key);
+        if (!c) { c = pal[m3Nearest(method, palM, px[i], px[i + 1], px[i + 2])]; memo.set(key, c); }
+        px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
+        if ((i & 65535) === 0 && performance.now() - t0 > 30) { await new Promise(r => setTimeout(r, 0)); t0 = performance.now(); }
+    }
+}
+
+/* ---- scene setup, lights, camera, animation ---- */
+async function m3Parse(src) {
+    if (src.demo) return m3DemoScene();
+    return await new Promise((res, rej) => new M3.GLTFLoader().parse(src.glb.slice(0), '', res, rej));
+}
+async function m3Attach(l) {
+    try { await m3LoadThree(); }
+    catch (e) { l.m3Failed = e.message; showAppToast(e.message, 6000); return false; }
+    let gltf;
+    try { gltf = await m3Parse(l.m3Src); }
+    catch (e) { l.m3Failed = 'Could not read the 3D model: ' + (e && e.message || e); return false; }
+    if (l.m3) return true;
+    m3Setup(l, gltf);
+    if (l.m3Pending) { m3Restore(l, l.m3Pending); l.m3Pending = null; }
+    l._ph = null; l.m3Failed = '';
+    m3Touch(l);
+    return true;
+}
+function m3Setup(l, gltf) {
+    const { THREE } = M3, scene = new THREE.Scene(), model = gltf.scene;
+    scene.add(model);
+    const box = new THREE.Box3().setFromObject(model), sz = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
+    const radius = sz.length() * 0.5 || 1;
+    const camera = new THREE.PerspectiveCamera(35, 1, radius / 100, radius * 200);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x445066, 0.9);
+    scene.add(hemi);
+    const s3 = { scene, model, camera, center: center.clone(), target: center.clone(), radius, hemi, lights: [], map: 'off', mapMethod: 'main', mixer: new THREE.AnimationMixer(model), clips: gltf.animations || [], clip: 0, action: null, playing: false, loop: true, look: 'sharp', lastT: 0, ver: 1 };
+    l.m3 = s3;
+    m3ResetCamera(l);
+    m3MakeLight(s3, 'sun', '#fff4e0', 2.2, center.clone().add(new THREE.Vector3(-radius * 0.9, radius * 0.95, radius * 0.6)));
+    m3MakeLight(s3, 'point', '#9fc4ff', 1.2, center.clone().add(new THREE.Vector3(radius, radius * 0.2, radius * 0.5)));
+    if (s3.clips.length) m3SelectClip(l, 0);
+}
+function m3MakeLight(s3, type, color, intensity, pos) {
+    const { THREE } = M3;
+    const L = { type, color, intensity, obj: null, orb: null };
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(s3.radius * 0.09, 20, 14), new THREE.MeshBasicMaterial({ color, depthTest: false, depthWrite: false }));
+    orb.renderOrder = 999; orb.visible = false;
+    orb.position.copy(pos);
+    L.orb = orb; s3.scene.add(orb);
+    m3BuildLightObj(s3, L);
+    s3.lights.push(L);
+    return L;
+}
+function m3BuildLightObj(s3, L) {
+    const { THREE } = M3;
+    if (L.obj) { s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); if (L.obj.dispose) L.obj.dispose(); }
+    let o;
+    if (L.type === 'point') o = new THREE.PointLight(L.color, L.intensity, 0, 0);
+    else if (L.type === 'spot') o = new THREE.SpotLight(L.color, L.intensity, 0, Math.PI / 5, 0.4, 0);
+    else o = new THREE.DirectionalLight(L.color, L.intensity);
+    o.position.copy(L.orb.position);
+    if (o.target) { o.target.position.copy(s3.target); s3.scene.add(o.target); }
+    L.obj = o; s3.scene.add(o);
+    L.orb.material.color.set(L.color);
+}
+function m3RemoveLight(s3, L) {
+    s3.scene.remove(L.obj); if (L.obj.target) s3.scene.remove(L.obj.target); s3.scene.remove(L.orb);
+    L.orb.geometry.dispose(); L.orb.material.dispose();
+    const i = s3.lights.indexOf(L); if (i !== -1) s3.lights.splice(i, 1);
+}
+function m3MoveLight(s3, L, pos) { L.orb.position.copy(pos); L.obj.position.copy(pos); s3.ver++; }
+function m3AddLight(l) {
+    const { THREE } = M3, s3 = l.m3, d = new THREE.Vector3(), c3 = s3.camera;
+    c3.getWorldDirection(d);
+    const right = new THREE.Vector3().crossVectors(d, c3.up).normalize(), a = (s3.lights.length * 1.3) % (Math.PI * 2);
+    const p = s3.target.clone().addScaledVector(right, Math.cos(a) * s3.radius * 0.9).addScaledVector(c3.up, Math.sin(a) * s3.radius * 0.7 + s3.radius * 0.3).addScaledVector(d, -s3.radius * 0.5);
+    m3MakeLight(s3, 'point', '#ffffff', 1.5, p);
+    m3Touch(l);
+}
+function m3ResetCamera(l) {
+    const s3 = l.m3, { THREE } = M3, dist = s3.radius / Math.sin(s3.camera.fov * Math.PI / 360) * 1.15;
+    s3.target.copy(s3.center);
+    s3.camera.position.copy(s3.center).add(new THREE.Vector3(0.33, 0.26, 0.91).normalize().multiplyScalar(dist));
+    s3.camera.lookAt(s3.target);
+    if (m3Edit && m3Edit.l === l) { m3Edit.controls.target.copy(s3.target); m3Edit.controls.update(); }
+    m3Touch(l);
+}
+function m3SelectClip(l, idx) {
+    const s3 = l.m3;
+    if (s3.action) s3.action.stop();
+    s3.clip = idx;
+    const clip = s3.clips[idx];
+    if (!clip) { s3.action = null; return; }
+    s3.action = s3.mixer.clipAction(clip);
+    m3ApplyLoop(s3);
+    s3.action.reset(); s3.action.play(); s3.action.paused = !s3.playing;
+    s3.mixer.update(0);
+    m3Touch(l);
+}
+function m3ApplyLoop(s3) {
+    if (!s3.action) return;
+    s3.action.setLoop(s3.loop ? M3.THREE.LoopRepeat : M3.THREE.LoopOnce, Infinity);
+    s3.action.clampWhenFinished = !s3.loop;
+}
+function m3Play(l, on) {
+    const s3 = l.m3; if (!s3 || !s3.action) return;
+    if (on && !s3.loop && s3.action.time >= s3.action.getClip().duration - 1e-3) s3.action.reset();
+    s3.playing = !!on; s3.action.paused = !on; s3.action.enabled = true; s3.lastT = 0;
+    if (on) s3.action.play();
+    m3Touch(l);
+}
+function m3Scrub(l, t) {
+    const s3 = l.m3; if (!s3 || !s3.action) return;
+    s3.action.paused = false; s3.action.time = t; s3.mixer.update(0); s3.action.paused = !s3.playing;
+    m3Touch(l);
+}
+function m3SyncScrub(l) {
+    const now = performance.now(); if (now - m3ScrubT < 120) return; m3ScrubT = now;
+    const sc = document.getElementById('m3Scrub');
+    if (sc && l.m3.action && activeLayer() === l) { sc.value = String(l.m3.action.time); const v = document.getElementById('m3ScrubVal'); if (v) v.textContent = l.m3.action.time.toFixed(2) + 's'; }
+}
+function m3SetLook(l, look) { l.m3.look = look; l.layoutCSS(); m3Touch(l); }
+function m3SetMap(l, mode) {
+    const s3 = l.m3, was = s3.map;
+    s3.map = mode;
+    if (was === 'off' && mode !== 'off' && s3.look !== 'pixel') { s3.look = 'pixel'; showAppToast('Map colours on \u00B7 Look switched to Pixel (one map pixel per canvas pixel)', 3500); }
+    l.layoutCSS(); m3Touch(l);
+}
+function m3SaveState(l) {
+    const s3 = l.m3;
+    if (!s3) return l.m3Pending ? JSON.parse(JSON.stringify(l.m3Pending)) : null;
+    const target = m3Edit && m3Edit.l.m3 === s3 ? m3Edit.controls.target : s3.target;
+    return { cam: s3.camera.position.toArray(), target: target.toArray(), lights: s3.lights.map(L => ({ type: L.type, color: L.color, intensity: L.intensity, pos: L.orb.position.toArray() })), sky: { color: '#' + s3.hemi.color.getHexString(), intensity: s3.hemi.intensity }, map: s3.map, mapMethod: s3.mapMethod, clip: s3.clip, playing: s3.playing, loop: s3.loop, look: s3.look, time: s3.action ? s3.action.time : 0 };
+}
+function m3Restore(l, o) {
+    const s3 = l.m3, { THREE } = M3;
+    if (!o) return;
+    for (const L of s3.lights.slice()) m3RemoveLight(s3, L);
+    if (Array.isArray(o.target)) s3.target.fromArray(o.target);
+    if (Array.isArray(o.cam)) s3.camera.position.fromArray(o.cam);
+    s3.camera.lookAt(s3.target);
+    for (const L of o.lights || []) m3MakeLight(s3, ['sun', 'point', 'spot'].includes(L.type) ? L.type : 'point', L.color || '#ffffff', +L.intensity || 0, new THREE.Vector3().fromArray(L.pos || [0, 0, 0]));
+    if (o.sky) { if (o.sky.color) s3.hemi.color.set(o.sky.color); if (Number.isFinite(o.sky.intensity)) s3.hemi.intensity = o.sky.intensity; }
+    s3.map = ['off', 'flat', 'stair'].includes(o.map) ? o.map : 'off';
+    s3.mapMethod = o.mapMethod || 'main';
+    s3.look = o.look === 'pixel' ? 'pixel' : 'sharp';
+    s3.loop = o.loop !== false;
+    if (s3.clips.length) { m3SelectClip(l, Math.min(o.clip || 0, s3.clips.length - 1)); m3ApplyLoop(s3); m3Scrub(l, o.time || 0); m3Play(l, !!o.playing); }
+    s3.ver++;
+}
+function m3DemoScene() {
+    const { THREE } = M3, scene = new THREE.Scene();
+    const knot = new THREE.Mesh(new THREE.TorusKnotGeometry(1, 0.35, 200, 28), new THREE.MeshStandardMaterial({ color: 0xe8a0c0, roughness: 0.45, metalness: 0.1 }));
+    knot.name = 'knot'; knot.position.y = 0.3; scene.add(knot);
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(4, 0.2, 4), new THREE.MeshStandardMaterial({ color: 0x8899aa, roughness: 0.8 }));
+    floor.name = 'floor'; floor.position.y = -1.5; scene.add(floor);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.35, 32, 20), new THREE.MeshStandardMaterial({ color: 0x5ad1a0, roughness: 0.3 }));
+    ball.name = 'ball'; ball.position.set(1.4, -1.05, 1.2); scene.add(ball);
+    const q = deg => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deg * Math.PI / 180).toArray();
+    const spin = new THREE.AnimationClip('spin', 4, [new THREE.QuaternionKeyframeTrack('knot.quaternion', [0, 1, 2, 3, 4], [...q(0), ...q(90), ...q(180), ...q(270), ...q(360)])]);
+    const bounce = new THREE.AnimationClip('bounce', 1.2, [new THREE.VectorKeyframeTrack('ball.position', [0, 0.6, 1.2], [1.4, -1.05, 1.2, 1.4, 0.4, 1.2, 1.4, -1.05, 1.2])]);
+    return { scene, animations: [spin, bounce] };
+}
+
+/* ---- adding, copying, saving ---- */
+function m3AddLayer(name, src, gltf) {
+    const size = Math.max(16, Math.round(Math.min(gridW, gridH) * 0.6));
+    const before = captureTreeState();
+    const l = new Model3DLayer(name, size, size, null);
+    l.m3Src = src;
+    m3Setup(l, gltf);
+    addLayer(l);
+    reindexDom();
+    setActiveLayer(layers.indexOf(l));
+    pushTreeOperation('Add 3D layer', before);
+    renderLayersPanel();
+    m3Touch(l);
+    return l;
+}
+async function m3ImportFile(file) {
+    let buf;
+    try { buf = await file.arrayBuffer(); } catch (e) { showAppToast('Could not read \u201C' + file.name + '\u201D', 5000); return null; }
+    try { showAppToast('Loading three.js\u2026', 1500); await m3LoadThree(); }
+    catch (e) { showAppToast(e.message, 6000); return null; }
+    let gltf;
+    try { gltf = await m3Parse({ glb: buf }); }
+    catch (e) {
+        const msg = e && e.message || String(e);
+        showAppToast('Could not open the 3D file: ' + msg + (/\.gltf$/i.test(file.name || '') ? ' (a .gltf with separate .bin/texture files can\u2019t be opened; export it as .glb)' : ''), 7000);
+        return null;
+    }
+    const l = m3AddLayer((file.name || 'Model').replace(/\.[^.]+$/, '') || 'Model', { glb: buf }, gltf);
+    showAppToast('3D layer ready' + (l.m3.clips.length ? ' \u00B7 ' + l.m3.clips.length + ' animation' + (l.m3.clips.length > 1 ? 's' : '') : ''), 3000);
+    return l;
+}
+async function m3AddDemo() {
+    try { await m3LoadThree(); } catch (e) { showAppToast(e.message, 6000); return null; }
+    const l = m3AddLayer('3D demo', { demo: true }, m3DemoScene());
+    showAppToast('3D demo ready \u00B7 2 animations', 3000);
+    return l;
+}
+async function m3PickedFile(f) {
+    if (!f) return;
+    let magic = '';
+    try { magic = String.fromCharCode(...new Uint8Array(await f.slice(0, 4).arrayBuffer())); } catch (e) {}
+    if (magic !== 'glTF' && !/\.gltf$/i.test(f.name || '')) { showAppToast('\u201C' + f.name + '\u201D isn\u2019t a GLB/glTF 3D file', 5000); return; }
+    await m3ImportFile(f);
+}
+// fresh=false (history snapshots): shares the live scene, so undo/redo stays cheap.
+// fresh=true (Duplicate): an independent copy, loaded again from the same model file.
+function m3CloneLayer(l, fresh) {
+    let ph = l._ph;
+    if (fresh) { ph = document.createElement('canvas'); ph.width = Math.max(1, l.el.width); ph.height = Math.max(1, l.el.height); try { ph.getContext('2d').drawImage(l.el, 0, 0); } catch (e) {} }
+    const nl = new Model3DLayer(l.name, l.image.naturalWidth, l.image.naturalHeight, ph);
+    nl.gx = l.gx; nl.gy = l.gy; nl.gw = l.gw; nl.gh = l.gh; nl.rotation = l.rotation || 0; nl.flipH = !!l.flipH; nl.flipV = !!l.flipV;
+    nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null;
+    nl.m3Src = l.m3Src;
+    if (fresh) nl.m3Pending = m3SaveState(l);
+    else { nl.m3 = l.m3; nl.m3Pending = l.m3Pending; nl.m3Failed = l.m3Failed; }
+    return nl;
+}
+function m3ToB64(buf) {
+    const u = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
+    return btoa(s);
+}
+function m3FromB64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; }
+function m3Serialize(l) {
+    let snap = '';
+    try { snap = l.el.toDataURL(); } catch (e) {}
+    const src = l.m3Src || {};
+    return { snap, model3d: { size: [l.image.naturalWidth, l.image.naturalHeight], demo: !!src.demo, glb: src.glb ? m3ToB64(src.glb) : null, state: m3SaveState(l) } };
+}
+// Builds a 3D layer from save data; img is its last saved view (or null).
+function m3FromSave(ld, img) {
+    const md = ld.model3d, sz = Array.isArray(md.size) ? md.size : [64, 64];
+    const l = new Model3DLayer(ld.name || '3D', +sz[0] || 64, +sz[1] || 64, img);
+    if (Number.isFinite(ld.gx)) { l.gx = ld.gx; l.gy = ld.gy; l.gw = ld.gw; l.gh = ld.gh; }
+    l.rotation = ld.rotation || 0; l.flipH = !!ld.flipH; l.flipV = !!ld.flipV;
+    try { l.m3Src = md.demo ? { demo: true } : md.glb ? { glb: m3FromB64(md.glb) } : null; } catch (e) { l.m3Src = null; }
+    if (!l.m3Src) l.m3Failed = 'This 3D layer\u2019s model file is missing.';
+    l.m3Pending = md.state || null;
+    m3Kick();
+    return l;
+}
+
+/* ---- Bake: the current 3D view into a new pixel layer at canvas resolution ---- */
+async function m3Bake(l) {
+    const s3 = l && l.m3;
+    if (!s3) return null;
+    let bw = Math.max(1, Math.round(Math.abs(l.gw))), bh = Math.max(1, Math.round(Math.abs(l.gh)));
+    const k = Math.min(1, 4096 / Math.max(bw, bh)); bw = Math.max(1, Math.round(bw * k)); bh = Math.max(1, Math.round(bh * k));
+    showAppToast('Baking 3D view ' + bw + '\u00D7' + bh + '\u2026', 2000);
+    await new Promise(r => requestAnimationFrame(r));
+    const src = m3Draw(s3, bw, bh, false);
+    if (!src) { showAppToast('The 3D view can\u2019t be drawn on this device', 5000); return null; }
+    const bc = document.createElement('canvas'); bc.width = bw; bc.height = bh;
+    const bg = bc.getContext('2d', { willReadFrequently: true });
+    bg.drawImage(src, 0, 0);
+    const px = bg.getImageData(0, 0, bw, bh).data;
+    m3Touch(l);
+    if (s3.map !== 'off') await m3ApplyExact(px, m3MapMethod(s3), s3.map === 'stair');
+    const mapart = selectedProfile === 'mapart';
+    if (mapart) {
+        const memo = new Map();
+        for (let i = 0; i < px.length; i += 4) {
+            if (px[i + 3] < 128) { px[i + 3] = 0; continue; }
+            const key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+            let c = memo.get(key);
+            if (!c) { const p = parseStoredColor(mapartSnapRGB(px[i], px[i + 1], px[i + 2])); c = p ? [p.r, p.g, p.b] : [px[i], px[i + 1], px[i + 2]]; memo.set(key, c); }
+            px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
+        }
+    }
+    const u = new Uint32Array(px.buffer);
+    const before = captureTreeState();
+    const target = new PixelLayer(l.name + ' (baked)', gridW, gridH);
+    const gw = l.gw, gh = l.gh, cx = l.gx + gw / 2, cy = l.gy + gh / 2, rad = (l.rotation || 0) * Math.PI / 180, c = Math.cos(rad), sn = Math.sin(rad);
+    const xs = [], ys = [];
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const rx = a * gw / 2, ry = b * gh / 2; xs.push(cx + rx * c - ry * sn); ys.push(cy + rx * sn + ry * c); }
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), x1 = Math.min(gridW, Math.ceil(Math.max(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys))), y1 = Math.min(gridH, Math.ceil(Math.max(...ys)));
+    for (let y = y0; y < y1; y++) {
+        const dy = y + 0.5 - cy;
+        for (let x = x0; x < x1; x++) {
+            const dx = x + 0.5 - cx;
+            let rx = dx * c + dy * sn, ry = -dx * sn + dy * c;
+            if (l.flipH) rx = -rx;
+            if (l.flipV) ry = -ry;
+            const lu = rx / gw + 0.5, lv = ry / gh + 0.5;
+            if (lu < 0 || lv < 0 || lu >= 1 || lv >= 1) continue;
+            const v = u[Math.min(bh - 1, Math.floor(lv * bh)) * bw + Math.min(bw - 1, Math.floor(lu * bw))];
+            if (v >>> 24) target.setU32(x, y, v);
+        }
+    }
+    addLayer(target);
+    reindexDom();
+    setActiveLayer(layers.indexOf(target));
+    target.redrawFromData();
+    pushTreeOperation('Bake 3D layer', before);
+    renderLayersPanel();
+    showAppToast('Baked into \u201C' + target.name + '\u201D', 3000);
+    return target;
+}
+
+/* ---- Orbit 3D: a full-screen pad drives three.js OrbitControls; the light orbs can be dragged ---- */
+function m3EnterEdit(l) {
+    if (!l || !l.m3 || !M3) return;
+    m3ExitEdit();
+    const pad = document.getElementById('orbitPad');
+    pad.style.display = 'block'; document.getElementById('orbitBar').classList.add('show');
+    const controls = new M3.OrbitControls(l.m3.camera, pad);
+    controls.enableDamping = false; controls.target.copy(l.m3.target); controls.update();
+    controls.addEventListener('change', () => m3Touch(l));
+    m3Edit = { l, controls };
+    m3Touch(l);
+    if (activeLayer() === l) renderLayersPanel();
+}
+function m3ExitEdit() {
+    if (!m3Edit) return;
+    const { l, controls } = m3Edit;
+    if (l.m3) l.m3.target.copy(controls.target);
+    controls.dispose();
+    m3Edit = null; m3OrbDrag = null;
+    const pad = document.getElementById('orbitPad'); if (pad) pad.style.display = 'none';
+    const bar = document.getElementById('orbitBar'); if (bar) bar.classList.remove('show');
+    m3Touch(l);
+    if (activeLayer() === l) renderLayersPanel();
+}
+function m3LocalFromGrid(l, x, y) {
+    const cx = l.gx + l.gw / 2, cy = l.gy + l.gh / 2, dx = x - cx, dy = y - cy, rad = -(l.rotation || 0) * Math.PI / 180;
+    let rx = dx * Math.cos(rad) - dy * Math.sin(rad), ry = dx * Math.sin(rad) + dy * Math.cos(rad);
+    if (l.flipH) rx = -rx;
+    if (l.flipV) ry = -ry;
+    return [rx / l.gw + 0.5, ry / l.gh + 0.5];
+}
+function m3GridFromLocal(l, u, v) {
+    let rx = (u - 0.5) * l.gw, ry = (v - 0.5) * l.gh;
+    if (l.flipH) rx = -rx;
+    if (l.flipV) ry = -ry;
+    const rad = (l.rotation || 0) * Math.PI / 180, cx = l.gx + l.gw / 2, cy = l.gy + l.gh / 2;
+    return [cx + rx * Math.cos(rad) - ry * Math.sin(rad), cy + rx * Math.sin(rad) + ry * Math.cos(rad)];
+}
+function m3NdcFromClient(l, x, y) {
+    const [gx, gy] = stageToGrid(stageMatrix({ dpr: 1 }), x, y), [u, v] = m3LocalFromGrid(l, gx, gy);
+    return [u * 2 - 1, 1 - v * 2];
+}
+function m3OrbClient(l, L) {
+    const v = L.orb.position.clone().project(l.m3.camera);
+    if (v.z > 1 || v.z < -1) return null;
+    const [gx, gy] = m3GridFromLocal(l, (v.x + 1) / 2, (1 - v.y) / 2), m = stageMatrix({ dpr: 1 });
+    return [m[0] * gx + m[1] * gy + m[2], m[3] * gx + m[4] * gy + m[5]];
+}
+function m3OrbAt(l, x, y) {
+    let best = null, bd = 30;
+    for (const L of l.m3.lights) { const p = m3OrbClient(l, L); if (!p) continue; const d = Math.hypot(p[0] - x, p[1] - y); if (d < bd) { bd = d; best = L; } }
+    return best;
+}
+function setupOrbitPad() {
+    const pad = document.getElementById('orbitPad');
+    if (!pad || pad.__m3) return;
+    pad.__m3 = true;
+    pad.addEventListener('pointerdown', e => {
+        if (!m3Edit) return;
+        // A second finger while a light is being dragged is ignored, so it can't turn the drag into an orbit.
+        if (m3OrbDrag) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+        const l = m3Edit.l, s3 = l.m3, L = m3OrbAt(l, e.clientX, e.clientY);
+        if (!L) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+        try { pad.setPointerCapture(e.pointerId); } catch (_) {}
+        const { THREE } = M3, n = new THREE.Vector3();
+        s3.camera.getWorldDirection(n);
+        m3OrbDrag = { id: e.pointerId, L, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(n, L.orb.position.clone()) };
+    }, true);
+    pad.addEventListener('pointermove', e => {
+        if (!m3OrbDrag) return;
+        e.stopImmediatePropagation();
+        if (m3OrbDrag.id !== e.pointerId) return;
+        const { THREE } = M3, l = m3Edit.l, s3 = l.m3, [nx, ny] = m3NdcFromClient(l, e.clientX, e.clientY);
+        const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(nx, ny), s3.camera);
+        const p = new THREE.Vector3();
+        if (ray.ray.intersectPlane(m3OrbDrag.plane, p)) { m3MoveLight(s3, m3OrbDrag.L, p); m3Kick(); }
+    }, true);
+    const end = e => { if (m3OrbDrag) { e.stopImmediatePropagation(); if (m3OrbDrag.id === e.pointerId) m3OrbDrag = null; } };
+    pad.addEventListener('pointerup', end, true);
+    pad.addEventListener('pointercancel', end, true);
+    pad.addEventListener('contextmenu', e => e.preventDefault());
+    document.getElementById('orbitDoneBtn').onclick = () => m3ExitEdit();
+    document.getElementById('orbitResetBtn').onclick = () => { if (m3Edit) m3ResetCamera(m3Edit.l); };
+    document.getElementById('orbitLightBtn').onclick = () => { if (m3Edit) { m3AddLight(m3Edit.l); if (activeLayer() === m3Edit.l) renderLayersPanel(); } };
+    document.getElementById('model3dInput').onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; m3PickedFile(f); };
+}
+
+/* ---- the 3D layer's settings in the Layers drawer ---- */
+function m3Btn(text, on, onClick, tip) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (on ? ' active' : '');
+    b.style.cssText = 'font-size:10px;min-height:44px;';
+    b.textContent = text;
+    b.onclick = e => { e.stopPropagation(); onClick(); };
+    if (tip) attachLongPressTooltip(b, tip);
+    return b;
+}
+function m3Label(text) { const d = document.createElement('div'); d.className = 'm3-sub'; d.textContent = text; return d; }
+function m3Row(...kids) { const r = document.createElement('div'); r.className = 'row'; r.append(...kids); return r; }
+// Slider row (label, value, reset at the far right; full-width slider below).
+function m3Slider(id, label, min, max, step, value, def, fmt, onInput) {
+    const row = document.createElement('div'); row.className = 'm3sl';
+    const lab = document.createElement('label'); lab.textContent = label; lab.htmlFor = id;
+    const val = document.createElement('span'); val.className = 'val'; val.id = id + 'Val'; val.textContent = fmt(value);
+    const r = document.createElement('input'); r.type = 'range'; r.id = id; r.min = min; r.max = max; r.step = step; r.value = value;
+    const rs = document.createElement('button'); rs.className = 'rs'; rs.type = 'button'; rs.textContent = '\u21BA';
+    rs.title = 'Reset to default (' + fmt(def) + ')'; rs.setAttribute('aria-label', 'Reset ' + label + ' to default');
+    const mark = () => row.classList.toggle('changed', Math.abs(+r.value - def) > 1e-9);
+    r.oninput = e => { e.stopPropagation(); val.textContent = fmt(+r.value); onInput(+r.value); mark(); };
+    r.onclick = e => e.stopPropagation();
+    rs.onclick = e => { e.stopPropagation(); if (!row.classList.contains('changed')) return; r.value = def; r.dispatchEvent(new Event('input')); };
+    row.append(lab, val, rs, r); mark();
+    return row;
+}
+function m3Select(id, options, value, onChange) {
+    const s = document.createElement('select');
+    s.id = id; s.className = 'num-input';
+    s.style.cssText = 'width:100%;height:44px;font-size:16px;text-align:left;padding:0 8px;';
+    options.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); });
+    s.value = value;
+    s.onclick = e => e.stopPropagation();
+    s.onchange = e => { e.stopPropagation(); onChange(s.value); };
+    return s;
+}
+function m3BuildUI(l) {
+    const wrap = document.createElement('div');
+    wrap.className = 'layer-opacity-row m3-ui'; wrap.id = 'm3Settings';
+    const reset = m3Btn('\u21A9\uFE0F RESET TRANSFORM', false, () => {
+        const fit = Math.min(gridW / l.image.naturalWidth, gridH / l.image.naturalHeight, 1);
+        l.gw = l.image.naturalWidth * fit; l.gh = l.image.naturalHeight * fit; l.gx = (gridW - l.gw) / 2; l.gy = (gridH - l.gh) / 2; l.rotation = 0;
+        l.layoutCSS(); renderLayersPanel();
+    });
+    wrap.appendChild(m3Row(reset));
+    const s3 = l.m3;
+    if (!s3) {
+        const p = document.createElement('div'); p.className = 'm3-note'; p.id = 'm3Status';
+        p.textContent = l.m3Failed ? l.m3Failed + ' The layer shows its last saved view.' : 'Loading the 3D model\u2026';
+        wrap.appendChild(p);
+        if (l.m3Failed && l.m3Src) wrap.appendChild(m3Row(m3Btn('\u{1F504} TRY AGAIN', false, () => { l.m3Failed = ''; m3Kick(); renderLayersPanel(); })));
+        return wrap;
+    }
+    const editing = !!(m3Edit && m3Edit.l === l);
+    const orbit = m3Btn(editing ? '\u2705 DONE 3D' : '\u{1F9ED} ORBIT 3D', editing, () => editing ? m3ExitEdit() : m3EnterEdit(l), 'Drag to orbit the camera, pinch to zoom, two fingers to pan. Drag the glowing orbs to move the lights.');
+    orbit.id = 'm3OrbitBtn';
+    const cam = m3Btn('\u{1F3A5} RESET CAMERA', false, () => m3ResetCamera(l));
+    const bake = m3Btn('\u{1F36A} BAKE TO PIXEL LAYER', false, () => m3Bake(l), 'Copies the current 3D view into a new pixel layer above, at canvas resolution');
+    bake.id = 'm3BakeBtn';
+    wrap.appendChild(m3Row(orbit, cam));
+    wrap.appendChild(m3Row(bake));
+    wrap.appendChild(m3Label('LOOK'));
+    const lookRow = m3Row(...[['sharp', 'SHARP', 'Smooth edges at screen resolution'], ['pixel', 'PIXEL', 'One 3D pixel per canvas pixel (pixel-art look)']].map(([v, t, tip]) => { const b = m3Btn(t, s3.look === v, () => { m3SetLook(l, v); renderLayersPanel(); }, tip); b.dataset.look = v; return b; }));
+    lookRow.id = 'm3LookRow';
+    wrap.appendChild(lookRow);
+    if (s3.clips.length) {
+        wrap.appendChild(m3Label('ANIMATION'));
+        wrap.appendChild(m3Select('m3ClipSelect', s3.clips.map((c, i) => [String(i), 'Clip: ' + (c.name || 'Animation ' + (i + 1))]), String(s3.clip), v => { m3SelectClip(l, +v); renderLayersPanel(); }));
+        const play = m3Btn(s3.playing ? '\u23F8 PAUSE' : '\u25B6\uFE0F PLAY', s3.playing, () => { m3Play(l, !s3.playing); renderLayersPanel(); }); play.id = 'm3PlayBtn';
+        const loop = m3Btn('\u{1F501} LOOP: ' + (s3.loop ? 'ON' : 'OFF'), s3.loop, () => { s3.loop = !s3.loop; m3ApplyLoop(s3); renderLayersPanel(); });
+        wrap.appendChild(m3Row(play, loop));
+        const dur = s3.action ? s3.action.getClip().duration : 1;
+        wrap.appendChild(m3Slider('m3Scrub', 'Time', 0, dur, 0.001, s3.action ? s3.action.time : 0, 0, v => v.toFixed(2) + 's', v => m3Scrub(l, v)));
+    }
+    wrap.appendChild(m3Label('MINECRAFT MAP COLOURS'));
+    const mapRow = m3Row(...M3_MAP_MODES.map(([v, t, tip]) => { const b = m3Btn(t, s3.map === v, () => { m3SetMap(l, v); renderLayersPanel(); }, tip); b.dataset.map = v; return b; }));
+    mapRow.id = 'm3MapRow';
+    wrap.appendChild(mapRow);
+    if (s3.map !== 'off') {
+        const defLabel = (MAPART_COLOUR_METHODS.find(m => m.id === mapartColourMethod) || {}).label || mapartColourMethod;
+        wrap.appendChild(m3Select('m3MapMethodSelect', [['main', 'Matching: Default (Customise: ' + defLabel + ')'], ...MAPART_COLOUR_METHODS.map(m => [m.id, 'Matching: ' + m.label])], s3.mapMethod || 'main', v => { s3.mapMethod = v; m3Touch(l); renderLayersPanel(); }));
+        const lut = m3LayerLut(l), p = document.createElement('div'); p.className = 'm3-note';
+        p.textContent = lut && !lut.ready ? 'Building the colour table\u2026 ' + Math.round(lut.progress * 100) + '% (the view snaps once it\u2019s ready)'
+            : 'Every frame is snapped to the ' + (s3.map === 'stair' ? '183 staircase map colours' : '61 flat map colours') + ' while you orbit, light or play it. The live view uses a fast colour table; Bake matches every colour exactly. Default follows Customise \u203A Mapart colour matching.';
+        wrap.appendChild(p);
+    }
+    wrap.appendChild(m3Label('LIGHTS' + (editing ? ' (drag the orbs in the view)' : ' (Orbit 3D, then drag the glowing orbs)')));
+    const sky = document.createElement('input'); sky.type = 'color'; sky.className = 'm3-colour'; sky.value = '#' + s3.hemi.color.getHexString();
+    sky.onclick = e => e.stopPropagation();
+    sky.oninput = () => { s3.hemi.color.set(sky.value); m3Touch(l); };
+    const skyRow = m3Slider('m3Sky', 'Sky light', 0, 3, 0.01, s3.hemi.intensity, 0.9, v => v.toFixed(2), v => { s3.hemi.intensity = v; m3Touch(l); });
+    skyRow.insertBefore(sky, skyRow.querySelector('input[type=range]'));
+    sky.style.gridColumn = '1 / -1'; sky.style.gridRow = '3';
+    wrap.appendChild(skyRow);
+    s3.lights.forEach((L, i) => {
+        const card = document.createElement('div'); card.className = 'm3-light';
+        const type = m3Select('m3LightType' + i, [['sun', 'Sun'], ['point', 'Point'], ['spot', 'Spot']], L.type, v => { L.type = v; m3BuildLightObj(s3, L); m3Touch(l); });
+        const col = document.createElement('input'); col.type = 'color'; col.className = 'm3-colour'; col.value = L.color;
+        col.onclick = e => e.stopPropagation();
+        col.oninput = () => { L.color = col.value; L.obj.color.set(L.color); L.orb.material.color.set(L.color); m3Touch(l); };
+        const del = m3Btn('\u{1F5D1}\uFE0F REMOVE', false, () => { m3RemoveLight(s3, L); m3Touch(l); renderLayersPanel(); });
+        card.append(m3Row(type, col, del), m3Slider('m3LightPower' + i, 'Light ' + (i + 1), 0, 8, 0.01, L.intensity, L.type === 'sun' ? 2.2 : 1.5, v => v.toFixed(2), v => { L.intensity = v; L.obj.intensity = v; m3Touch(l); }));
+        wrap.appendChild(card);
+    });
+    const add = m3Btn('\u2795 LIGHT', false, () => { m3AddLight(l); renderLayersPanel(); }); add.id = 'm3AddLightBtn';
+    wrap.appendChild(m3Row(add));
+    return wrap;
+}
+
+/* ---- Memory probe (Debug drawer): finds where this device kills the page, incl. while you switch apps ---- */
+const memProbe = { blocks: [], mb: 0, timer: 0, running: false, leaving: false };
+const MEM_PROBE_KEY = 'pixelAppMemProbe', MEM_PROBE_LAST_KEY = 'pixelAppMemProbeLast';
+function memProbeGet(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+function memProbeSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function memProbeOtherMB() { let b = historyMemoryBytes; try { b += estimateMemoryBytes(); } catch (e) {} return Math.round(b / 1048576); }
+function memProbeSave(state) { memProbeSet(MEM_PROBE_KEY, { state, mb: memProbe.mb, other: memProbeOtherMB(), t: Date.now(), build: BUILD_VERSION }); }
+function memProbeTime(t) { try { return new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+function memProbeShow(now) {
+    const out = document.getElementById('memProbeOut'); if (!out) return;
+    const last = memProbeGet(MEM_PROBE_LAST_KEY), parts = [];
+    if (now) parts.push(now);
+    if (last) parts.push('Last result (' + memProbeTime(last.t) + '): ' + last.how + ' at ' + last.mb + ' MB held by the probe, plus ' + last.other + ' MB of canvas and undo.' + (last.crashed ? ' Suggested undo budget: about ' + Math.max(64, Math.floor((last.mb + last.other) * 0.4 / 16) * 16) + ' MB.' : ''));
+    out.textContent = parts.join(' ') || 'No probe run yet.';
+}
+function memProbeStep() {
+    if (!memProbe.running) return;
+    const blk = new Uint8Array(32 * 1048576);
+    new Uint32Array(blk.buffer).fill(0x5a5a0000 + memProbe.blocks.length);
+    memProbe.blocks.push(blk); memProbe.mb += 32;
+    memProbeSave('running');
+    const holdEl = document.getElementById('memProbeHold'), hold = Math.max(0, holdEl ? +holdEl.value || 0 : 0);
+    if (hold && memProbe.mb >= hold) {
+        memProbe.running = false; memProbeSave('holding');
+        memProbeShow('Holding ' + memProbe.mb + ' MB. Now switch to other apps for a minute, then come back here.');
+        return;
+    }
+    memProbeShow('Growing\u2026 ' + memProbe.mb + ' MB held.');
+    memProbe.timer = setTimeout(memProbeStep, 250);
+}
+function memProbeStart() { if (memProbe.running) return; memProbe.running = true; memProbeShow('Starting\u2026'); memProbeStep(); }
+function memProbeStop() {
+    const had = memProbe.mb;
+    clearTimeout(memProbe.timer); memProbe.running = false; memProbe.blocks = []; memProbe.mb = 0;
+    if (had) memProbeSet(MEM_PROBE_LAST_KEY, { how: 'Stopped by you, still alive', mb: had, other: memProbeOtherMB(), t: Date.now(), crashed: false });
+    memProbeSet(MEM_PROBE_KEY, { state: 'idle' });
+    memProbeShow(had ? 'Freed ' + had + ' MB.' : '');
+}
+function setupMemProbe() {
+    const prev = memProbeGet(MEM_PROBE_KEY);
+    if (prev && prev.state === 'left') {
+        memProbeSet(MEM_PROBE_LAST_KEY, { how: 'You reloaded or left the page while it was holding memory (not a crash)', mb: prev.mb, other: prev.other || 0, t: prev.t, crashed: false });
+        memProbeSet(MEM_PROBE_KEY, { state: 'idle' });
+    } else if (prev && (prev.state === 'running' || prev.state === 'holding' || prev.state === 'background')) {
+        const how = prev.state === 'background' ? 'The page was reloaded after you switched apps while holding memory' : prev.state === 'holding' ? 'The page died while holding memory' : 'The page died while the probe was growing';
+        memProbeSet(MEM_PROBE_LAST_KEY, { how, mb: prev.mb, other: prev.other || 0, t: prev.t, crashed: true });
+        memProbeSet(MEM_PROBE_KEY, { state: 'idle' });
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (!memProbe.mb) return;
+        if (document.visibilityState === 'hidden') { if (!memProbe.leaving) memProbeSave('background'); }
+        else {
+            memProbeSave(memProbe.running ? 'running' : 'holding');
+            if (!memProbe.running) { memProbeSet(MEM_PROBE_LAST_KEY, { how: 'Survived switching apps', mb: memProbe.mb, other: memProbeOtherMB(), t: Date.now(), crashed: false }); memProbeShow('Back and still alive, holding ' + memProbe.mb + ' MB.'); }
+        }
+    });
+    const leave = () => { memProbe.leaving = true; if (memProbe.mb) memProbeSave('left'); };
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('beforeunload', leave);
+    memProbeShow('');
+}
+
+/* ---- .pxtiles project files from the tiled-engine beta ---- */
+const PXTILES_MAGIC = 'PXTILES1';
+async function pxtilesToSaveData(file) {
+    const magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer());
+    if (magic !== PXTILES_MAGIC) throw new Error('\u201C' + file.name + '\u201D isn\u2019t a project file from the tiled-engine beta (.pxtiles)');
+    const hl = new DataView(await file.slice(8, 12).arrayBuffer()).getUint32(0);
+    const head = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + hl).arrayBuffer())), base = 12 + hl, rec = head.project || {};
+    const PW = +rec.w, PH = +rec.h;
+    if (!(PW >= 1 && PH >= 1) || PW > MAX_CANVAS_SIDE || PH > MAX_CANVAS_SIDE) throw new Error('its canvas size (' + rec.w + '\u00D7' + rec.h + ') is outside 1\u2013' + MAX_CANVAS_SIDE);
+    const tilesBy = new Map();
+    for (const e of head.tiles || []) { if (!tilesBy.has(e.lid)) tilesBy.set(e.lid, []); tilesBy.get(e.lid).push(e); }
+    const blobs = new Map((head.blobs || []).map(e => [e.lid, e]));
+    const bytes = e => file.slice(base + e.off, base + e.off + e.len).arrayBuffer();
+    const tileBytes = async e => {
+        const b = await bytes(e);
+        if (e.z && typeof DecompressionStream !== 'function') throw new Error('this browser can\u2019t unpack compressed tiles');
+        const u = e.z ? new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()) : new Uint8Array(b);
+        if (u.length !== TILE_CELLS * 4) throw new Error('a saved tile is damaged');
+        return new Uint8ClampedArray(u.buffer, u.byteOffset, u.length);
+    };
+    const tc = document.createElement('canvas'); tc.width = tc.height = TILE_SIZE;
+    const tg = tc.getContext('2d');
+    const BLEND = { normal: 'source-over', multiply: 'multiply', screen: 'screen', add: 'screen', overlay: 'overlay' };
+    const blank = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const geo = (m, lw, lh) => { const tf = m.tf || { cx: PW / 2, cy: PH / 2, s: 1, r: 0 }, s = +tf.s || 1, gw = lw * s, gh = lh * s; return { gx: tf.cx - gw / 2, gy: tf.cy - gh / 2, gw, gh, rotation: (+tf.r || 0) * 180 / Math.PI }; };
+    const out = [];
+    for (const m of rec.layers || []) {
+        const common = { name: m.name || 'Layer', color: null, visible: m.visible !== false, opacity: Number.isFinite(m.opacity) ? m.opacity : 1 };
+        if (m.kind === 'paint') {
+            const tiles = [];
+            for (const e of tilesBy.get(m.id) || []) { tg.putImageData(new ImageData(await tileBytes(e), TILE_SIZE, TILE_SIZE), 0, 0); tiles.push([e.k % 65536, Math.floor(e.k / 65536), tc.toDataURL()]); }
+            out.push(Object.assign(common, { type: 'pixel', blendMode: BLEND[m.blend] || 'source-over', tiles }));
+        } else if (m.kind === 'ref') {
+            const iw = Math.max(1, +m.w || 1), ih = Math.max(1, +m.h || 1), k = Math.min(1, REFERENCE_MAX_DIM / Math.max(iw, ih));
+            const rc = document.createElement('canvas'); rc.width = Math.max(1, Math.round(iw * k)); rc.height = Math.max(1, Math.round(ih * k));
+            const rg = rc.getContext('2d'); rg.imageSmoothingEnabled = k < 1; rg.imageSmoothingQuality = 'high';
+            for (const e of tilesBy.get(m.id) || []) { tg.putImageData(new ImageData(await tileBytes(e), TILE_SIZE, TILE_SIZE), 0, 0); rg.drawImage(tc, (e.k % 65536) * TILE_SIZE * k, Math.floor(e.k / 65536) * TILE_SIZE * k, TILE_SIZE * k, TILE_SIZE * k); }
+            out.push(Object.assign(common, geo(m, iw, ih), { type: 'reference', flipH: false, flipV: false, sampling: ['auto', 'pixel', 'smooth'].includes(m.sampling) ? m.sampling : 'auto', mapartMatch: false, mapartScaling: 'pixel', mapartMethod: null, dataURL: rc.toDataURL() }));
+        } else if (m.kind === '3d') {
+            const lw = Math.max(1, +m.w || 64), lh = Math.max(1, +m.h || 64), b = blobs.get(m.id);
+            const glb = !m.demo && b ? m3ToB64(await bytes(b)) : null;
+            out.push(Object.assign(common, geo(m, lw, lh), { type: 'reference', flipH: false, flipV: false, sampling: 'auto', mapartMatch: false, mapartScaling: 'pixel', mapartMethod: null, dataURL: blank, model3d: { size: [lw, lh], demo: !!m.demo, glb, state: m.s3 || null } }));
+        }
+    }
+    if (!out.length) out.push({ type: 'pixel', name: 'Layer 1', color: null, visible: true, opacity: 1, blendMode: 'source-over', tiles: [] });
+    const top = out.length - 1;
+    return { version: PROJECT_SAVE_VERSION, name: rec.name || file.name.replace(/\.[^.]+$/, ''), gridW: PW, gridH: PH, profile: 'pixelArt', activeFrameIndex: 0, activeLayerIndex: top, activeLayerId: null, frames: [{ name: 'Frame 1', layers: out }], portraitTilePalettes: null, portraitActiveTileKey: '0,0', gridLines: false, backgroundColor: null, thumbHidden: false };
+}
+async function openPxtilesFile(file) {
+    try {
+        showAppToast('Reading the beta project\u2026', 2000);
+        const data = await pxtilesToSaveData(file);
+        openProjectFromSaveData(data, { name: data.name, projectId: null });
+        return true;
+    } catch (e) { showAppToast('Could not open the project file: ' + (e && e.message || e), 6000); return false; }
+}
+
 // Converts 0-255 r,g,b values into a "#RRGGBB" string.
 // A layer holding freeform splines (open strokes or closed filled shapes),
 // each defined by a list of points in grid-space units. Curves are smoothed
@@ -6047,7 +6940,8 @@ async function copySwatchHexToClipboard() {
     setTimeout(() => btn.innerText = original, 1200);
 }
 // Deep-copies a layer (pixel data or reference geometry) into a brand new Layer object. Used when duplicating a sprite frame.
-function cloneLayer(l) {
+function cloneLayer(l, fresh) {
+    if (l.is3D) return m3CloneLayer(l, !!fresh);
     if (l.type === 'pixel' || l.type === 'mask' || l.type === 'clip') {
         const nl = l.type === 'mask' ? new MaskLayer(l.name, l.gridW, l.gridH)
                  : l.type === 'clip' ? new ClipLayer(l.name, l.gridW, l.gridH)
@@ -7795,6 +8689,14 @@ function setupLayerFileInputs() {
         e.target.value = '';
         if (file) loadProjectFile(file);
     };
+    // No accept filter: iOS greys out file types it doesn't know (.pxtiles, .glb); the file is checked after picking.
+    document.getElementById('pxtilesInput').onchange = (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (file) openPxtilesFile(file);
+    };
+    setupOrbitPad();
+    setupMemProbe();
 }
 
 // Renders a small preview PNG (as a data URL) of a layer's current content, for the Layers panel list. Fully wrapped in try/catch so one bad layer can't break the whole panel.
@@ -8135,6 +9037,7 @@ function beginTreeDrag(node,row,event){
 }
 
 function renderLayersPanel() {
+    if (m3Edit && !m3IsLive(m3Edit.l)) m3ExitEdit();
     const list = document.getElementById('layersList');
     list.innerHTML = '';
     const settingsPane = document.getElementById('layerSettingsPane'); if (settingsPane) settingsPane.innerHTML = '';
@@ -8158,7 +9061,7 @@ function renderLayersPanel() {
         const sel=document.createElement('input'); sel.type='checkbox'; sel.checked=isNodeSelected(node); sel.style.display=layerSelectionMode?'block':'none'; sel.disabled=layerSelectionMode&&selectionContainsDescendantOfSelected(node); sel.onclick=e=>{e.stopPropagation();selectTreeNode(node,sel.checked);renderLayersPanel();};
         const name=document.createElement('div'); name.className='layer-name'; name.innerText=layer.name;
         name.onclick=e=>{e.stopPropagation(); if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();return;} if(i!==activeLayerIndex){setActiveLayer(i);return;} const commit=v=>{v=(v||'').trim();if(v)layer.name=v;renderLayersPanel();}; {const input=document.createElement('input');input.type='text';input.className='layer-name-input';input.value=layer.name;input.onclick=ev=>ev.stopPropagation();input.onkeydown=ev=>{if(ev.key==='Enter')input.blur();if(ev.key==='Escape'){input.value=layer.name;input.blur();}};input.onblur=()=>commit(input.value);name.replaceWith(input);input.focus();input.select();}};
-        const badge=document.createElement('div'); badge.className='layer-type-badge'; badge.innerText=layer.type;
+        const badge=document.createElement('div'); badge.className='layer-type-badge'; badge.innerText=layer.is3D?'3d':layer.type;
         const foundNode=findNode(f.layerTree,nodeId(node));
         const parent=foundNode?foundNode.parent:null;
         const arr=parent?parent.children:f.layerTree;
@@ -8183,7 +9086,7 @@ function renderLayersPanel() {
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
         row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(name,badge); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(up,down);}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';dup.title='Duplicate layer';if(layer.type!=='reference')acts.append(clr);acts.append(dup,del);settings.append(acts);const opRow=document.createElement('div');opRow.className='layer-opacity-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(up,down);}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';dup.title='Duplicate layer';if(layer.type!=='reference')acts.append(clr);acts.append(dup,del);settings.append(acts);const opRow=document.createElement('div');opRow.className='layer-opacity-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -8192,7 +9095,7 @@ function renderLayersPanel() {
             // (flattenLayersToCanvas, flattenGroupSubtreeToCanvas), so a
             // blend mode on either wouldn't have a coherent meaning.
             if(layer.type==='pixel'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=v.toUpperCase();if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
-            settings.appendChild(opRow);if(isPixelLike(layer)||layer.type==='reference')settings.appendChild(buildTransformOpenRow());if(layer.type==='reference')settings.appendChild(buildReferenceTransformUI(layer));}
+            settings.appendChild(opRow);if(isPixelLike(layer)||layer.type==='reference')settings.appendChild(buildTransformOpenRow());if(layer.type==='reference')settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}
     };
     const renderGroupRow=(node,depth)=>{
         const row=document.createElement('div'); row.className='layer-row group-row'+(activeGroupId===node.id?' active-layer':'')+(layerSelectionMode&&isNodeSelected(node)?' selected-layer':''); row.dataset.nodeId=nodeId(node); row.style.paddingLeft=(depth*18)+'px';
@@ -13423,7 +14326,9 @@ function serializeLayerCore(l) {
     if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...px(l) };
     if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), hookedTo: l.hookedTo };
     if (l.type === 'vector') return { type: 'vector', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', splines: l.splines, gradientHostFor: l.gradientHostFor || null };
-    return { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
+    const ref = { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
+    if (l.is3D) { const m = m3Serialize(l); ref.dataURL = m.snap; ref.model3d = m.model3d; }
+    return ref;
 }
 
 function serializeLayerTree(nodes, frameLayers) {
@@ -13537,7 +14442,7 @@ function buildFramesFromSaveData(data, onDone) {
         l.applyVisualState();
     };
     const blankOf = ld => {
-        if (ld.type === 'reference') return null;
+        if (ld.type === 'reference') { if (!ld.model3d) return null; const l = m3FromSave(ld, null); common(l, ld); return l; }
         const l = ld.type === 'mask' ? new MaskLayer(ld.name, w, h) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
         common(l, ld); return l;
     };
@@ -13562,6 +14467,7 @@ function buildFramesFromSaveData(data, onDone) {
                 if (ld.type === 'pixel' || ld.type === 'image') { l = new PixelLayer(ld.name, w, h); l.loadFromImage(img); }
                 else if (ld.type === 'mask') { l = new MaskLayer(ld.name, w, h); l.loadFromImage(img); }
                 else if (ld.type === 'clip') { l = new ClipLayer(ld.name, w, h); l.loadFromImage(img); }
+                else if (ld.model3d) l = m3FromSave(ld, img);
                 else { l = new ReferenceLayer(ld.name, img); l.gx = ld.gx; l.gy = ld.gy; l.gw = ld.gw; l.gh = ld.gh; l.rotation = ld.rotation || 0; l.flipH = !!ld.flipH; l.flipV = !!ld.flipV; l.sampling = ['auto', 'pixel', 'smooth'].includes(ld.sampling) ? ld.sampling : 'auto'; l.mapartMatch = !!ld.mapartMatch; l.mapartScaling = MAPART_REF_SCALINGS.includes(ld.mapartScaling) ? ld.mapartScaling : 'pixel'; l.mapartMethod = MAPART_COLOUR_METHODS.some(m => m.id === ld.mapartMethod) ? ld.mapartMethod : null; }
                 common(l, ld);
             } catch (e) { fail(e && e.message); return; }
@@ -13644,7 +14550,10 @@ function openProjectFromSaveData(data, opts, onDone) {
 }
 
 // File import: always becomes a new, not-yet-saved gallery project.
-function loadProjectFile(file) {
+async function loadProjectFile(file) {
+    let magic = '';
+    try { magic = new TextDecoder().decode(await file.slice(0, 8).arrayBuffer()); } catch (e) {}
+    if (magic === PXTILES_MAGIC) { openPxtilesFile(file); return; }
     const reader = new FileReader();
     reader.onload = () => {
         let data;

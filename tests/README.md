@@ -45,6 +45,9 @@ Each test prints how long it took, each group (static, browser) prints its total
 | `mirror` | Mirror mode: per-layer settings, between / on-pixel maths, 4-way, brush, shapes, fill, knob drag, second-finger cancel, save |
 | `gallery` | hub, saving, long-press menu |
 | `cloud` | Cloud Sync against a fake GitHub (two devices): nothing syncs until Save to Cloud, files in `pixel-app/`, upload/download, edits on both, deletes, unlink, relinking with a different cloud version (the choice sheet, Decide later), the open project left alone, disconnect; share links (drawing-in-the-link, Gist links, broken and unsafe links) |
+| `3d` | 3D layers: GLB import (three.js served from `tests/node_modules/three` when present), stage drawing, offline message, animation and idle, Pixel look, map colours (colour table vs exact), Orbit 3D pad and light orbs, sky slider reset, Bake, save/reopen (also offline), Duplicate vs undo, demo (`pixel_beta.html` only) |
+| `mem-probe` | Debug › Memory Probe: grow and hold, stop, crash reported on the next load (`pixel_beta.html` only) |
+| `pxtiles` | Opening `.pxtiles` files from the tiled-engine beta: size, paint/reference/3D layers, partial alpha, blend modes, wrong-file message, Load Project sniffing (`pixel_beta.html` only) |
 
 ## What's covered
 
@@ -83,3 +86,13 @@ python3 tests/run_beta_tests.py render     # one group
 ```
 
 The `3d` group serves three.js 0.187.0 from a local copy so it runs offline. Install it once with `npm install --prefix tests three@0.187.0` (the folder is git-ignored). Without it the tests try jsDelivr directly.
+
+### three.js for the 3D tests
+
+The `3d` and `pxtiles` groups serve three.js from `tests/node_modules/three` if it's there (it's git-ignored), so they run offline and don't hit the CDN:
+
+```
+cd tests && npm pack three@0.187.0 && mkdir -p node_modules && tar xzf three-0.187.0.tgz && mv package node_modules/three && rm three-0.187.0.tgz
+```
+
+Without it they fetch three.js from jsDelivr. Set `THREE_DIR` to use a copy somewhere else.
