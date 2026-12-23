@@ -100,7 +100,7 @@ GROUPS = {
     'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu).',
                 ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
     'pdn': ('paint.net import (Load Project accepts .pdn): parsePdn (PDN3 + BinaryFormatter + gzip chunks), pdnInflateGzip, encodePngExact, pdnToSaveData, importPdnFile, loadProjectFile routing, #projectInput accept; reference folders: enforceRefFolders (via syncActiveLayersFromTree), isRefFolderNode, groupRefFlags (history, save/load), refFolder/refSourceFolder group fields; Copy as: copyReferencesAs, copySelectedReferencesAs, buildReferenceCopyAsRow, #copyRefsAsSelect.',
-            ['test_pdn_parse_matches_thumbnail', 'test_pdn_import_pixel_art', 'test_pdn_import_mapart_ref_folder', 'test_pdn_ref_folder_rules', 'test_pdn_copy_refs_as', 'test_pdn_fallbacks']),
+            ['test_pdn_parse_matches_thumbnail', 'test_pdn_import_pixel_art', 'test_pdn_import_mapart_ref_folder', 'test_pdn_ref_folder_rules', 'test_pdn_copy_refs_as', 'test_pdn_fallbacks', 'test_pdn_tiled']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
            ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
     'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
@@ -1312,7 +1312,7 @@ async def test_fill_close_gaps(pg):
         bucketGapClose = 0; const leak = computeBucketMask(s, 20, 20).count;
         bucketGapClose = 2; const m = computeBucketMask(s, 20, 20); bucketGapClose = 0;
         let outside = 0; for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++)
-            if (bucketPartHas(m, x, y) && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
+            if ((typeof bucketPartHas === 'function' ? bucketPartHas(m, x, y) : m.mask[y*gridW+x]) && (x < 10 || x > 30 || y < 10 || y > 30)) outside++;
         return {leak, held: m.count, outside}; }""")
     check('fill: without close-gaps the fill leaks out', r['leak'] > 361, r)
     check('fill: close-gaps 2px keeps it inside (19x19 = 361)', r['held'] == 361, r)
@@ -2332,14 +2332,14 @@ async def test_transform_selection_and_kinds(pg):
     await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
     await pg.evaluate(DRAW, [[[x, 10] for x in range(2, 8)], '#123456'])
     # select only x 2..4 of the row
-    await pg.evaluate("() => { const m = new SelMask(); for (let x = 2; x <= 4; x++) m.set(x, 10, 1); setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
+    await pg.evaluate("() => { const tiled = typeof SelMask === 'function', m = tiled ? new SelMask() : new Uint8Array(gridW * gridH); for (let x = 2; x <= 4; x++) tiled ? m.set(x, 10, 1) : m[10 * gridW + x] = 1; window.__selAt = (x, y) => tiled ? wandSelection.get(x, y) : wandSelection[y * gridW + x]; setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
     check('xf: with a selection the button says TRANSFORM SELECTION', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').textContent.includes('SELECTION'); }"))
     await pg.evaluate("() => { xfOpen(); XF.st.cy += 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: only the selected pixels move, the rest stays', g == {'2,15':'#123456','3,15':'#123456','4,15':'#123456','5,10':'#123456','6,10':'#123456','7,10':'#123456'}, g)
-    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection.get(3, 15) === 1 && !wandSelection.get(3, 10) && wandSelectionCount === 3"))
+    check('xf: the selection moves with them', await pg.evaluate("() => __selAt(3, 15) === 1 && !__selAt(3, 10) && wandSelectionCount === 3"))
     await pg.evaluate("() => undo()")
-    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection.get(3, 10) === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
+    check('xf: undo restores pixels and selection together', await pg.evaluate("() => __selAt(3, 10) === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
     await pg.evaluate("() => setSelectionRaw(null, 0, null)")
     # bicubic gives smooth in-between colours, no garbage
     await pg.evaluate("() => { xfPrefs.interp = 'bicubic'; xfOpen(); XF.st.rot = 30; XF.st.w *= 2; XF.st.h *= 2; xfDone(); }")
@@ -2552,6 +2552,28 @@ async def test_pdn_fallbacks(pg):
     check('pdn fallback: Mapart with a non-whole-map size opens as Pixel Art', await pg.evaluate("() => selectedProfile === 'pixelArt' && gridW === 100 && layers.every(l => l.type === 'pixel')"), await pg.evaluate("() => [selectedProfile, gridW, layers.map(l => l.type)]"))
     check('pdn fallback: explains why in a toast', await pg.evaluate("() => /whole maps/.test(document.body.textContent)"))
     await pg.evaluate("() => { parsePdn = window.__realParse; }")
+
+async def test_pdn_tiled(pg):
+    if not TILED: return
+    await load_pdn(pg, 'm4', 'pixelArt')
+    a = await pg.evaluate("""async () => { const r = await fetch('tests/fixtures/Buizeltaur_mapart_4.pdn'); const d = await parsePdn(new Uint8Array(await r.arrayBuffer()), pdnInflateGzip);
+        let semi = 0, bad = 0; d.layers.forEach((L, li) => { for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) { const want = L.rgba[(y * 128 + x) * 4 + 3], got = layers[li].getU32(x, y) >>> 24; if (want > 0 && want < 255) semi++; if (want !== got) bad++; } }); return [semi, bad]; }""")
+    check('pdn tiled: pixel layers keep partial alpha', a[0] > 1000 and a[1] == 0, a)
+    with open(os.path.join(FIX, PDN_FILES['m2']), 'rb') as fh: buf = fh.read()
+    await pg.locator('#projectInput').set_input_files({'name': 'renamed.bin', 'mimeType': 'application/octet-stream', 'buffer': buf})
+    await pg.wait_for_function("() => currentProjectName === 'renamed' && layers.length === 3", timeout=8000)
+    check('pdn tiled: a paint.net file is recognised without its extension', True)
+    big = await pg.evaluate("() => { try { checkPdnSize(MAX_CANVAS_SIDE + 1, 10); return 'no error'; } catch (e) { checkPdnSize(MAX_CANVAS_SIDE, MAX_CANVAS_SIDE); return e.message; } }")
+    check('pdn tiled: an image over the canvas limit is refused with a message', '11000' in big, big)
+    await pg.locator('#projectInput').set_input_files({'name': 'broken.pdn', 'mimeType': 'application/octet-stream', 'buffer': b'PDN3 nope'})
+    await pg.wait_for_function("() => /Could not open that paint.net file/.test(document.body.textContent)", timeout=8000)
+    check('pdn tiled: a broken file shows a toast and leaves the project open', await pg.evaluate("() => currentProjectName === 'renamed' && layers.length === 3"))
+    await new_canvas(pg)
+    r = await pg.evaluate("""async () => { gridW = 700; gridH = 600; const c = document.createElement('canvas'); c.width = 700; c.height = 600; const x = c.getContext('2d');
+        x.fillStyle = '#ff0000'; x.fillRect(0, 0, 700, 600); x.fillStyle = '#0000ff'; x.fillRect(300, 250, 20, 12); x.clearRect(690, 590, 10, 10);
+        const img = new Image(); img.src = c.toDataURL(); await img.decode(); const ref = new ReferenceLayer('R', img), l = new PixelLayer('P', 700, 600); copyReferencePixels(ref, l, false);
+        const d = x.getImageData(0, 0, 700, 600).data; let bad = 0; const u = new Uint32Array(d.buffer); for (let y = 0; y < 600; y++) for (let q = 0; q < 700; q++) if (l.getU32(q, y) !== u[y * 700 + q]) bad++; return bad; }""")
+    check('pdn tiled: copy as is exact across tile and strip edges (700 x 600)', r == 0, r)
 
 # ---------------------------------------------------------------- 3D layers, memory probe, .pxtiles (engine move phase 5)
 THREE_VER = '0.187.0'
