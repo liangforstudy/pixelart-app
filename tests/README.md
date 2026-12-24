@@ -37,8 +37,9 @@ Each test prints how long it took, each group (static, browser) prints its total
 | `tile-select` | tile-aware bucket fill and selections: windowed fill matches a whole-picture fill (close gaps, 8-way, grow), global fill by tiles, window-sized preview, `SelMask` selections (wand, lasso, add/subtract, undo, copy-on-write snapshots), the screen-sized selection overlay, 4096 canvas (`pixel_beta.html` only) |
 | `layout` | floating bars, panels and drawers |
 | `fill` | bucket fill and its gestures |
-| `resize` | resize engine and the number sheet |
-| `resize-screen` | the resize screen |
+| `resize` | resize engine (every layer type moves with the canvas) and the number sheet |
+| `resize-screen` | the resize screen, its undo steps |
+| `transform` | the Transform screen: handles, view and fingers (box engine), selections, live preview, opening it from the Select tool |
 | `settings` | Customise settings and saved preferences |
 | `new-canvas` | New Canvas sheet and Create Canvas → resize screen |
 | `mapart` | Mapart profile: palette lock, snapping, staircase, import, save/load, MAPART COLOURS on reference layers |

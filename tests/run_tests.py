@@ -29,6 +29,7 @@ APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
 APP = os.path.join(ROOT, APP_FILE)
 TILED = 'class ImageLayer' not in open(APP, encoding='utf-8').read()
 STAGED = 'function makeStage' in open(APP, encoding='utf-8').read()
+BOXED = 'BOX ENGINE' in open(APP, encoding='utf-8').read()
 results = []
 
 def fmt(sec):
@@ -52,8 +53,8 @@ GROUPS = {
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
                 ['test_palette_drag_swaps']),
-    'transform': ('Transform screen (V2_6): xfOpen/xfClose/xfDone/xfCancel, xfResample, xfNudge/xfStepSize/xfStepRotate/xfFlip, xfFieldChanged, handles (xfPointerDown/Move), layerTransform history, #xfScreen, buildTransformOpenRow.',
-                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro']),
+    'transform': ('Transform screen (V2_6): xfOpen/xfClose/xfDone/xfCancel, xfResample, xfNudge/xfStepSize/xfStepRotate/xfFlip, xfFieldChanged, the box engine it shares with the resize screen (box* functions: handles, view, undo steps), openSelectionTransform, layerTransform history, #xfScreen, buildTransformOpenRow.',
+                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro', 'test_transform_handle_anchor', 'test_transform_view_and_fingers', 'test_select_tool_opens_transform']),
     'eyedrop': ('Eyedropper (Colours drawer #coloursEyedropBtn, startEyedropFromColours, #currentColourChip) and sample size: EYEDROP_SAMPLE_SIZES, setEyedropSampleSize, renderEyedropSampleRow, averageCanvasColour, open-this-menu-after-selecting checkboxes (eyedropReopenPrefs, setEyedropReopen, eyedropAfterSample), #eyedropToast (updateEyedropToast), #eyedropControls, doToolAt eyedrop, cursor square.',
                 ['test_eyedrop_sample_size', 'test_eyedrop_faded_reference', 'test_eyedrop_from_colours', 'test_eyedrop_reopen_and_toast']),
     'space-pan': ('Hold Space to pan: spacePanHeld, setSpacePanHeld, keyTargetIsTextField, setupKeyboardShortcuts keydown/keyup, onStart viaSpace manualPan, window mousemove forwarding manualPan.',
@@ -77,12 +78,12 @@ GROUPS = {
     'fill': ('Bucket fill: computeBucketMask, buildBucketSample, applyBucketMask, bucket gestures (startBucketGesture, swipe, threshold HUD), bucket controls.',
              ['test_fill_close_gaps', 'test_fill_tap_and_undo', 'test_fill_hold_threshold', 'test_fill_swipe']),
     'resize': ('Canvas resize engine and the number sheet: applyCanvasResize, applyCanvasResizeOffset, anchorOffset, resize*LayerAnchored, snapshot/restoreCanvasResizeState, #resize-canvas-modal.',
-               ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
+               ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine', 'test_resize_moves_every_layer_type']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
                        'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
-                       'test_resize_portrait_sprite_use_sheet']),
+                       'test_resize_portrait_sprite_use_sheet', 'test_resize_screen_undo_steps']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
                  ['test_resize_prefs']),
     'new-canvas': ('New Canvas sheet (openNewCanvasModal, #newCanvasSizeBox, #newCanvasCreateBtn), startNewProjectFromGallery, the resize screen in "new" mode.',
@@ -1483,6 +1484,46 @@ async def test_resize_offset_engine(pg):
     await pg.evaluate("() => { undo(); undo(); }")
     check('offset engine: undo twice restores 32x32', await pg.evaluate("() => gridW === 32 && gridH === 32") and await px(pg, 0, 0) == '#ABCDEF')
 
+async def test_resize_moves_every_layer_type(pg):
+    if not BOXED: return
+    await pg.evaluate(DRAW, [[[10, 10]], '#ABCDEF'])
+    await pg.evaluate("""() => { const base = activeLayer(); setMirrorAxis('v'); base.mirror.vx = 12; base.mirror.hy = 9;
+        const c = document.createElement('canvas'); c.width = c.height = 8; c.naturalWidth = c.naturalHeight = 8;
+        const r = new ReferenceLayer('Ref', c); addLayer(r); r.gx = 4; r.gy = 6; r.layoutCSS();
+        addVectorLayer(); const v = layers.find(l => l.type === 'vector'), sp = { closed: false, filled: false, color: '#ff0000', width: 1, points: [{ x: 5, y: 5 }, { x: 15, y: 5 }], stops: null };
+        v.splines.push(sp); pushUndo({ type: 'addSpline', frameIndex: activeFrameIndex, layerId: v.id, index: 0, spline: sp }); v.layoutCSS();
+        window.__at = () => [base.getU32(10, 10) ? 1 : 0, base.mirror.vx, base.mirror.hy, r.gx, r.gy, v.splines.map(s => s.points.map(p => [p.x, p.y])), v.toCanvas().getContext('2d').getImageData(10, 5, 1, 1).data[3] > 0]; }""")
+    before = await pg.evaluate("() => __at()")
+    check('resize layers: set up', before == [1, 12, 9, 4, 6, [[[5, 5], [15, 5]]], True], before)
+    await pg.evaluate("() => applyCanvasResizeOffset(52, 45, 20, 13)")
+    after = await pg.evaluate("() => __at()")
+    check('resize layers: mirror line, reference and vector points move with the pixels', after[:6] == [0, 32, 22, 24, 19, [[[25, 18], [35, 18]]]] and await pg.evaluate("() => layers.find(l => l.mirror).getU32(30, 23) !== 0"), after)
+    check('resize layers: the vector line is redrawn in its new place', await pg.evaluate("() => { const d = layers.find(l => l.type === 'vector').toCanvas().getContext('2d'); return [d.getImageData(30, 18, 1, 1).data[3] > 0, d.getImageData(10, 5, 1, 1).data[3] > 0]; }") == [True, False])
+    await pg.evaluate("() => undo()")
+    check('resize layers: one undo puts every layer back', await pg.evaluate("() => __at()") == before, await pg.evaluate("() => __at()"))
+    await pg.evaluate("() => redo()")
+    check('resize layers: redo moves them again', await pg.evaluate("() => __at()") == after)
+    await pg.evaluate("() => { undo(); undo(); }")
+    check('resize layers: the line drawn before the resize can still be undone', await pg.evaluate("() => layers.find(l => l.type === 'vector').splines.length") == 0)
+    await pg.evaluate("() => { redo(); redo(); }")
+    check('resize layers: and redone, resize included', await pg.evaluate("() => __at()") == after, await pg.evaluate("() => __at()"))
+    await pg.evaluate("() => applyCanvasResizeOffset(20, 20, -32, -25)")
+    check('resize layers: a mirror line pushed off the canvas stops at its edge', await pg.evaluate("() => __at().slice(1, 3)") == [0, 0])
+
+async def test_resize_screen_undo_steps(pg):
+    if not BOXED: return
+    await rs_open_from_file_panel(pg)
+    check('screen undo: nothing to undo at first', await pg.locator('#rsUndoBtn').is_disabled() and await pg.locator('#rsRedoBtn').is_disabled())
+    await rs_drag(pg, (32, 16), (40.2, 16)); await rs_drag(pg, (0, 16), (-8.2, 16))
+    check('screen undo: two drags', await pg.evaluate(RECT) == [-8, 0, 48, 32], await pg.evaluate(RECT))
+    await pg.locator('#rsUndoBtn').click()
+    check('screen undo: one step back', await pg.evaluate(RECT) == [0, 0, 40, 32], await pg.evaluate(RECT))
+    await pg.locator('#rsUndoBtn').click(); await pg.locator('#rsRedoBtn').click(); await pg.locator('#rsRedoBtn').click()
+    check('screen undo: redo brings both back', await pg.evaluate(RECT) == [-8, 0, 48, 32] and await pg.locator('#rsRedoBtn').is_disabled())
+    n = await pg.evaluate("() => undoStack.length")
+    await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
+    check('screen undo: confirm is still one step in the main undo history', await pg.evaluate("() => gridW === 48 && undoStack.length") == n + 1)
+
 async def test_resize_screen_grow_edge(pg):
     await rs_open_from_file_panel(pg)
     check('screen: File panel button opens it', await pg.evaluate(SCREEN_OPEN))
@@ -2314,9 +2355,9 @@ async def test_transform_basics(pg):
     await pg.evaluate("() => { xfOpen(); XF.st.cx += 4; }")
     await pg.locator('#xfCancelBtn').click()
     check('xf: cancel changes nothing and adds no undo step', await pg.evaluate("() => !XF.open && undoStack.length") == n_undo and await pg.evaluate(LAYER_GRID) == {f'{x},{y}': c for (x, y), c in cols.items()})
-    # handle drag: right edge with ratio unlocked -> centre stays (V2_8_6: handles anchor at the centre)
-    await pg.evaluate("() => { xfPrefs.lock = false; xfOpen(); }"); await pg.wait_for_timeout(200)
-    p0 = await pg.evaluate("() => { const m = xfViewMetrics(); const [gx, gy] = xfBoxPoint(XF.st, 1, 0); return [m.rect.left + m.ox + gx * m.sc, m.rect.top + m.oy + gy * m.sc, m.sc]; }")
+    # handle drag from the centre: pixel_beta's CENTRE button; the main app always does this (V2_8_6)
+    await pg.evaluate("() => { xfPrefs.lock = false; xfPrefs.centre = true; xfOpen(); }"); await pg.wait_for_timeout(200)
+    p0 = await pg.evaluate("() => { const m = xfViewMetrics(); const [gx, gy] = (typeof boxPoint === 'function' ? boxPoint : xfBoxPoint)(XF.st, 1, 0); return [m.rect.left + m.ox + gx * m.sc, m.rect.top + m.oy + gy * m.sc, m.sc]; }")
     await pg.mouse.move(p0[0], p0[1]); await pg.mouse.down(); await pg.mouse.move(p0[0] + 3 * p0[2], p0[1], steps=4); await pg.mouse.up()
     check('xf: dragging the right handle widens both sides, centre stays put', await pg.evaluate("() => Math.abs(XF.st.w - 9) < 0.01 && Math.abs(XF.st.cx - 5.5) < 0.01 && XF.st.h === 2"), await pg.evaluate("() => XF.st"))
     await pg.keyboard.press('Escape')
@@ -2403,6 +2444,86 @@ async def test_mouse_cursor_visibility(pg):
     await pg.evaluate("() => { setActiveLayer(0); handleToolBtn('pan'); }")
     await pg.mouse.move(x + 9, y + 9)
     check('cursor: a tool without a pixel cursor shows the system pointer', await pg.evaluate("() => !container.classList.contains('pixel-cursor-mode')"))
+
+async def xf_handle(pg, sx, sy):
+    return await pg.evaluate("([a, b]) => { const c = boxCanvasRect(XF), [x, y] = boxToScreen(XF, ...boxPoint(XF.st, a, b)); return [c.left + x, c.top + y, XF.view.s]; }", [sx, sy])
+
+XF_RECT = "() => [XF.st.cx - XF.st.w / 2, XF.st.cy - XF.st.h / 2, XF.st.w, XF.st.h].map(v => Math.round(v * 100) / 100)"
+
+async def test_transform_handle_anchor(pg):
+    if not BOXED: return
+    await pg.evaluate(DRAW, [[[x, y] for x in range(10, 16) for y in range(10, 14)], '#123456'])
+    await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: false, centre: false }; xfOpen(); }"); await pg.wait_for_timeout(900)
+    async def drag(sx, sy, dx, dy):
+        x, y, k = await xf_handle(pg, sx, sy)
+        await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx * k, y + dy * k, steps=5); await pg.mouse.up()
+        return await pg.evaluate(XF_RECT)
+    r = await drag(1, 0, 3, 0)
+    check('xf anchor: right handle leaves the left side where it was', r == [10, 10, 9, 4], r)
+    r = await drag(-1, -1, -2, -4)
+    check('xf anchor: top-left handle leaves the bottom-right corner where it was', r == [8, 6, 11, 8], r)
+    await pg.locator('#xfUndoBtn').click(); await pg.locator('#xfUndoBtn').click()
+    await pg.locator('#xfLockBtn').click()
+    r = await drag(1, 1, 6, 4)
+    check('xf anchor: locked corner drag doubles the piece from its top-left', r == [10, 10, 12, 8], r)
+    await pg.locator('#xfUndoBtn').click()
+    await pg.locator('#xfCentreBtn').click()
+    r = await drag(1, 1, 3, 2)
+    check('xf anchor: CENTRE on grows it both ways', r == [7, 8, 12, 8] and await pg.evaluate("() => JSON.parse(localStorage.getItem(XF_PREFS_KEY)).centre === true"), r)
+    await pg.locator('#xfUndoBtn').click(); await pg.locator('#xfCentreBtn').click(); await pg.locator('#xfLockBtn').click()
+    # rotated: the far side must not move either
+    await pg.evaluate("() => { XF.st.rot = 30; xfChanged(); }")
+    far = await xf_handle(pg, -1, 0); near = await xf_handle(pg, 1, 0)
+    await pg.mouse.move(near[0], near[1]); await pg.mouse.down(); await pg.mouse.move(near[0] + 60, near[1] + 40, steps=5); await pg.mouse.up()
+    now = await xf_handle(pg, -1, 0)
+    check('xf anchor: also when the piece is rotated', abs(far[0] - now[0]) < 0.5 and abs(far[1] - now[1]) < 0.5 and await pg.evaluate("() => XF.st.w > 6.5"), [far, now])
+    await pg.evaluate("() => { xfReset(); XF.st = boxDragHandle(XF.st0, [1, 0], 22, 12, { lock: false }); xfDone(); }"); await pg.wait_for_timeout(100)
+    g = await pg.evaluate(LAYER_GRID)
+    check('xf anchor: Done stamps exactly that box', set(g) == {f'{x},{y}' for x in range(10, 22) for y in range(10, 14)}, sorted(g)[:5])
+
+async def test_transform_view_and_fingers(pg):
+    if not BOXED: return
+    await pg.evaluate(DRAW, [[[x, y] for x in range(10, 16) for y in range(10, 14)], '#123456'])
+    await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: false, centre: false }; xfOpen(); }"); await pg.wait_for_timeout(900)
+    r = await pg.evaluate("""() => { const c = document.getElementById('xfCanvas'), b = c.getBoundingClientRect(), ev = (t, id, x, y) => c.dispatchEvent(new PointerEvent(t, { pointerId: id, clientX: x, clientY: y, bubbles: true, pointerType: 'touch', isPrimary: id === 1 }));
+        const at = (gx, gy) => { const [x, y] = boxToScreen(XF, gx, gy); return [b.left + x, b.top + y]; };
+        const st0 = JSON.stringify(XF.st), [x, y] = at(13, 12);
+        ev('pointerdown', 1, x, y); ev('pointermove', 1, x + 50, y); const moved = JSON.stringify(XF.st) !== st0;
+        ev('pointerdown', 2, x + 100, y); const back = JSON.stringify(XF.st) === st0, s0 = XF.view.s, g0 = boxToGrid(XF, x + 75, y);
+        ev('pointermove', 2, x + 150, y); ev('pointermove', 1, x, y); const g1 = boxToGrid(XF, x + 75, y), s1 = XF.view.s;
+        ev('pointerup', 2, x + 150, y); ev('pointermove', 1, x + 30, y + 30); ev('pointerup', 1, x + 30, y + 30);
+        return { moved, back, k: s1 / s0, drift: Math.hypot(g1[0] - g0[0], g1[1] - g0[1]), same: JSON.stringify(XF.st) === st0, hist: XF.hist.length }; }""")
+    check('xf fingers: a second finger puts a half-made drag back', r['moved'] and r['back'], r)
+    check('xf fingers: pinching zooms about the fingers and leaves the piece alone', abs(r['k'] - 3) < 0.01 and r['drift'] < 0.01 and r['same'] and r['hist'] == 1, r)
+    mid = "() => { const b = boxCanvasRect(XF); return [...boxToGrid(XF, b.left + b.width / 2, b.top + b.height / 2), XF.view.s]; }"
+    a = await pg.evaluate(mid)
+    await pg.set_viewport_size({'width': 700, 'height': 900}); await pg.wait_for_timeout(300)
+    b = await pg.evaluate(mid)
+    check('xf view: turning the screen keeps the zoom and the middle', all(abs(p - q) < 0.05 for p, q in zip(a, b)), [a, b])
+
+async def test_select_tool_opens_transform(pg):
+    if not BOXED: return
+    await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 6)] + [[20, 20]], '#123456'])
+    await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 90, interp: 'nearest', lock: false, centre: false }; handleToolBtn('select'); const m = new SelMask(); for (let x = 4; x < 8; x++) for (let y = 4; y < 6; y++) m.set(x, y, 1); setSelectionRaw(m, 8, { x0: 4, y0: 4, x1: 7, y1: 5 }); openDrawer('tools'); }"); await pg.wait_for_timeout(500)
+    await pg.locator('#selResizeLockBtn').click(); await pg.wait_for_timeout(900)
+    check('select tool: RESIZE (LOCK RATIO) opens Transform on the selection, locked', await pg.evaluate("() => XF.open && xfPrefs.lock && XF.hadSelection") and await pg.evaluate(XF_RECT) == [4, 4, 4, 2], await pg.evaluate(XF_RECT))
+    x, y, k = await xf_handle(pg, 1, 1)
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 4 * k, y + 2 * k, steps=5); await pg.mouse.up()
+    n = await pg.evaluate("() => undoStack.length")
+    await pg.locator('#xfDoneBtn').click(); await pg.wait_for_timeout(900)
+    g = await pg.evaluate(LAYER_GRID)
+    check('select tool: only the selected pixels are resized', set(g) == {f'{x},{y}' for x in range(4, 12) for y in range(4, 8)} | {'20,20'}, sorted(g)[:5])
+    check('select tool: the selection grows with them, in one undo step', await pg.evaluate("() => [selection.x0, selection.y0, selection.x1, selection.y1, undoStack.length]") == [4, 4, 11, 7, n + 1])
+    await pg.evaluate("() => undo()")
+    check('select tool: undo restores pixels and selection', len(await pg.evaluate(LAYER_GRID)) == 9 and await pg.evaluate("() => selection.x1 === 7 && selection.y1 === 5"))
+    await pg.evaluate("() => openDrawer('tools')"); await pg.wait_for_timeout(400)
+    await pg.locator('#selResizeFreeBtn').click(); await pg.wait_for_timeout(300)
+    check('select tool: RESIZE (FREE) opens it unlocked', await pg.evaluate("() => XF.open && !xfPrefs.lock"))
+    await pg.evaluate("() => xfCancel()"); await pg.wait_for_timeout(900)
+    await pg.evaluate("() => { deselect(); const m = new SelMask(); m.set(20, 20, 1); setSelectionRaw(m, 1, null); openDrawer('tools'); }"); await pg.wait_for_timeout(400)
+    await pg.locator('#selRotateBtn').click(); await pg.wait_for_timeout(300)
+    check('select tool: ROTATE works on a wand selection too', await pg.evaluate("() => XF.open") and await pg.evaluate(XF_RECT) == [20, 20, 1, 1])
+    await pg.evaluate("() => xfCancel()")
 
 async def test_transform_live_preview(pg):
     await new_canvas(pg)
