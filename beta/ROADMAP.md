@@ -3,7 +3,7 @@
 What's already built is in [done.md](done.md). This file is only what's left before the tiled engine can replace `Pixel_Art_App.html`.
 
 ## 1. Put the tiled engine under the main app (in progress)
-Built as `pixel_beta.html`, next to `Pixel_Art_App.html`, which stays the old app for now. Phases 1 to 5 are done (V2_9_9).
+Built as `pixel_beta.html`, next to `Pixel_Art_App.html`, which stays the old app for now. Phases 1 to 5 are done (V2_9_9). V2_10_0 puts Create Canvas, Resize Canvas, Transform and the Select tool's resize / rotate on one shared box engine.
 
 Decided Dec 24: the rewrite keeps the name `pixel_beta.html` and lives on the `pixel-beta` branch. It isn't merged to `main` until that's asked for.
 
