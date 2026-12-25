@@ -50,6 +50,7 @@ New capability only (defects go in the Fix List). Nothing here is scheduled unti
 ### 6. PSD import/export
 - Principle: never silently drop data the editor can't edit; unsupported PSD features become placeholder/reference info.
 - CDN library allowed (e.g. ag-psd). Needs a documented mapping for mask/clip `hookedTo` vs PSD layer masks/clipping groups, and for blend modes with no PSD equivalent.
+- paint.net `.pdn` import (built on this principle) is the template: Mapart imports land as references in a locked reference folder with Copy as pixel/mask/clip; an unsupported blend mode keeps its pixels as a reference layer in place.
 
 ### 8. glTF/GLB viewer layer
 - Separate subsystem (own model data, camera, transform, visibility, opacity); never converted into pixel artwork. Support both `.glb` and `.gltf`.

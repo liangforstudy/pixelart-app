@@ -44,6 +44,7 @@ Each test prints how long it took, each group (static, browser) prints its total
 | `mapart` | Mapart profile: palette lock, snapping, staircase, import, save/load, MAPART COLOURS on reference layers |
 | `mirror` | Mirror mode: per-layer settings, between / on-pixel maths, 4-way, brush, shapes, fill, knob drag, second-finger cancel, save |
 | `gallery` | hub, saving, long-press menu |
+| `pdn` | paint.net import: parser against paint.net's own thumbnail, Pixel Art (order, hidden, opacity, exact pixels), Mapart reference folder (locked to the bottom, references only, keeps partial alpha, save/load), Copy as pixel/mask/clip, fallbacks; on `pixel_beta.html` also partial alpha, size limit, header check, broken files and copies across tile edges. Fixtures in `tests/fixtures/` |
 | `cloud` | Cloud Sync against a fake GitHub (two devices): nothing syncs until Save to Cloud, files in `pixel-app/`, upload/download, edits on both, deletes, unlink, relinking with a different cloud version (the choice sheet, Decide later), the open project left alone, disconnect; share links (drawing-in-the-link, Gist links, broken and unsafe links) |
 | `3d` | 3D layers: GLB import (three.js served from `tests/node_modules/three` when present), stage drawing, offline message, animation and idle, Pixel look, map colours (colour table vs exact), Orbit 3D pad and light orbs, sky slider reset, Bake, save/reopen (also offline), Duplicate vs undo, demo (`pixel_beta.html` only) |
 | `mem-probe` | Debug › Memory Probe: grow and hold, stop, crash reported on the next load (`pixel_beta.html` only) |
@@ -74,7 +75,7 @@ Add an `async def test_something(pg):` function in `run_tests.py` that uses `che
 
 ## pixel_beta.html
 
-The engine move build runs the same suite: `APP=pixel_beta.html python3 tests/run_tests.py`.
+The engine move build runs the same suite: `APP=pixel_beta.html python3 tests/run_tests.py`. Until the old app is retired, run the suite on both files and keep every test working on both.
 
 ## Tiled engine beta
 
