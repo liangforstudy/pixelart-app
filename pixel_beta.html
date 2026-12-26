@@ -224,6 +224,7 @@
             overflow-x: hidden;
             overflow-y: scroll;
         }
+        @media (min-width: 600px) { #gallery-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); } }
 
         /* ===== Sprite Animation Editor (separate screen, see sections
            54-55 of the handoff doc for the format this imports/exports) ===== */
@@ -424,7 +425,7 @@
            number sheet (1850) so NUMBERS can open on top, and below toasts. */
         #resizeScreen { position: fixed; inset: 0; z-index: 1160; background: #0e0e0e; display: flex; flex-direction: column;
             padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
-        #rsHint { flex: none; font-size: 11px; color: #999; text-align: center; padding: 8px 12px; line-height: 1.35; }
+        #rsHint { flex: none; font-size: 11px; color: #999; text-align: center; padding: 8px 60px; line-height: 1.35; min-height: 60px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; }
         #rsStage { flex: 1 1 auto; min-height: 0; position: relative; }
         #rsCanvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
         #rsBar { flex: none; background: #1c1c1c; border-top: 1px solid #333; padding: 8px; padding-bottom: max(8px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; }
@@ -1883,7 +1884,8 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_8';
+const BUILD_VERSION = 'V2_10_9';
+const BUILD_LABEL = BUILD_VERSION + ' beta';
 const STORE_PREFIX = 'pixelBeta:';
 const appStore = {
     getItem: k => localStorage.getItem(STORE_PREFIX + k),
@@ -2294,11 +2296,11 @@ function toggleDebugUnrestrictedVector() {
 // displayed. Complements buildVersionLabel/hubVersionLabel (always-visible
 // static labels) rather than replacing them.
 function printBuildVersion() {
-    traceLog('Build version: ' + BUILD_VERSION);
+    traceLog('Build version: ' + BUILD_LABEL);
     const btn = document.getElementById('printVersionBtn');
     if (btn) {
         const original = btn.textContent;
-        btn.textContent = '\ud83c\udff7\ufe0f ' + BUILD_VERSION;
+        btn.textContent = '\ud83c\udff7\ufe0f ' + BUILD_LABEL;
         setTimeout(() => { btn.textContent = original; }, 1500);
     }
 }
@@ -2308,7 +2310,7 @@ function refreshDebugStats() {
     const el = document.getElementById('debugStats');
     if (!el) return;
     const versionLabel = document.getElementById('buildVersionLabel');
-    if (versionLabel) versionLabel.textContent = 'Build: ' + BUILD_VERSION;
+    if (versionLabel) versionLabel.textContent = 'Build: ' + BUILD_LABEL;
     const totalLayers = frames.reduce((n, f) => n + f.layers.length, 0);
     const mb = (estimateMemoryBytes() / (1024 * 1024)).toFixed(2);
     const historyMb = (historyMemoryBytes / (1024 * 1024)).toFixed(2);
@@ -16902,9 +16904,9 @@ requestAnimationFrame(() => {
     // which build is loaded is exactly the kind of thing that should never
     // depend on remembering to open a panel first.
     const versionLabel = document.getElementById('buildVersionLabel');
-    if (versionLabel) versionLabel.textContent = 'Build: ' + BUILD_VERSION;
+    if (versionLabel) versionLabel.textContent = 'Build: ' + BUILD_LABEL;
     const hubVersionLabel = document.getElementById('hubVersionLabel');
-    if (hubVersionLabel) hubVersionLabel.textContent = BUILD_VERSION;
+    if (hubVersionLabel) hubVersionLabel.textContent = BUILD_LABEL;
     initSpriteAnimEditor();
     showGallery();
     initProjectStorage();

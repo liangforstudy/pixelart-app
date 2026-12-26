@@ -80,7 +80,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_resets_rotation', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_resets_rotation', 'test_resize_hint_clear_of_debug', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -97,8 +97,8 @@ GROUPS = {
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
-    'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
-                ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
+    'gallery': ('Hub/gallery and saving: version label (BUILD_LABEL), projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
+                ['test_version_label', 'test_gallery_columns', 'test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
            ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
     'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
@@ -1561,10 +1561,10 @@ async def test_resize_screen_animations(pg):
     check('rs anim: handles pop with a little overshoot, then the intro ends', peak > 1.02 and await pg.evaluate("() => RS.anim === null && RS.open"), peak)
     check('rs anim: bars slid into place', await pg.evaluate("() => ['rsHint', 'rsBar'].every(i => getComputedStyle(document.getElementById(i)).transform === 'none') && getComputedStyle(document.getElementById('rsStage')).opacity === '1'"))
     r = await pg.evaluate("""() => { const c = document.getElementById('rsCanvas'), x = c.getContext('2d'), d = window.devicePixelRatio || 1, v = RS.view, w = gridW * v.s, h = gridH * v.s;
-      const at = (px, py) => { const p = x.getImageData(Math.round(px * d), Math.round(py * d), 1, 1).data; return p[2] - p[0]; };
+      const at = (px, py) => { const p = x.getImageData(Math.round(px * d) - 3, Math.round(py * d) - 3, 6, 6).data; let t = 0; for (let i = 0; i < p.length; i += 4) t += p[i + 2] - p[i]; return t / 36; };
       const sides = () => [at(v.ox + w * .25, v.oy), at(v.ox + w, v.oy + h * .25), at(v.ox + w * .75, v.oy + h), at(v.ox, v.oy + h * .75), at(v.ox + w * .75, v.oy), at(v.ox + w * .25, v.oy + h)];
       const out = {}; for (const [k, a] of [['none', {mode: 'in', hs: 1, ap: 0}], ['half', {mode: 'in', hs: 1, ap: .5}], ['leaving', {mode: 'out', hs: 1, ap: .5}], ['full', null]]) { RS.anim = a; rsDraw(); out[k] = sides(); } return out; }""")
-    check('rs anim: the blue outline fades all round at once, in and out', max(r['none']) < 20 and all(30 < x < min(r['full']) - 30 for x in r['half'] + r['leaving']), r)
+    check('rs anim: the blue outline fades all round at once, in and out', min(r['full']) > 60 and max(r['none']) < 5 and all(0.35 * f < x < 0.65 * f for k in ('half', 'leaving') for x, f in zip(r[k], r['full'])), r)
     await pg.evaluate("() => { RS.rect = {x: 0, y: 0, w: 40, h: 36}; rsAfterRectChange(); rsConfirm(); }")
     out = await pg.evaluate("() => ({open: RS.open, mode: RS.anim && RS.anim.mode, disp: document.getElementById('resizeScreen').style.display, w: gridW, pe: getComputedStyle(document.getElementById('resizeScreen')).pointerEvents})")
     check('rs anim: confirm resizes at once while the exit plays, without blocking taps', out == {'open': False, 'mode': 'out', 'disp': 'flex', 'w': 40, 'pe': 'none'}, out)
@@ -1648,6 +1648,15 @@ async def test_transform_resets_rotation(pg):
             await pg.locator('#' + how).click(); await pg.wait_for_timeout(900)
             got = await pg.evaluate(MAIN_VIEW)
             check('xf view: ' + how + (' after zooming' if moved else '') + ' straightens a rotated canvas and keeps the view', await pg.evaluate(STRAIGHT) and same_view(got, want), (got, want))
+
+async def test_resize_hint_clear_of_debug(pg):
+    for w, h in ((393, 760), (320, 568)):
+        await pg.set_viewport_size({'width': w, 'height': h}); await pg.wait_for_timeout(100)
+        for how in ('editor', 'new'):
+            await pg.evaluate("h => enterResizeScreen(h)", how); await pg.wait_for_timeout(800)
+            r = await pg.evaluate("() => { const g = document.createRange(); g.selectNodeContents(document.getElementById('rsHint')); const f = document.getElementById('debugFab').getBoundingClientRect(), t = [...g.getClientRects()], b = document.getElementById('rsHint').getBoundingClientRect(); return { hit: t.some(q => q.right > f.left && q.left < f.right && q.bottom > f.top && q.top < f.bottom), inside: t.every(q => q.left >= 0 && q.bottom <= b.bottom), lines: t.length, fab: f.width }; }")
+            check('screen: hint text is clear of the debug button (' + how + ', ' + str(w) + ' px)', r['fab'] == 44 and not r['hit'] and r['inside'], r)
+            await pg.evaluate("() => exitResizeScreen(true)")
 
 async def test_resize_screen_lock_ratio(pg):
     await rs_open_from_file_panel(pg)
@@ -2030,6 +2039,20 @@ async def test_new_canvas_card_shape(pg):
     check('gallery: its text is unchanged and centred', r['text'] == ['+', 'New Canvas', 'Long-press to import an image'] and r['font'] == ['32px', '13px', '9px'] and max(map(abs, r['off'])) < 1.5, r)
     await pg.locator('.new-canvas-card').click(); await pg.wait_for_timeout(300)
     check('gallery: tapping it still opens the New Canvas sheet', await pg.locator('#newCanvasCreateBtn').is_visible())
+
+async def test_gallery_columns(pg):
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(700)
+    got = {}
+    for w, h in ((320, 568), (393, 760), (744, 1133), (1133, 744), (1440, 900)):
+        await pg.set_viewport_size({'width': w, 'height': h}); await pg.wait_for_timeout(120)
+        got[w] = await pg.evaluate("() => { const g = document.getElementById('gallery-grid'), c = g.querySelector('.gallery-card').getBoundingClientRect(); return [getComputedStyle(g).gridTemplateColumns.split(' ').length, Math.round(c.width), g.scrollWidth <= g.clientWidth]; }")
+    check('gallery: two in a row on phones, three on an iPad mini, more on wider screens', got[320][0] == 2 and got[393][0] == 2 and got[744][0] == 3 and got[1133][0] >= 4 and got[1440][0] >= 5 and all(v[2] for v in got.values()), got)
+
+async def test_version_label(pg):
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(700)
+    v = await pg.evaluate("() => { printBuildVersion(); return [BUILD_VERSION, document.getElementById('hubVersionLabel').textContent, document.getElementById('buildVersionLabel').textContent, document.getElementById('printVersionBtn').textContent]; }")
+    want = v[0] + (' beta' if 'beta' in APP_FILE else '')
+    check('gallery: version number says beta only in the beta', v[1] == want and v[2] == 'Build: ' + want and v[3].endswith(want), v)
 
 async def test_new_canvas_discard(pg):
     await open_new_canvas_sheet(pg)
