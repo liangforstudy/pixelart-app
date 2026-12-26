@@ -80,7 +80,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_from_view_panel', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -1470,7 +1470,7 @@ async def rs_open_from_file_panel(pg):
     await pg.locator('#fileResizeBtn').click(); await pg.wait_for_timeout(250)
 
 RECT = "() => [RS.rect.x, RS.rect.y, RS.rect.w, RS.rect.h]"
-SCREEN_OPEN = "() => document.getElementById('resizeScreen').style.display === 'flex'"
+SCREEN_OPEN = "() => RS.open"
 
 async def test_resize_offset_engine(pg):
     await pg.evaluate(DRAW, [[[0, 0]], '#ABCDEF'])
@@ -1550,6 +1550,33 @@ async def test_resize_screen_keeps_view(pg):
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
     got = await pg.evaluate(MAIN_VIEW)
     check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
+
+async def test_resize_screen_animations(pg):
+    before = await pg.evaluate(MAIN_VIEW)
+    s0 = await pg.evaluate("() => { enterResizeScreen('editor'); const v = rsViewOnScreen(); return {mode: RS.anim && RS.anim.mode, hs: RS.anim && RS.anim.hs, ap: RS.anim && RS.anim.ap, v: [v.s, v.x, v.y]}; }")
+    check('rs anim: handles and outline start from nothing', s0['mode'] == 'in' and s0['hs'] == 0 and s0['ap'] == 0, s0)
+    check('rs anim: opens at the zoom and position you were at', same_view(s0['v'], before), (s0['v'], before))
+    peak = await pg.evaluate("() => new Promise(r => { let mx = 0; const t0 = performance.now(); (function w(){ if (RS.anim) mx = Math.max(mx, RS.anim.hs); if (performance.now() - t0 < 750) requestAnimationFrame(w); else r(mx); })(); })")
+    check('rs anim: handles pop with a little overshoot, then the intro ends', peak > 1.02 and await pg.evaluate("() => RS.anim === null && RS.open"), peak)
+    check('rs anim: bars slid into place', await pg.evaluate("() => ['rsHint', 'rsBar'].every(i => getComputedStyle(document.getElementById(i)).transform === 'none') && getComputedStyle(document.getElementById('rsStage')).opacity === '1'"))
+    await pg.evaluate("() => { RS.rect = {x: 0, y: 0, w: 40, h: 36}; rsAfterRectChange(); rsConfirm(); }")
+    out = await pg.evaluate("() => ({open: RS.open, mode: RS.anim && RS.anim.mode, disp: document.getElementById('resizeScreen').style.display, w: gridW, pe: getComputedStyle(document.getElementById('resizeScreen')).pointerEvents})")
+    check('rs anim: confirm resizes at once while the exit plays, without blocking taps', out == {'open': False, 'mode': 'out', 'disp': 'flex', 'w': 40, 'pe': 'none'}, out)
+    await pg.wait_for_timeout(1000)
+    check('rs anim: hidden and cleaned up after the exit', await pg.evaluate("() => document.getElementById('resizeScreen').style.display === 'none' && !RS.closing && !RS.anim && !RS.art"))
+    await pg.evaluate("() => { enterResizeScreen('editor'); rsDiscard(); enterResizeScreen('editor'); }"); await pg.wait_for_timeout(900)
+    check('rs anim: reopening during the exit stays open', await pg.evaluate("() => RS.open && document.getElementById('resizeScreen').style.display === 'flex' && !RS.closing && !!RS.art"))
+    await pg.evaluate("() => rsDiscard()"); await pg.wait_for_timeout(900)
+    await pg.emulate_media(reduced_motion='reduce')
+    r = await pg.evaluate("() => { enterResizeScreen('editor'); const a = RS.anim; rsDiscard(); return [a, document.getElementById('resizeScreen').style.display]; }")
+    check('rs anim: Reduce Motion skips it all', r == [None, 'none'], r)
+    await pg.emulate_media(reduced_motion='no-preference')
+    await pg.set_viewport_size({'width': 390, 'height': 700}); await pg.wait_for_timeout(200)
+    await pg.evaluate("() => keepCanvasView({s: 14, x: -20, y: 90})")
+    start = await pg.evaluate("() => { enterResizeScreen('editor'); return RS.view.s; }")
+    await pg.wait_for_timeout(800)
+    r = await pg.evaluate("() => { const v = RS.view, a = RS.rect; return [v.ox, v.oy, RS.cssW - v.ox - a.w * v.s, RS.cssH - v.oy - a.h * v.s, v.s]; }")
+    check('rs anim: when the canvas does not fit, it glides out from your view until every handle is reachable', abs(start - 14) < 0.1 and min(r[:4]) > 43 and r[4] < 14, (start, r))
 
 async def test_resize_from_view_panel(pg):
     await pg.set_viewport_size({'width': 390, 'height': 700})
@@ -1633,7 +1660,7 @@ async def test_resize_portrait_sprite_use_sheet(pg):
     for prof in ('portrait', 'sprite'):
         r = await pg.evaluate(f"""() => {{ const keep = selectedProfile; selectedProfile = '{prof}';
             openResizeFor('auto', 'editor');
-            const out = {{screen: document.getElementById('resizeScreen').style.display === 'flex',
+            const out = {{screen: RS.open,
                           sheet: document.getElementById('resize-canvas-modal').classList.contains('open')}};
             closeResizeCanvasSheet(false); selectedProfile = keep; return out; }}""")
         check(f'profiles: {prof} gets the number sheet, not the new screen', r == {'screen': False, 'sheet': True}, r)

@@ -428,6 +428,17 @@
         #rsInfo { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 36px; justify-content: center; }
         #rsSize { font-size: 18px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
         #rsDetail { font-size: 11px; color: #aaa; text-align: center; }
+        #resizeScreen { transition: background-color .3s ease; }
+        #rsStage { transition: opacity .2s ease; }
+        #rsHint, #rsBar { transition: transform .25s cubic-bezier(.32,.72,0,1); }
+        #resizeScreen.rs-pre { background-color: transparent; }
+        #resizeScreen.rs-pre #rsStage { opacity: 0; }
+        #resizeScreen.rs-pre #rsHint { transform: translateY(calc(-100% - env(safe-area-inset-top) - 2px)); }
+        #resizeScreen.rs-pre #rsBar { transform: translateY(calc(100% + 2px)); }
+        #resizeScreen.rs-closing { pointer-events: none; }
+        #resizeScreen.rs-leaving { transition: background-color .25s ease .2s; }
+        #resizeScreen.rs-leaving #rsStage { transition: opacity .25s ease .2s; }
+        #resizeScreen.rs-leaving #rsHint, #resizeScreen.rs-leaving #rsBar { transition: transform .32s cubic-bezier(.4,0,.8,.2); }
         /* Transform screen (V2_6) */
         #xfScreen { position: fixed; inset: 0; z-index: 1160; background: #0e0e0e; display: flex; flex-direction: column;
             padding-top: env(safe-area-inset-top); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
@@ -1862,7 +1873,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_4';
+const BUILD_VERSION = 'V2_10_5';
 const STORE_PREFIX = 'pixelBeta:';
 const appStore = {
     getItem: k => localStorage.getItem(STORE_PREFIX + k),
@@ -7531,6 +7542,8 @@ function openResizeFromEditor(){ openResizeFor(resizePrefs.both ? 'screen' : 'au
 
 function enterResizeScreen(returnTo){
     if(!frames.length) return;
+    if(RS.closing) rsFinishClose();
+    const cr=container.getBoundingClientRect(), main={s:scale*cameraScale, cx:cr.left+cr.width/2, cy:cr.top+cr.height/2};
     closePanel(); closeDrawer();
     RS.returnTo = returnTo; RS.open = true;
     RS.rect = {x:0,y:0,w:gridW,h:gridH}; RS.lock=false; RS.snap=false; RS.cssW=0; boxReset(RS);
@@ -7544,15 +7557,63 @@ function enterResizeScreen(returnTo){
         RS.alpha=a;
     }
     catch(err){ console.error('resize screen: flatten failed', err && err.message); RS.art=null; RS.alpha=null; }
-    const scr=document.getElementById('resizeScreen'); scr.style.display='flex';
+    const scr=document.getElementById('resizeScreen'), animate=!uiReducedMotion();
+    scr.classList.remove('rs-leaving','rs-closing'); scr.classList.toggle('rs-pre',animate); scr.style.display='flex';
+    RS.anim = animate ? { mode:'in', hs:0, ap:0 } : null;
     document.getElementById('rsHint').textContent = returnTo==='new'
         ? 'Set the size of your new canvas: drag the edges or corners · drag outside to draw a size · pinch to resize (keeps the shape)'
         : 'Drag the edges or corners · drag inside to move · drag outside to draw a new size · two fingers to zoom';
-    boxSizeCanvas(RS); rsFit(); rsAfterRectChange(); boxHistReset(RS);
+    boxSizeCanvas(RS); if(returnTo==='new' || !rsMatchMainView(main)) rsFit(); rsAfterRectChange(); boxHistReset(RS);
+    if(animate){ void scr.offsetHeight; scr.classList.remove('rs-pre'); boxRunAnim(RS, rsDraw, 'in', null); }
+    if(returnTo!=='new') rsShowAllHandles(animate);
 }
-function exitResizeScreen(){
-    RS.open=false; boxReset(RS); RS.art=null; RS.alpha=null;
-    document.getElementById('resizeScreen').style.display='none';
+function rsMatchMainView(main){
+    if(!(main.s>0)) return false;
+    const b=document.getElementById('rsCanvas').getBoundingClientRect(), w=gridW*main.s, h=gridH*main.s;
+    const ox=main.cx-b.left-w/2, oy=main.cy-b.top-h/2, m=44;
+    if(ox+w<m || oy+h<m || ox>RS.cssW-m || oy>RS.cssH-m) return false;
+    RS.view={s:main.s, ox, oy};
+    return true;
+}
+function rsShowAllHandles(animate){
+    const m=44, v=RS.view, w=gridW*v.s, h=gridH*v.s;
+    if(v.ox>=m && v.oy>=m && v.ox+w<=RS.cssW-m && v.oy+h<=RS.cssH-m) return;
+    const s=Math.min(v.s,(RS.cssW-m*2)/gridW,(RS.cssH-m*2)/gridH);
+    if(!(s>0)) return;
+    const put=(o,size)=>Math.max(m, Math.min(size[0]-m-size[1]*s, o));
+    const cx=v.ox+w/2, cy=v.oy+h/2;
+    const to={ s, ox:put(cx-gridW*s/2,[RS.cssW,gridW]), oy:put(cy-gridH*s/2,[RS.cssH,gridH]) };
+    if(!animate){ RS.view=to; rsDraw(); return; }
+    const t0=performance.now(), from={...v};
+    let last=RS.view, sum=last.s+last.ox+last.oy;
+    const step=now=>{
+        if(!RS.open || RS.view!==last || last.s+last.ox+last.oy!==sum || (RS.ptrs||RS.pointers).size) return;
+        const t=Math.max(0,Math.min(1,(now-t0)/420)), e=1-Math.pow(1-t,3), k=(a,b)=>a+(b-a)*e;
+        last=RS.view={ s:k(from.s,to.s), ox:k(from.ox,to.ox), oy:k(from.oy,to.oy) };
+        sum=last.s+last.ox+last.oy;
+        rsDraw();
+        if(t<1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+}
+function rsFinishClose(){
+    if(RS.animRaf){ cancelAnimationFrame(RS.animRaf); RS.animRaf=null; }
+    clearTimeout(RS.leaveTimer); RS.leaveTimer=null;
+    RS.closing=null; RS.anim=null; RS.art=null;
+    const scr=document.getElementById('resizeScreen');
+    scr.classList.remove('rs-pre','rs-leaving','rs-closing');
+    scr.style.display='none';
+}
+function exitResizeScreen(instant){
+    RS.open=false; boxReset(RS); RS.alpha=null;
+    const scr=document.getElementById('resizeScreen');
+    if(instant || uiReducedMotion() || scr.style.display==='none') rsFinishClose();
+    else {
+        RS.closing={ w:gridW, h:gridH };
+        scr.classList.add('rs-closing');
+        boxRunAnim(RS, rsDraw, 'out', null);
+        RS.leaveTimer=setTimeout(()=>{ scr.classList.add('rs-leaving','rs-pre'); RS.leaveTimer=setTimeout(rsFinishClose,480); },140);
+    }
     const c=document.getElementById('rsConfirmBtn'); if(c){ elementTapTwiceState.delete(c); c.textContent='✅ CONFIRM'; }
 }
 // returnTo 'new' (V2_1): opened by New Canvas > Create Canvas for Pixel Art.
@@ -7581,7 +7642,7 @@ function rsConfirm(){
         const back=RS.returnTo, view=rsViewOnScreen();
         let keep=null;
         if(back==='new'){ const b=document.getElementById('rsCanvas').getBoundingClientRect(); keep={s:RS.view.s, cx:b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, cy:b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s}; }
-        exitResizeScreen();
+        exitResizeScreen(back==='gallery');
         if(back==='new'){ startNewProjectFromGallery(r.w,r.h); rsKeepViewAfterNew(keep); return; } // built at the right size: right layer type, no undo entry
         const changed=applyCanvasResizeOffset(r.w,r.h,-r.x,-r.y);
         if(back!=='gallery') keepCanvasView({ s:view.s, x:view.x+r.x*view.s, y:view.y+r.y*view.s });
@@ -7628,7 +7689,7 @@ function rsKeepViewAfterNew(keep){
     container.animate([
         { transform:'translate('+(cameraPanX+keep.cx-(a.left+a.width/2))+'px,'+(cameraPanY+keep.cy-(a.top+a.height/2))+'px)'+rot+' scale('+k+')' },
         { transform:'translate('+cameraPanX+'px,'+cameraPanY+'px)'+rot+' scale(1)' }
-    ], { duration:320, easing:'cubic-bezier(.32,.72,0,1)' });
+    ], { duration:320, delay:RS.closing?340:0, fill:'backwards', easing:'cubic-bezier(.32,.72,0,1)' });
 }
 function rsReset(){ RS.rect={x:0,y:0,w:gridW,h:gridH}; rsAfterRectChange(); boxHistPush(RS); }
 function rsUndo(){ if(boxHistStep(RS,-1)) rsAfterRectChange(); }
@@ -7666,6 +7727,8 @@ function rsUpdateInfo(){
 function rsDraw(){
     const c=document.getElementById('rsCanvas'); if(!c) return;
     const ctx=c.getContext('2d'), dpr=window.devicePixelRatio||1, {s,ox,oy}=RS.view, r=RS.rect;
+    const gw=RS.closing?RS.closing.w:gridW, gh=RS.closing?RS.closing.h:gridH, an=RS.anim;
+    const f0=an&&an.mode==='out'?an.ap:0, f1=an&&an.mode==='in'?an.ap:1, shown=Math.max(0,Math.min(1,f1-f0));
     ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,RS.cssW,RS.cssH);
     ctx.fillStyle='#0e0e0e'; ctx.fillRect(0,0,RS.cssW,RS.cssH);
     const [rx,ry]=rsToScreen(r.x,r.y), rw=r.w*s, rh=r.h*s;
@@ -7675,16 +7738,25 @@ function rsDraw(){
     for(let y=0, yi=0; y<rh; y+=sq, yi++) for(let x=0, xi=0; x<rw; x+=sq, xi++){ ctx.fillStyle=(xi+yi)%2?'#6a6a6a':'#8a8a8a'; ctx.fillRect(rx+x,ry+y,sq,sq); }
     ctx.restore();
     // the drawing, at its current place
-    if(RS.art){ ctx.imageSmoothingEnabled=false; ctx.drawImage(RS.art, ox, oy, gridW*s, gridH*s); }
+    if(RS.art){ ctx.imageSmoothingEnabled=false; ctx.drawImage(RS.art, ox, oy, gw*s, gh*s); }
     // dim everything outside the rectangle (that part gets cropped / isn't canvas)
     ctx.fillStyle='rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.rect(0,0,RS.cssW,RS.cssH); ctx.rect(rx,ry,rw,rh); ctx.fill('evenodd');
     // current canvas outline (dashed)
-    ctx.setLineDash([5,4]); ctx.strokeStyle='#9a9a9a'; ctx.lineWidth=1; ctx.strokeRect(ox+.5,oy+.5,gridW*s-1,gridH*s-1); ctx.setLineDash([]);
+    ctx.globalAlpha=shown; ctx.setLineDash([5,4]); ctx.strokeStyle='#9a9a9a'; ctx.lineWidth=1; ctx.strokeRect(ox+.5,oy+.5,gw*s-1,gh*s-1); ctx.setLineDash([]); ctx.globalAlpha=1;
     // the rectangle + handles
-    ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2; ctx.strokeRect(rx,ry,rw,rh);
-    boxDrawHandles(ctx,RS);
+    ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2;
+    if(shown>=1) ctx.strokeRect(rx,ry,rw,rh);
+    else if(shown>0.001){
+        const cs=[[rx,ry],[rx+rw,ry],[rx+rw,ry+rh],[rx,ry+rh]];
+        ctx.beginPath();
+        cs.forEach(([ax,ay],i)=>{ const [bx,by]=cs[(i+1)%4]; ctx.moveTo(ax+(bx-ax)*f0,ay+(by-ay)*f0); ctx.lineTo(ax+(bx-ax)*f1,ay+(by-ay)*f1); });
+        ctx.stroke();
+    }
+    boxDrawHandles(ctx,RS,an?an.hs:1);
+    ctx.globalAlpha=shown;
     rsDrawDimension(ctx, String(r.w), Math.min(RS.cssW-20, Math.max(20, rx+rw/2)), Math.max(14, ry-26), 0);
     rsDrawDimension(ctx, String(r.h), Math.max(14, rx-26), Math.min(RS.cssH-20, Math.max(20, ry+rh/2)), -Math.PI/2);
+    ctx.globalAlpha=1;
 }
 function rsDrawDimension(ctx, text, x, y, angle){
     ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
@@ -15213,26 +15285,27 @@ function uiReducedMotion() { try { return !!(window.matchMedia && window.matchMe
 function xfEaseOutBack(t) { const c = 1.9; t = Math.max(0, Math.min(1, t)) - 1; return 1 + (c + 1) * t * t * t + c * t * t; }
 function xfEaseOut(t) { t = Math.max(0, Math.min(1, t)); return 1 - Math.pow(1 - t, 3); }
 function xfEaseIn(t) { t = Math.max(0, Math.min(1, t)); return t * t * t; }
-function xfRunAnim(mode, onEnd) {
-    if (XF.animRaf) cancelAnimationFrame(XF.animRaf);
+function boxRunAnim(E, draw, mode, onEnd) {
+    if (E.animRaf) cancelAnimationFrame(E.animRaf);
     const t0 = performance.now(), dur = mode === 'in' ? 560 : 440;
-    XF.anim = { mode, hs: mode === 'in' ? 0 : 1, ap: 0 };
+    E.anim = { mode, hs: mode === 'in' ? 0 : 1, ap: 0 };
     const step = (now) => {
         const ms = now - t0;
         if (mode === 'in') {
-            XF.anim.hs = Math.max(0, xfEaseOutBack(ms / 300));
-            XF.anim.ap = xfEaseOut((ms - 180) / 380);
+            E.anim.hs = Math.max(0, xfEaseOutBack(ms / 300));
+            E.anim.ap = xfEaseOut((ms - 180) / 380);
         } else {
-            XF.anim.ap = xfEaseIn(ms / 260);
-            XF.anim.hs = Math.max(0, xfEaseOutBack(1 - (ms - 180) / 260));
+            E.anim.ap = xfEaseIn(ms / 260);
+            E.anim.hs = Math.max(0, xfEaseOutBack(1 - (ms - 180) / 260));
         }
-        xfDraw();
-        if (ms < dur) { XF.animRaf = requestAnimationFrame(step); return; }
-        XF.animRaf = null; XF.anim = null;
-        if (onEnd) onEnd(); else xfDraw();
+        draw();
+        if (ms < dur) { E.animRaf = requestAnimationFrame(step); return; }
+        E.animRaf = null; E.anim = null;
+        if (onEnd) onEnd(); else draw();
     };
-    XF.animRaf = requestAnimationFrame(step);
+    E.animRaf = requestAnimationFrame(step);
 }
+function xfRunAnim(mode, onEnd) { boxRunAnim(XF, xfDraw, mode, onEnd); }
 function xfFinishClose() {
     if (XF.animRaf) { cancelAnimationFrame(XF.animRaf); XF.animRaf = null; }
     clearTimeout(XF.leaveTimer); XF.leaveTimer = null;
