@@ -80,7 +80,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_from_view_panel', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -1551,6 +1551,23 @@ async def test_resize_screen_keeps_view(pg):
     got = await pg.evaluate(MAIN_VIEW)
     check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
 
+async def test_resize_from_view_panel(pg):
+    await pg.evaluate("() => { window.__calls = []; const f = openResizeFor; openResizeFor = (...a) => { __calls.push(a.join()); return f(...a); }; }")
+    toast = "() => { const t = document.getElementById('appToast'); return t.style.display === 'block' && /MediBang/.test(t.textContent); }"
+    await rs_open_from_file_panel(pg)
+    check('view resize: the File button opens it without the reminder', await pg.evaluate(SCREEN_OPEN) and not await pg.evaluate(toast))
+    await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(200)
+    await pg.evaluate("() => openPanel('view')"); await pg.wait_for_timeout(250)
+    box = await pg.locator('#viewResizeBtn').bounding_box()
+    await pg.locator('#viewResizeBtn').click(); await pg.wait_for_timeout(350)
+    check('view resize: the View button opens the same screen, with the reminder', await pg.evaluate(SCREEN_OPEN) and await pg.evaluate(toast))
+    check('view resize: both buttons make the same call, and it is a 44 px target', await pg.evaluate("() => __calls.length === 2 && __calls[0] === __calls[1]") and box['height'] >= 43.9, box)
+    await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
+    check('view resize: the reminder does not cover Confirm', not await pg.evaluate(SCREEN_OPEN))
+    await pg.evaluate("() => { resizePrefs.opens = 'sheet'; saveResizePrefs(); openResizeFromView(); }"); await pg.wait_for_timeout(250)
+    check('view resize: follows the "opens" setting too', await pg.locator('#resize-canvas-modal').is_visible() and not await pg.evaluate(SCREEN_OPEN))
+    await pg.evaluate("() => { closeResizeCanvasSheet(false); resizePrefs.opens = 'screen'; saveResizePrefs(); }")
+
 async def test_transform_keeps_view(pg):
     await new_canvas(pg)
     await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#AA0000'])
@@ -2393,8 +2410,8 @@ async def test_transform_basics(pg):
     await pg.locator('#xfCancelBtn').click()
     check('xf: cancel changes nothing and adds no undo step', await pg.evaluate("() => !XF.open && undoStack.length") == n_undo and await pg.evaluate(LAYER_GRID) == {f'{x},{y}': c for (x, y), c in cols.items()})
     # handle drag: right edge with ratio unlocked -> centre stays (V2_8_6: handles anchor at the centre)
-    await pg.evaluate("() => { xfPrefs.lock = false; xfOpen(); }"); await pg.wait_for_timeout(200)
-    p0 = await pg.evaluate("() => { const m = xfViewMetrics(); const [gx, gy] = xfBoxPoint(XF.st, 1, 0); return [m.rect.left + m.ox + gx * m.sc, m.rect.top + m.oy + gy * m.sc, m.sc]; }")
+    await pg.evaluate("() => { xfPrefs.lock = false; xfPrefs.centre = true; xfOpen(); }"); await pg.wait_for_timeout(200)
+    p0 = await pg.evaluate("() => { const m = xfViewMetrics(); const [gx, gy] = (typeof boxPoint === 'function' ? boxPoint : xfBoxPoint)(XF.st, 1, 0); return [m.rect.left + m.ox + gx * m.sc, m.rect.top + m.oy + gy * m.sc, m.sc]; }")
     await pg.mouse.move(p0[0], p0[1]); await pg.mouse.down(); await pg.mouse.move(p0[0] + 3 * p0[2], p0[1], steps=4); await pg.mouse.up()
     check('xf: dragging the right handle widens both sides, centre stays put', await pg.evaluate("() => Math.abs(XF.st.w - 9) < 0.01 && Math.abs(XF.st.cx - 5.5) < 0.01 && XF.st.h === 2"), await pg.evaluate("() => XF.st"))
     await pg.keyboard.press('Escape')
@@ -2410,14 +2427,14 @@ async def test_transform_selection_and_kinds(pg):
     await pg.evaluate("() => { xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
     await pg.evaluate(DRAW, [[[x, 10] for x in range(2, 8)], '#123456'])
     # select only x 2..4 of the row
-    await pg.evaluate("() => { const m = new SelMask(); for (let x = 2; x <= 4; x++) m.set(x, 10, 1); setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
+    await pg.evaluate("() => { const big = typeof SelMask === 'function', m = big ? new SelMask() : new Uint8Array(gridW * gridH); for (let x = 2; x <= 4; x++) { if (big) m.set(x, 10, 1); else m[10 * gridW + x] = 1; } window.selAt = (x, y) => (big ? wandSelection.get(x, y) : wandSelection[y * gridW + x]) === 1; setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
     check('xf: with a selection the button says TRANSFORM SELECTION', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').textContent.includes('SELECTION'); }"))
     await pg.evaluate("() => { xfOpen(); XF.st.cy += 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: only the selected pixels move, the rest stays', g == {'2,15':'#123456','3,15':'#123456','4,15':'#123456','5,10':'#123456','6,10':'#123456','7,10':'#123456'}, g)
-    check('xf: the selection moves with them', await pg.evaluate("() => wandSelection.get(3, 15) === 1 && !wandSelection.get(3, 10) && wandSelectionCount === 3"))
+    check('xf: the selection moves with them', await pg.evaluate("() => selAt(3, 15) && !selAt(3, 10) && wandSelectionCount === 3"))
     await pg.evaluate("() => undo()")
-    check('xf: undo restores pixels and selection together', await pg.evaluate("() => wandSelection.get(3, 10) === 1") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
+    check('xf: undo restores pixels and selection together', await pg.evaluate("() => selAt(3, 10)") and len(await pg.evaluate(LAYER_GRID)) == 6 and (await pg.evaluate(LAYER_GRID)).get('3,10') == '#123456')
     await pg.evaluate("() => setSelectionRaw(null, 0, null)")
     # bicubic gives smooth in-between colours, no garbage
     await pg.evaluate("() => { xfPrefs.interp = 'bicubic'; xfOpen(); XF.st.rot = 30; XF.st.w *= 2; XF.st.h *= 2; xfDone(); }")
