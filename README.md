@@ -1,7 +1,13 @@
 <h1 align="center">Pixel Art App</h1>
 
 <p align="center">
-  <b>Draw pixel art, sprites and Minecraft map art in your browser. Made for iPhone and iPad touch, and works on a PC too.</b>
+  <b>I made this app because at the time, I can't find a free high quality app without janky ui and ads. So I made this</b>
+</p>
+<p align="center">
+  <b>Draw pixel art, sprites and Minecraft map art in your browser. You can even import 3D models!</b>
+</p>
+<p align="center">
+  <b>Made for iPhone and iPad touch, and works on a PC too.</b>
 </p>
 
 <p align="center">
@@ -49,4 +55,4 @@ Your work is kept in that one browser, and Safari can clear it after 7 days with
 
 [Docs and history](docs/history.md) · [What's next for the engine](beta/ROADMAP.md) · [Engine work done](beta/done.md) · [Tests](tests/README.md) · [MIT](LICENSE)
 
-Made by [liangforstudy](https://github.com/liangforstudy), coding with AI.
+Made by [liangforstudy](https://github.com/liangforstudy), originally begin as a germini flash 3.1 experiment, most of it is writen by claude.
