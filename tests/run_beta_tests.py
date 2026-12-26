@@ -1000,6 +1000,47 @@ async def test_scratch_not_autosaved(pg):
     r = await pg.evaluate("""async () => { const B = window.__beta; await B.fillTest(600, 600, 0.5); B.autoSave(); await new Promise(r => setTimeout(r, 300)); return [B.doc.pid, (await B.listProjects()).length]; }""")
     check('test fills are not autosaved', r == [None, 0], r)
 
+FILL_BIG = """(n) => { const B = window.__beta; B.newBlankProject(256 * n, 256 * n); B.doc.name = 'Big'; const m = B.doc.layers[0].levels[0].map;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const d = new Uint8ClampedArray(256 * 256 * 4); for (let i = 0; i < d.length; i += 4) { d[i] = (i * 7 + x * 31) & 255; d[i + 1] = y * 9; d[i + 3] = 255; } m.set(B.K(x, y), { data: d, ver: 1 }); B.doc.dirty[0].add(B.K(x, y)); } B.fitView(); }"""
+
+async def test_draw_while_saving(pg):
+    await fresh_storage(pg)
+    await pg.evaluate(FILL_BIG, 18)
+    await pg.evaluate("() => { const B = window.__beta; B.setTool('brush'); B.setMode('pixel'); B.brush.size = 40; B.saveNow(false); }")
+    await pg.wait_for_function("() => document.getElementById('savePill').classList.contains('show')", timeout=10000)
+    blocked = await pg.evaluate("() => document.getElementById('busy').classList.contains('show')")
+    u0 = await pg.evaluate("() => window.__beta.undoBytes")
+    await pg.mouse.move(500, 400); await pg.mouse.down()
+    during = await pg.evaluate("() => window.__beta.saving")
+    for i in range(12): await pg.mouse.move(500 + i * 12, 400 + i * 6)
+    await pg.mouse.up()
+    u1 = await pg.evaluate("() => window.__beta.undoBytes")
+    check('a stroke started during a big save is kept, with no box over the canvas', during and not blocked and u1 > u0, (during, blocked, u0, u1))
+    await pg.wait_for_function("() => !window.__beta.saving && !window.__beta.docChanged()", timeout=30000)
+    sum_js = "() => { const B = window.__beta; let h = 0; for (const [k, t] of [...B.doc.layers[0].levels[0].map].sort((a, b) => a[0] < b[0] ? -1 : 1)) for (let i = 0; i < t.data.length; i += 4) h = (h * 31 + t.data[i] + t.data[i + 1] * 3 + t.data[i + 2] * 5 + t.data[i + 3] * 7) | 0; return h; }"
+    h0 = await pg.evaluate(sum_js)
+    pill = await pg.evaluate("() => document.getElementById('savePill').classList.contains('show')")
+    await pg.reload(); await pg.wait_for_function("() => window.__beta && window.__beta.doc.name === 'Big' && !window.__beta.opening", timeout=30000)
+    check('after a reload the drawing, stroke included, is exactly the same and the pill is gone', await pg.evaluate(sum_js) == h0 and not pill, (h0, pill))
+
+async def test_switch_and_delete_while_saving(pg):
+    await fresh_storage(pg)
+    await pg.evaluate("async () => { const B = window.__beta; B.newBlankProject(300, 300); B.doc.name = 'Small'; B.doc.layers[0].levels[0].map.set(B.K(0, 0), { data: new Uint8ClampedArray(256 * 256 * 4).fill(255), ver: 1 }); await B.saveNow(false); window.__small = B.doc.pid; }")
+    await pg.evaluate(FILL_BIG, 16)
+    r = await pg.evaluate("""async () => { const B = window.__beta; B.saveNow(false); await new Promise(r => setTimeout(r, 30)); const mid = B.saving, big = B.doc.pid;
+      await B.openProject(window.__small); const a = [B.doc.name, B.doc.layers[0].levels[0].map.size]; await B.openProject(big); return [mid, a, B.doc.name, B.doc.w, B.doc.layers[0].levels[0].map.size, (await B.listProjects()).map(p => p.name).sort()]; }""")
+    check('opening another project mid-save keeps both projects whole', r == [True, ['Small', 1], 'Big', 4096, 256, ['Big', 'Small']], r)
+    r = await pg.evaluate("""async () => { const B = window.__beta; for (const t of B.doc.layers[0].levels[0].map.values()) t.ver++; B.saveNow(false); await new Promise(r => setTimeout(r, 30)); const mid = B.saving;
+      const f = await B.projectFileBlob(); const n = new DataView(await f.slice(8, 12).arrayBuffer()).getUint32(0), head = JSON.parse(await f.slice(12, 12 + n).text());
+      for (const t of B.doc.layers[0].levels[0].map.values()) t.ver++; B.saveNow(false); await new Promise(r => setTimeout(r, 30)); await B.deleteProject(B.doc.pid); await new Promise(r => setTimeout(r, 2500));
+      return [mid, head.tiles.length, (await B.listProjects()).map(p => p.name)]; }""")
+    check('a project file made mid-save has every tile, and a project deleted mid-save stays deleted', r == [True, 256, ['Small']], r)
+    await pg.evaluate(FILL_BIG, 16)
+    await pg.evaluate("() => { window.__beta.saveNow(false); document.getElementById('bNew').onclick(); document.getElementById('confirmYes').onclick(); }")
+    await pg.wait_for_function("() => window.__beta.doc.name === 'Untitled' && !window.__beta.saving", timeout=30000)
+    r = await pg.evaluate("async () => { const B = window.__beta; return (await B.listProjects()).map(p => p.name).sort(); }")
+    check('New canvas mid-save finishes saving the old drawing first', r == ['Big', 'Small'], r)
+
 async def test_project_list_open_delete(pg):
     await fresh_storage(pg)
     r = await pg.evaluate("""async () => { const B = window.__beta;
@@ -1082,7 +1123,7 @@ GROUPS = {
               ['test_fill_tool', 'test_fill_global_and_selection', 'test_shapes', 'test_selection_tools', 'test_move_selected_pixels', 'test_selection_overlay_speed']),
     'ui': ('Compact UI (two-row scrollable top bar, layers footer + Import menu, resizable Debug drawer, compact readout).', ['test_compact_ui', 'test_phone_panels_tidy']),
     'save': ('Save, load and export (saveNow, pendingWork, packTile/unpackTile, openProject, autoSave, deleteProject, encodePNG/composeStrip, projectFileBlob/openProjectFile, openMainProject, save3D/restore3D, File sheet).',
-             ['test_save_reload_tiles_and_layers', 'test_save_undo_erase_and_delete_layer', 'test_scratch_not_autosaved', 'test_project_list_open_delete', 'test_export_png_strips', 'test_project_file_roundtrip', 'test_3d_layer_saved', 'test_open_main_app_project']),
+             ['test_save_reload_tiles_and_layers', 'test_save_undo_erase_and_delete_layer', 'test_scratch_not_autosaved', 'test_project_list_open_delete', 'test_export_png_strips', 'test_project_file_roundtrip', 'test_3d_layer_saved', 'test_open_main_app_project', 'test_draw_while_saving', 'test_switch_and_delete_while_saving']),
     'stress': ('11000² fill (fillTest, paintTestTile) and render cost at fit and 100%.', ['test_stress_11000']),
 }
 
