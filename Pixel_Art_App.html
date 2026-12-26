@@ -393,6 +393,11 @@
             font-size: 10px; color: #555; margin-top: 2px;
         }
 
+        .gallery-section-title {
+            grid-column: 1 / -1; margin: 10px 4px 0;
+            font-size: 13px; font-weight: 700; color: #8a8a8a;
+        }
+
         /* Context menu */
         #gallery-ctx-menu {
             position: fixed; z-index: 1200; background: #1e1e1e;
@@ -1820,7 +1825,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_20';
+const BUILD_VERSION = 'V2_8_21';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -13455,6 +13460,7 @@ function autosaveOpenProject() {
         const screen = document.getElementById('pixel-canvas-screen');
         if (!screen || screen.style.display !== 'block') return;
         if (spriteAnimFrameEditSnapshot || !frames || !frames.length) return;
+        if (isUntouchedExample()) return;
         const existing = currentProjectId ? projectStore.find(p => p.id === currentProjectId) : null;
         currentProjectId = saveCurrentStateToStore(existing ? existing.id : null, currentProjectName || (existing && existing.name));
     } catch (e) { console.warn('autosave failed:', e && e.message); }
@@ -13547,6 +13553,45 @@ function renderGallery() {
         card.addEventListener('mouseleave', clearHold);
         card.addEventListener('click', (e) => { if (!didLongPress) { if (projectOpenInFlight) return; let fx = null; try { fx = galleryPrepareOpen(card, proj); } catch (_) { galleryFxClear(); } openProjectFromStore(proj.id, () => { try { galleryFinishOpen(fx); } catch (_) { galleryFxClear(); } }); } else { e.preventDefault(); e.stopPropagation(); didLongPress = false; } });
 
+        grid.appendChild(card);
+    });
+    appendExampleCards(grid);
+}
+
+const EXAMPLE_PROJECTS = [{"name":"Mushroom","thumb":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACoUlEQVR4AcSSP2tUQRTFh7EwRERCxCgKKQwxIEKaRLBQ1CCCVkYsFMTKxrUQsRDBRgQ/gDaCHyGdYmFMrBVxFYRAArJgk2IRBVMFkve7yX3cNztv3suyYcOeuf/OnHt2sv7owUsb/YR3ff7r2sDvX09rW//64WYp1x/Ye1iGRESJNKriyYnX0FyKx2IwMjbm0AYhX15Am3VE2ar8VFx4ewGqY7kk28fPpbsF02Jge9aXIAaODAzL8rKIawhl87Cv3547MVg9H16O1TOTcy7WR1z7VvTW9e+MBKsrKxLtYfXkBeyw2xzRsrsxE8rtmQEV1GhfgR4mALmFGJgYHJReVbyy/tmBN8PLzoIeCO8/u73s1AiRmpeyPG8LXGg935yldNTH/32SxQ+uTrprI0PS5xj9+NIBekB5zLinkcW21j5RXoAkROPMe2khymIgjcSBCcCdBK0w8tNDWx5iEaHU4tbFhgMFxaywJmK6GcVpX7ZrEUaIrS8t5148EkhOsyZCvVgtBmJ67dZC4f8d44Q9fg+APq+ABnkKYmBq9L9wwijN7OCZQZbmH12UNxJJqGtrbws0tCZPITQElx4gV6heWZQXUHI/YqmBy2dPu7UT4x1YfXjOHZp7XEDzRiePu2hUfSkxcOxUW3h1o5AjR937ludtgWZVDWfm/D2CQPOqe2VzeQFR2sExv/gqZ2t+f2qfs8gJFYnfPz0glLpRyNnBNwdZKp9m86+zCM2U6fs7G3vEOSplpLAPl28OyGMIzbAn1KH2SoQAYmL0mAHyGNrf/jgLy0ntyH8DIYllFjq3wqk8ZkY1rK5XooopKYw67yamduQvEJLCRTqffbfoxp88L6DxYymkR2vVsMPcgDaVFEad9yJa7Q4DvViwE41dN1BlZhMAAP//LkYyfwAAAAZJREFUAwCoj8SwsCOn/wAAAABJRU5ErkJggg==","data":{"version":7,"name":"Mushroom","gridW":32,"gridH":32,"profile":"pixelArt","activeFrameIndex":0,"activeLayerIndex":2,"activeLayerId":9,"frames":[{"name":"Frame 1","layers":[{"type":"pixel","name":"Sky","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABYElEQVR4AeyTMUqDQRCFl20MARFRUFGwSREQwcYUliJeQCsFSyvPYOMtvIOdYKF4A0ELQTBgY2Nhaa18zwysy7/JT0wYkQRm387s7Ly3L/xxeX730zNicP4NLeD15bS29Lvrg2JvnJla1CHIUJDCIFxrn9MW+vVBTCy0WoHZRN4vB6xYZyis1t8Pby+3aQ2Qa9NbHp+Of4iWgN6ZC0jAUmNO5CVENQ2l87xur+dOVaTzYn65Kt/ZuAhVdYZbPR16uP/AkeKt2xWmSzpPDqSHw+4ZWrpbJcJ6RybABhqmLlBDBME+DQloN5uqjRrPjp6DCQHJcSrliWmCCstv7vdIg+W/QYhL9+WAmLLlZOsqq4wnjZ3Zbw1eKHYvcnglYDzm1psqAZurH+r2wOhBymuNVw5Q8Iq/IWBl/V0GeGD0IOW1xuv/F0x3GggKXigHvMjhlQBZ4LRMBEwc+P8ODPq4vgAAAP//flWPYwAAAAZJREFUAwAmNNrhvIMpuwAAAABJRU5ErkJggg=="},{"type":"pixel","name":"Hills","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAyklEQVR4AeyWUQrCMBBEQy7qv5f0CPYiIp5AeR8TlnWprbSUwhQe22Rmk2X6094OfjyAE3ACTsAJOAEn4AScgBM4fwKX2/VdsfRn++8EdOk0vVqFdOrcMB0DzJmihhd0adTiu3Qqfoi63jsGwAASckUDvCD9cX+2CulU/EA/sCfGJ8AAGCrQQI26VOtcpVOl0Q/x/I4BsgljRDpe0HpJxQ/yxnNHAhhAplzRIO+vWdMPsWcMoE0MFdK3qPH8rwG2uGDNGbsP8GuYDwAAAP//lalyxwAAAAZJREFUAwBiNPiheZvhYQAAAABJRU5ErkJggg=="},{"type":"pixel","name":"Mushroom","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABQElEQVR4AeyUu05CQRCG91ja2WhlsLK20oLCGC0pjIU+hDZeKHwDKyp5DDpKCBUNNDwCp+QpIB/JbpbL3oaTEMiSfGEyOzP/v3NOzona8y8byBvIG8gbOKwNtGr1OUxvG3MbciD5qEZtgOHw2bhRLxdnRqfW/1dADqgBUxARBA0wEGEIzcME0BOq1edeAwzyCZePHwr0MP2fYsJrgIHluFTqr7lkGZOsEKcBbs9NUrR4H4AeeplB7MNpwG5izWDntJCdk8RRBrYNXjdEDTkgjkVsIFYgVOc08FUOi6tRd4PZ97067/yuMHm9VttqmSE2EGqs6ty5AZ/A08O7ObZjk0wIRAZ6g7aRsGOTTAhEBpjPzYF4F8QGuDnsIk6v2ADNVZANJG/g7q1ZnF7WV3j+aRXSx5FsQCrk6jt+A66b6/wCAAD//1FsEQsAAAAGSURBVAMANkhxQSpUKdoAAAAASUVORK5CYII="}],"layerTree":[{"kind":"layer","layerIndex":0},{"kind":"layer","layerIndex":1},{"kind":"layer","layerIndex":2}]}],"portraitTilePalettes":null,"portraitActiveTileKey":"0,0","portraitTileIsolation":false,"gridLines":false,"backgroundColor":null,"thumbHidden":false}}];
+let openExample = null;
+function exampleFingerprint() { return JSON.stringify({ ...currentProjectSaveData(''), view: null, activeLayerId: null, activeLayerIndex: null }); }
+function openExampleProject(ex) {
+    if (projectOpenInFlight) return;
+    projectOpenInFlight = true;
+    openExample = null;
+    openProjectFromSaveData(JSON.parse(JSON.stringify(ex.data)), { name: ex.name }, () => {
+        projectOpenInFlight = false;
+        openExample = { frames, before: exampleFingerprint() };
+    });
+}
+function isUntouchedExample() {
+    if (!openExample || currentProjectId != null || openExample.frames !== frames) return false;
+    return exampleFingerprint() === openExample.before;
+}
+function appendExampleCards(grid) {
+    const title = document.createElement('div');
+    title.className = 'gallery-section-title';
+    title.textContent = 'Examples';
+    grid.appendChild(title);
+    EXAMPLE_PROJECTS.forEach(ex => {
+        const card = document.createElement('div');
+        card.className = 'gallery-card example-card';
+        const wrap = document.createElement('div');
+        wrap.className = 'thumb-wrap checkerboard-bg';
+        const img = document.createElement('img');
+        img.src = ex.thumb; img.alt = '';
+        wrap.appendChild(img);
+        const info = document.createElement('div');
+        info.className = 'card-info';
+        info.innerHTML = '<div class="card-name">' + escapeHtml(ex.name) + '</div><div class="card-dims">Tap to open a copy</div>';
+        card.append(wrap, info);
+        card.addEventListener('click', () => openExampleProject(ex));
         grid.appendChild(card);
     });
 }
@@ -15488,7 +15533,7 @@ function goToMainMenu() {
         if (selBox) selBox.style.display = 'none';
 
         // Save / update project in the gallery store
-        if (frames && frames.length > 0) {
+        if (frames && frames.length > 0 && !isUntouchedExample()) {
             // Re-saving an existing project now refreshes everything,
             // including its Portrait palettes (previously frozen at first save).
             const existingProj = currentProjectId ? projectStore.find(p => p.id === currentProjectId) : null;

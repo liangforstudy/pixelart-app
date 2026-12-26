@@ -97,8 +97,8 @@ GROUPS = {
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
-    'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu).',
-                ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card']),
+    'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
+                ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
            ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
     'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
@@ -284,7 +284,7 @@ async def test_colour_triangle_suggestions(pg):
 
 async def test_colour_triangle_map_dots(pg):
     await mapart_canvas(pg)
-    await pg.evaluate("() => { localStorage.removeItem('pixelAppKrtDots'); krt.dots = true; openPanel('colors'); krt.h = 0; krt.s = 1; krt.v = 1; krtRefreshUI(); }")
+    await pg.evaluate("() => { (typeof appStore === 'object' ? appStore : localStorage).removeItem('pixelAppKrtDots'); krt.dots = true; openPanel('colors'); krt.h = 0; krt.s = 1; krt.v = 1; krtRefreshUI(); }")
     vis = await pg.evaluate("() => krtVisibleMapPoints().map(p => [p.s, krtHueGap(p.h, 0)])")
     greys = await pg.evaluate("() => krtMapPoints().filter(p => p.s <= KRT_GREY_SAT).length")
     check('map dots: near-hue colours and every grey are shown, nothing else', len(vis) > greys and all(s <= 0.08 or g <= 8 for s, g in vis), [len(vis), greys])
@@ -293,13 +293,13 @@ async def test_colour_triangle_map_dots(pg):
     await pg.locator('#krtDotsBtn').click(); await pg.wait_for_timeout(80)
     off = await pg.evaluate("() => krt.canvas.toDataURL()")
     check('map dots: DOTS toggle removes them from the wheel', on != off and await pg.locator('#krtDotsBtn').text_content() == 'DOTS: OFF')
-    check('map dots: the toggle is remembered', await pg.evaluate("() => localStorage.getItem('pixelAppKrtDots') === '0'"))
+    check('map dots: the toggle is remembered', await pg.evaluate("() => (typeof appStore === 'object' ? appStore : localStorage).getItem('pixelAppKrtDots') === '0'"))
     await pg.locator('#krtDotsBtn').click(); await pg.wait_for_timeout(80)
     check('map dots: toggling back restores them', await pg.evaluate("() => krt.canvas.toDataURL()") == on)
     await pg.evaluate("() => { krt.h = 0; krt.s = 0.9; krt.v = 0.8; krtEmit(); }")
     lone = await pg.evaluate("() => { const s = mapartSnapColor(krtRawHex()); return [s, krtRawHex(), krtMapPoints().some(p => p.hex === s)]; }")
     check('map dots: the snapped colour is one of the dots', lone[2], lone)
-    await pg.evaluate("() => { localStorage.removeItem('pixelAppKrtDots'); }")
+    await pg.evaluate("() => { (typeof appStore === 'object' ? appStore : localStorage).removeItem('pixelAppKrtDots'); }")
 
 async def test_zoom_indicator(pg):
     txt = lambda: pg.evaluate("() => document.getElementById('zoomIndicator').textContent")
@@ -930,7 +930,7 @@ async def test_cloud_sync_two_devices(pg):
     check('cloud: after connecting, that project is saved to the cloud', gh.remote_projects() == [str(pid)], gh.remote_projects())
     check('cloud: files live under pixel-app/', all(p.startswith('pixel-app/') for p in gh.tree_of_head()), list(gh.tree_of_head()))
     check('cloud: card shows a cloud badge', await pg.locator('.gallery-card[data-id="%s"] .card-cloud' % pid).count() == 1)
-    check('cloud: token is stored only in this browser (localStorage)', await pg.evaluate("() => localStorage.getItem('pixelAppCloudToken') === 'good-token' && cloud.repo === 'tester/saves'"))
+    check('cloud: token is stored only in this browser (localStorage)', await pg.evaluate("() => (typeof appStore === 'object' ? appStore : localStorage).getItem('pixelAppCloudToken') === 'good-token' && cloud.repo === 'tester/saves'"))
     await pg.evaluate("() => closeCloudSheet()")
     await pg.evaluate("() => { const n = projectStore.length; saveCurrentStateToStore(null, 'Local only'); }"); await pg.wait_for_timeout(200)
     await cloud_sync(pg)
@@ -1031,7 +1031,7 @@ async def test_cloud_sync_two_devices(pg):
         await off.click(); await p2.wait_for_timeout(100)
         check('cloud: disconnect needs a second tap', await p2.evaluate("() => cloudConnected()"))
         await off.click(); await p2.wait_for_timeout(100)
-        check('cloud: disconnect forgets the token but keeps projects', await p2.evaluate("() => !cloudConnected() && !localStorage.getItem('pixelAppCloudToken') && projectStore.length === " + str(before) + ""))
+        check('cloud: disconnect forgets the token but keeps projects', await p2.evaluate("() => !cloudConnected() && !(typeof appStore === 'object' ? appStore : localStorage).getItem('pixelAppCloudToken') && projectStore.length === " + str(before) + ""))
         check('cloud: device 2 had no page errors', not errs2, errs2[:3])
     finally:
         await ctx2.close()
@@ -1118,7 +1118,7 @@ async def test_layers_drawer_modes(pg):
     act = pg.locator('#layersList .layer-row.active-layer')
     await act.click(); await pg.wait_for_timeout(300)
     check('layers drawer: tapping the selected thumbnail widens it', not await pg.evaluate("() => isLayersStrip()"))
-    check('layers drawer: mode is remembered', await pg.evaluate("() => JSON.parse(localStorage.getItem(LAYERS_DRAWER_PREFS_KEY)).mode === 'full'"))
+    check('layers drawer: mode is remembered', await pg.evaluate("() => JSON.parse((typeof appStore === 'object' ? appStore : localStorage).getItem(LAYERS_DRAWER_PREFS_KEY)).mode === 'full'"))
 
 async def test_layers_drawer_hides_while_drawing(pg):
     await open_layers_full(pg, 0)
@@ -1585,6 +1585,43 @@ async def test_resize_prefs(pg):
     check('prefs: "both items" shows the second File button', await pg.locator('#fileResizeNumbersBtn').is_visible())
     check('prefs: "both items" shows the second long-press item', await pg.evaluate("() => document.getElementById('ctx-resize-numbers').style.display !== 'none'"))
     await pg.evaluate("() => { resizePrefs.both = false; saveResizePrefs(); }")
+
+async def test_gallery_example_project(pg):
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(600)
+    n = await pg.evaluate("() => projectStore.length")
+    await pg.locator('.example-card').first.click(); await pg.wait_for_timeout(900)
+    check('example: opens with its three layers', await pg.evaluate("() => gridW === 32 && layers.map(l => l.name).join() === 'Sky,Hills,Mushroom' && layers[2].pixelData[14][11] === '#E0364C'"))
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(600)
+    check('example: looking without drawing saves nothing', await pg.evaluate("() => projectStore.length") == n)
+    await pg.locator('.example-card').first.click(); await pg.wait_for_timeout(900)
+    await pg.evaluate(DRAW, [[[0, 0]], '#ABCDEF'])
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(600)
+    check('example: drawing on it saves a project of its own', await pg.evaluate("() => projectStore.length") == n + 1)
+    await pg.locator('.example-card').first.click(); await pg.wait_for_timeout(900)
+    check('example: the example itself never changes', await pg.evaluate("() => layers[2].pixelData[0][0] !== '#ABCDEF' && currentProjectId === null"))
+
+async def test_beta_own_storage(pg):
+    if APP_FILE != 'pixel_beta.html': return
+    ctx = await pg.context.browser.new_context()
+    try:
+        p = await ctx.new_page()
+        count = "() => new Promise(r => { const q = indexedDB.open('pixelAppProjects'); q.onsuccess = () => { const a = q.result.transaction('meta').objectStore('meta').getAll(); a.onsuccess = () => { q.result.close(); r(a.result.map(m => m.name).sort()); }; }; })"
+        await p.goto(BASE_URL + 'Pixel_Art_App.html'); await p.wait_for_timeout(1200)
+        await p.evaluate("""() => new Promise(r => openProjectFromSaveData(JSON.parse(JSON.stringify(EXAMPLE_PROJECTS[0].data)), {}, () => {
+            saveCurrentStateToStore(null, 'One'); saveCurrentStateToStore(null, 'Two');
+            localStorage.setItem('pixelAppKrtDots', '0'); localStorage.setItem('pixelAppCloudToken', 'main-token'); setTimeout(r, 500); }))""")
+        await p.goto(BASE_URL + APP_FILE); await p.wait_for_timeout(2000)
+        check('own storage: main projects are copied on the first launch', await p.evaluate("() => projectStore.map(p => p.name).sort().join()") == 'One,Two')
+        check('own storage: a copied project opens', await p.evaluate("() => new Promise(r => openProjectFromStore(projectStore[0].id, () => r(layers.length === 3 && layers[2].pixelData[14][11] === '#E0364C')))"))
+        check('own storage: settings are copied, cloud sign-in is not', await p.evaluate("() => appStore.getItem('pixelAppKrtDots') === '0' && !cloud.token"))
+        await p.evaluate("() => { projectStore.slice().forEach(q => deleteProjectRecord(q.id)); projectStore = []; saveCurrentStateToStore(null, 'Beta only'); }"); await p.wait_for_timeout(500)
+        check('own storage: deleting and saving in the beta leaves the main app alone', await p.evaluate(count) == ['One', 'Two'])
+        await p.reload(); await p.wait_for_timeout(2000)
+        check('own storage: the copy happens only once', await p.evaluate("() => projectStore.map(p => p.name).join()") == 'Beta only')
+        await p.goto(BASE_URL + 'Pixel_Art_App.html'); await p.wait_for_timeout(1500)
+        check('own storage: the main app still has its own gallery and sign-in', await p.evaluate("() => projectStore.length === 2 && cloud.token === 'main-token'"))
+    finally:
+        await ctx.close()
 
 async def test_resize_from_gallery(pg):
     await pg.evaluate(DRAW, [[[0, 0]], '#ABCDEF'])
@@ -2157,7 +2194,7 @@ async def test_eyedrop_reopen_and_toast(pg):
     await pg.evaluate("() => closePanel()"); await pg.wait_for_timeout(450)
     await tap(pg, 3, 3); await pg.wait_for_timeout(450)
     check('eyedrop reopen: ticked reopens the Colours panel after picking', await pg.evaluate("() => openPanelName === 'colors'"))
-    check('eyedrop reopen: both choices saved', await pg.evaluate("() => { const v = JSON.parse(localStorage.getItem('pixelart.eyedropReopen')); return v.tools === true && v.colours === true; }"))
+    check('eyedrop reopen: both choices saved', await pg.evaluate("() => { const v = JSON.parse((typeof appStore === 'object' ? appStore : localStorage).getItem('pixelart.eyedropReopen')); return v.tools === true && v.colours === true; }"))
     await pg.evaluate("() => { setEyedropReopen('tools', false); setEyedropReopen('colours', false); closePanel(); }")
 
 async def test_eyedrop_faded_reference(pg):
@@ -2261,7 +2298,7 @@ async def test_eyedrop_sample_size(pg):
     check('eyedrop: transparent pixels in the square do not darken it', await pg.evaluate("() => selectedColor") == '#00FF00', await pg.evaluate("() => selectedColor"))
     await pg.evaluate("() => handleToolBtn('eyedrop')"); await tap(pg, 28, 28)
     check('eyedrop: an empty square picks transparent', await pg.evaluate("() => selectedColor") is None)
-    check('eyedrop: sample size remembered', await pg.evaluate("() => localStorage.getItem(EYEDROP_PREFS_KEY) === '3'"))
+    check('eyedrop: sample size remembered', await pg.evaluate("() => (typeof appStore === 'object' ? appStore : localStorage).getItem(EYEDROP_PREFS_KEY) === '3'"))
     await pg.evaluate("() => { handleToolBtn('eyedrop'); setEyedropSampleSize(1); }"); await tap(pg, 5, 5)
     check('eyedrop: POINT picks the single pixel', await pg.evaluate("() => selectedColor") == '#0000FF')
 
@@ -2269,7 +2306,7 @@ LAYER_GRID = "() => { const l = activeLayer(); const out = {}; for (let x = 0; x
 
 async def test_transform_basics(pg):
     await new_canvas(pg)
-    await pg.evaluate("() => { localStorage.removeItem(XF_PREFS_KEY); xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
+    await pg.evaluate("() => { (typeof appStore === 'object' ? appStore : localStorage).removeItem(XF_PREFS_KEY); xfPrefs = { moveStep: 1, sizeStep: 1, rotStep: 15, interp: 'nearest', lock: true }; }")
     # 3 x 2 pattern at (4,4): row0 A B C, row1 D E F
     cols = {(4,4):'#AA0000',(5,4):'#00AA00',(6,4):'#0000AA',(4,5):'#AAAA00',(5,5):'#00AAAA',(6,5):'#AA00AA'}
     for (x, y), c in cols.items(): await pg.evaluate(DRAW, [[[x, y]], c])
@@ -2323,7 +2360,7 @@ async def test_transform_basics(pg):
     await pg.evaluate("() => { xfOpen(); XF.st.cx -= 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: content pushed off the canvas is cut off on Done', g == {'0,4':'#00AA00','0,5':'#00AAAA','1,4':'#0000AA','1,5':'#AA00AA'}, g)
-    check('xf: step prefs remembered', await pg.evaluate("() => JSON.parse(localStorage.getItem(XF_PREFS_KEY)).moveStep === 10"))
+    check('xf: step prefs remembered', await pg.evaluate("() => JSON.parse((typeof appStore === 'object' ? appStore : localStorage).getItem(XF_PREFS_KEY)).moveStep === 10"))
 
 async def test_transform_selection_and_kinds(pg):
     await new_canvas(pg)
@@ -2621,12 +2658,12 @@ async def test_mem_probe(pg):
     await pg.locator('#memProbeHold').fill('64')
     await pg.locator('#memProbeStartBtn').click()
     await pg.wait_for_function("() => /Holding 64 MB/.test(document.getElementById('memProbeOut').textContent)", timeout=5000)
-    st = await pg.evaluate("() => JSON.parse(localStorage.getItem('pixelAppMemProbe')).state")
+    st = await pg.evaluate("() => JSON.parse((typeof appStore === 'object' ? appStore : localStorage).getItem('pixelAppMemProbe')).state")
     check('probe: grows to the hold size, says to switch apps, and records it is holding', st == 'holding', st)
     await pg.locator('#memProbeStopBtn').click()
     out = await pg.evaluate("() => document.getElementById('memProbeOut').textContent")
     check('probe: Stop frees the memory and records that it survived', 'Freed 64 MB' in out and 'Stopped by you' in out, out)
-    await pg.evaluate("() => localStorage.setItem('pixelAppMemProbe', JSON.stringify({ state: 'running', mb: 1408, other: 40, t: Date.now() }))")
+    await pg.evaluate("() => (typeof appStore === 'object' ? appStore : localStorage).setItem('pixelAppMemProbe', JSON.stringify({ state: 'running', mb: 1408, other: 40, t: Date.now() }))")
     await pg.evaluate("() => { window.removeEventListener('pagehide', () => {}); }")
     await pg.reload(); await pg.wait_for_timeout(900)
     await pg.evaluate("() => toggleDrawer('debug')")

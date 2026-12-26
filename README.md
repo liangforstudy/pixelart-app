@@ -39,14 +39,14 @@
 | | Biggest canvas | Your projects |
 |---|---|---|
 | **[Pixel Art App](https://liangforstudy.github.io/pixelart-app/Pixel_Art_App.html)** | 2000 px a side | The main gallery |
-| **[Engine beta](https://liangforstudy.github.io/pixelart-app/pixel_beta.html)** | 11000 px a side | The **same** gallery as the main app |
+| **[Engine beta](https://liangforstudy.github.io/pixelart-app/pixel_beta.html)** | 11000 px a side | Its own. The first launch copies in your main app projects |
 | **[Tiled engine test](https://liangforstudy.github.io/pixelart-app/beta/Pixel_Art_App.html)** | Built for 11000 px a side | Its own, kept apart |
 
-**Careful with big canvases:** a project bigger than 4096 × 4096 made in the engine beta opens blank in the main app. Keep opening it in the beta.
+**The engine beta keeps to itself:** what you draw or delete there doesn't touch the main app, unless you sync both to the same GitHub repo. To move a project across later, long-press it and choose **Save File**, then open that file in the other app. Anything bigger than 4096 × 4096 only opens in the beta.
 
 ## Get started
 
-**[Open the app](https://liangforstudy.github.io/pixelart-app/Pixel_Art_App.html)** and tap **New Canvas**. Nothing to install and no account.
+**[Open the app](https://liangforstudy.github.io/pixelart-app/Pixel_Art_App.html)** and tap **New Canvas**. Or tap the **Mushroom** under **Examples** to try things on a finished drawing. Nothing to install and no account.
 
 Your work is kept in that one browser, and Safari can clear it after 7 days without a visit. Long-press a project and choose **Save File** now and then to keep a copy.
 
