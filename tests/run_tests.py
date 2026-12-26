@@ -97,8 +97,8 @@ GROUPS = {
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
-    'gallery': ('Hub/gallery and saving: version label (BUILD_LABEL), projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
-                ['test_version_label', 'test_gallery_columns', 'test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
+    'gallery': ('Hub/gallery and saving: version label (BUILD_LABEL), pinch to zoom (GZ, galleryZoom*, galleryApplyZoom, setupGalleryZoom), projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
+                ['test_version_label', 'test_gallery_columns', 'test_gallery_pinch_zoom', 'test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
            ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
     'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
@@ -2047,6 +2047,59 @@ async def test_gallery_columns(pg):
         await pg.set_viewport_size({'width': w, 'height': h}); await pg.wait_for_timeout(120)
         got[w] = await pg.evaluate("() => { const g = document.getElementById('gallery-grid'), c = g.querySelector('.gallery-card').getBoundingClientRect(); return [getComputedStyle(g).gridTemplateColumns.split(' ').length, Math.round(c.width), g.scrollWidth <= g.clientWidth]; }")
     check('gallery: two in a row on phones, three on an iPad mini, more on wider screens', got[320][0] == 2 and got[393][0] == 2 and got[744][0] == 3 and got[1133][0] >= 4 and got[1440][0] >= 5 and all(v[2] for v in got.values()), got)
+
+async def test_gallery_pinch_zoom(pg):
+    await pg.set_viewport_size({'width': 393, 'height': 760})
+    await pg.evaluate("""() => { goToMainMenu(); const p = projectStore[0]; for (let i = 0; i < 24; i++) projectStore.push({...p, id: 'gz' + i, name: 'Card ' + i, thumbHidden: i === 5}); renderGallery(); document.getElementById('gallery-grid').scrollTop = 500; }""")
+    await pg.wait_for_timeout(900)
+    COLS = "() => getComputedStyle(document.getElementById('gallery-grid')).gridTemplateColumns.split(' ').length"
+    CALM = "() => { const g = document.getElementById('gallery-grid'); return !GZ.on && !g.classList.contains('gz-live') && [...g.children].every(c => !c.style.transformOrigin && getComputedStyle(c).transform === 'none'); }"
+    t = await touch_session(pg)
+    x, y = 110, 480
+    under = "([x, y]) => { const c = document.elementFromPoint(x, y).closest('.gallery-card'); return c && c.dataset.id; }"
+    async def pinch(d0, d1, steps=8, extra=False, lift=True):
+        await t('touchStart', [(x, y - d0)]); await pg.wait_for_timeout(20)
+        await t('touchStart', [(x, y - d0), (x, y + d0)]); await pg.wait_for_timeout(20)
+        for i in range(1, steps + 1):
+            d = d0 + (d1 - d0) * i / steps
+            await t('touchMove', [(x, y - d), (x, y + d)] + ([(330, 700)] if extra else [])); await pg.wait_for_timeout(25)
+        if lift: await t('touchEnd', []); await pg.wait_for_timeout(700)
+    check('gallery pinch: starts at two in a row', await pg.evaluate(COLS) == 2)
+    who = await pg.evaluate(under, [x, y])
+    await t('touchStart', [(x, y - 100)]); await t('touchStart', [(x, y - 100), (x, y + 100)])
+    await t('touchMove', [(x, y - 92), (x, y + 92)]); await pg.wait_for_timeout(60)
+    live = await pg.evaluate("() => [GZ.on, Number(getComputedStyle(document.getElementById('gallery-grid')).getPropertyValue('--gz'))]")
+    check('gallery pinch: cards follow the fingers before the row count changes', live[0] and abs(live[1] - 0.92) < 0.02 and await pg.evaluate(COLS) == 2, live)
+    await t('touchEnd', []); await pg.wait_for_timeout(500)
+    check('gallery pinch: a small pinch springs back', await pg.evaluate(COLS) == 2 and await pg.evaluate(CALM))
+    await pinch(120, 78, lift=False)
+    during = await pg.evaluate("([x, y, id]) => { const b = document.querySelector('.gallery-card[data-id=\"' + id + '\"]').getBoundingClientRect(); return [b.top, b.bottom, y]; }", [x, y, who])
+    check('gallery pinch: the card you pinched stays at your fingers', during[0] - 2 <= y <= during[1] + 2, during)
+    await t('touchEnd', []); await pg.wait_for_timeout(700)
+    c3 = await pg.evaluate(COLS)
+    check('gallery pinch: pinching in shows three in a row and settles cleanly', c3 == 3 and await pg.evaluate(CALM), c3)
+    check('gallery pinch: does not open a project or a menu', await pg.evaluate("() => isGalleryVisible() && !document.getElementById('gallery-ctx-menu').classList.contains('open') && !document.getElementById('new-canvas-modal').classList.contains('open')"))
+    await pinch(150, 40, extra=True)
+    c5 = await pg.evaluate(COLS)
+    r = await pg.evaluate("() => { const g = document.getElementById('gallery-grid'), h = document.querySelector('.thumb-hidden-card'); return { size: g.dataset.size, wide: g.scrollWidth <= g.clientWidth, name: !!h.querySelector('.card-name').offsetHeight, a: document.querySelector('.new-canvas-card').offsetHeight, b: document.querySelector('.gallery-card[data-id=gz0]').offsetHeight }; }")
+    check('gallery pinch: zooms out to small thumbnails, a third finger is ignored', c5 >= 5 and r['size'] == 'xs' and r['wide'] and abs(r['a'] - r['b']) <= 1, (c5, r))
+    check('gallery pinch: hidden-thumbnail cards keep their name when small', r['name'], r)
+    await pg.evaluate("() => renderGallery()")
+    check('gallery pinch: size is kept when the gallery redraws', await pg.evaluate(COLS) == c5)
+    await pinch(20, 200); await pinch(20, 200)
+    c1 = await pg.evaluate(COLS)
+    check('gallery pinch: spreading goes up to one big card', c1 == 1 and await pg.evaluate(CALM), c1)
+    await pinch(200, 90)
+    saved = await pg.evaluate(COLS)
+    await pg.reload(); await pg.wait_for_timeout(1300)
+    check('gallery pinch: size is remembered after a reload', saved == await pg.evaluate(COLS) and saved != 1, saved)
+    await pg.mouse.move(150, 400); await pg.keyboard.down('Control')
+    for _ in range(3): await pg.mouse.wheel(0, 30); await pg.wait_for_timeout(30)
+    await pg.keyboard.up('Control'); await pg.wait_for_timeout(700)
+    w = await pg.evaluate(COLS)
+    check('gallery pinch: Ctrl + wheel and trackpad pinch work on a PC', w > saved and await pg.evaluate(CALM), (saved, w))
+    await pg.locator('.new-canvas-card').click(); await pg.wait_for_timeout(300)
+    check('gallery pinch: tapping still works afterwards', await pg.locator('#newCanvasCreateBtn').is_visible())
 
 async def test_version_label(pg):
     await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(700)

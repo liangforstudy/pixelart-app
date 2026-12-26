@@ -397,6 +397,20 @@
             font-size: 10px; color: #555; margin-top: 2px;
         }
 
+        #gallery-grid { touch-action: pan-y; }
+        #gallery-grid.gz-live > * { transform: scale(var(--gz, 1)); transition: none; will-change: transform; }
+        @media (pointer: coarse) { #gallery-grid.gz-live { overflow-y: hidden; } }
+        #gallery-grid[data-size="s"], #gallery-grid[data-size="xs"] { gap: 6px; }
+        #gallery-grid[data-size="s"] .card-dims, #gallery-grid[data-size="xs"] .card-dims,
+        #gallery-grid[data-size="s"] .new-canvas-card-hint, #gallery-grid[data-size="xs"] .new-canvas-card-hint { display: none; }
+        #gallery-grid[data-size="s"] .card-info { padding: 5px 7px 6px; }
+        #gallery-grid[data-size="s"] .card-name { font-size: 11px; }
+        #gallery-grid[data-size="xs"] .gallery-card { border-radius: 8px; }
+        #gallery-grid[data-size="xs"] .gallery-card:not(.thumb-hidden-card) .card-info { display: none; }
+        #gallery-grid[data-size="xs"] .thumb-hidden-card .card-info { padding: 5px 6px; }
+        #gallery-grid[data-size="s"] .new-canvas-card .new-canvas-card-label { font-size: 10px; letter-spacing: 0; text-align: center; }
+        #gallery-grid[data-size="xs"] .new-canvas-card .new-canvas-card-label { display: none; }
+        #gallery-grid[data-size="xs"] .new-canvas-card .new-canvas-card-icon { margin-bottom: 0; }
         .gallery-section-title {
             grid-column: 1 / -1; margin: 10px 4px 0;
             font-size: 13px; font-weight: 700; color: #8a8a8a;
@@ -1851,7 +1865,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_28';
+const BUILD_VERSION = 'V2_8_29';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -13633,6 +13647,153 @@ let currentProjectName = 'Untitled';
 
 // ── Gallery render ───────────────────────────────────────────
 function cardInCloud(id) { try { return cloudIsLinked(id) ? (cloudState.ask[id] === 'later' ? 'later' : 'yes') : ''; } catch (_) { return ''; } }
+const GALLERY_ZOOM_KEY = 'pixelArtGalleryCardWidth';
+const GZ = { on: false, cols: 0, r: 1, want: 0, w0: 0, fx: 0, fy: 0, idx: 0, frac: 0, raf: null, ids: null, hold: false, quietUntil: 0, wheelTimer: null, wheelK: 1 };
+let galleryCardWidthPref = null;
+try { const v = Number(localStorage.getItem(GALLERY_ZOOM_KEY)); if (v >= 40 && v <= 4000) galleryCardWidthPref = v; } catch (_) {}
+function galleryInnerWidth(grid) { const cs = getComputedStyle(grid); return Math.max(1, grid.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)); }
+function galleryColWidth(inner, cols) {
+    const w = (inner - 12 * (cols - 1)) / cols;
+    return w < 120 ? (inner - 6 * (cols - 1)) / cols : w;
+}
+function galleryMaxCols(inner) { return Math.max(2, Math.min(12, Math.floor((inner + 6) / 66))); }
+function galleryNearestCols(inner, width) {
+    let best = 1, d = Infinity;
+    for (let c = 1; c <= galleryMaxCols(inner); c++) { const e = Math.abs(Math.log(width / galleryColWidth(inner, c))); if (e < d) { d = e; best = c; } }
+    return best;
+}
+function gallerySetCols(grid, inner, cols) {
+    const plain = (inner - 12 * (cols - 1)) / cols, w = galleryColWidth(inner, cols);
+    grid.dataset.size = plain >= 120 ? 'm' : w >= 84 ? 's' : 'xs';
+    grid.style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+    GZ.cols = cols;
+}
+function galleryApplyZoom() {
+    const grid = document.getElementById('gallery-grid');
+    if (!grid || !grid.clientWidth) return;
+    if (GZ.on) { galleryZoomAim(grid); return; }
+    if (galleryCardWidthPref == null) { grid.style.gridTemplateColumns = ''; grid.dataset.size = 'm'; return; }
+    const inner = galleryInnerWidth(grid);
+    gallerySetCols(grid, inner, galleryNearestCols(inner, galleryCardWidthPref));
+}
+function galleryZoomAim(grid) {
+    const kids = [...grid.children];
+    grid.style.setProperty('--gz', '1');
+    kids.forEach(k => k.getAnimations().forEach(a => { if (a.id === 'gz') a.cancel(); }));
+    const a = kids[Math.min(GZ.idx, kids.length - 1)];
+    if (a) { const b = a.getBoundingClientRect(); grid.scrollTop += b.top + b.height * GZ.frac - GZ.fy; }
+    const rects = kids.map(k => k.getBoundingClientRect());
+    kids.forEach((k, i) => { k.style.transformOrigin = (GZ.fx - rects[i].left) + 'px ' + (GZ.fy - rects[i].top) + 'px'; });
+    grid.style.setProperty('--gz', String(GZ.r));
+}
+function galleryZoomBegin(x, y) {
+    const grid = document.getElementById('gallery-grid');
+    if (!grid || !grid.children.length) return false;
+    if (GZ.on) galleryZoomFinish();
+    const inner = galleryInnerWidth(grid), cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    let best = Infinity;
+    [...grid.children].forEach((k, i) => {
+        if (!k.classList.contains('gallery-card')) return;
+        const b = k.getBoundingClientRect(), d = Math.hypot(Math.max(b.left - x, 0, x - b.right), Math.max(b.top - y, 0, y - b.bottom));
+        if (d < best) { best = d; GZ.idx = i; GZ.frac = Math.max(0, Math.min(1, (y - b.top) / Math.max(1, b.height))); }
+    });
+    Object.assign(GZ, { on: true, fx: x, fy: y, r: 1, cols, w0: galleryColWidth(inner, cols) });
+    grid.classList.add('gz-live');
+    galleryZoomAim(grid);
+    return true;
+}
+function galleryZoomTo(k) {
+    if (!GZ.on) return;
+    const grid = document.getElementById('gallery-grid'), inner = galleryInnerWidth(grid);
+    const lo = galleryColWidth(inner, galleryMaxCols(inner)), hi = galleryColWidth(inner, 1);
+    let w = GZ.w0 * k;
+    if (w < lo) w = lo * Math.pow(w / lo, 0.3); else if (w > hi) w = hi * Math.pow(w / hi, 0.3);
+    const off = c => Math.abs(Math.log(w / galleryColWidth(inner, c))), next = galleryNearestCols(inner, w);
+    if (next !== GZ.cols && off(next) + 0.06 < off(GZ.cols)) {
+        const kids = [...grid.children], before = kids.map(e => e.getBoundingClientRect());
+        gallerySetCols(grid, inner, next);
+        GZ.r = w / galleryColWidth(inner, next);
+        galleryZoomAim(grid);
+        if (!uiReducedMotion() && Element.prototype.animate) {
+            const v = grid.getBoundingClientRect(), seen = b => b.bottom > v.top - 80 && b.top < v.bottom + 80;
+            const after = kids.map(e => e.getBoundingClientRect());
+            kids.forEach((e, i) => {
+                if (!seen(after[i])) return;
+                const o = { duration: 280, easing: 'cubic-bezier(.32,.72,0,1)' };
+                const a = seen(before[i]) ? e.animate([{ translate: (before[i].left - after[i].left) + 'px ' + (before[i].top - after[i].top) + 'px' }, { translate: '0px 0px' }], o) : e.animate([{ opacity: 0 }, { opacity: 1 }], o);
+                a.id = 'gz';
+            });
+        }
+        return;
+    }
+    GZ.r = w / galleryColWidth(inner, GZ.cols);
+    grid.style.setProperty('--gz', String(GZ.r));
+}
+function galleryZoomFinish() {
+    if (GZ.raf) { cancelAnimationFrame(GZ.raf); GZ.raf = null; }
+    const grid = document.getElementById('gallery-grid');
+    GZ.on = false; GZ.r = 1;
+    grid.classList.remove('gz-live'); grid.style.removeProperty('--gz');
+    [...grid.children].forEach(k => { k.style.transformOrigin = ''; });
+}
+function galleryZoomEnd() {
+    if (!GZ.on) return;
+    GZ.quietUntil = performance.now() + 400;
+    const grid = document.getElementById('gallery-grid');
+    galleryCardWidthPref = Math.round(galleryColWidth(galleryInnerWidth(grid), GZ.cols));
+    try { localStorage.setItem(GALLERY_ZOOM_KEY, String(galleryCardWidthPref)); } catch (_) {}
+    gallerySetCols(grid, galleryInnerWidth(grid), GZ.cols);
+    if (uiReducedMotion() || Math.abs(GZ.r - 1) < 0.002) { galleryZoomFinish(); return; }
+    const r0 = GZ.r, t0 = performance.now();
+    const step = now => {
+        const t = Math.max(0, Math.min(1, (now - t0) / 260));
+        GZ.r = r0 + (1 - r0) * (1 - Math.pow(1 - t, 3));
+        grid.style.setProperty('--gz', String(GZ.r));
+        if (t < 1) GZ.raf = requestAnimationFrame(step); else galleryZoomFinish();
+    };
+    GZ.raf = requestAnimationFrame(step);
+}
+function setupGalleryZoom() {
+    const grid = document.getElementById('gallery-grid');
+    const pair = e => GZ.ids && GZ.ids.map(id => [...e.touches].find(t => t.identifier === id));
+    const dist = (a, b) => Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY));
+    grid.addEventListener('touchstart', e => {
+        if (e.touches.length < 2) { GZ.hold = false; return; }
+        e.stopPropagation(); if (e.cancelable) e.preventDefault();
+        if (GZ.ids || GZ.hold) return;
+        const [a, b] = e.touches;
+        [a, b].forEach(t => { const c = t.target.closest && t.target.closest('.gallery-card'); if (c) c.dispatchEvent(new Event('touchcancel')); });
+        if (!galleryZoomBegin((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)) return;
+        GZ.ids = [a.identifier, b.identifier]; GZ.hold = true; GZ.d0 = dist(a, b);
+    }, { capture: true, passive: false });
+    grid.addEventListener('touchmove', e => {
+        if (GZ.hold && e.cancelable) e.preventDefault();
+        const p = pair(e); if (p && p[0] && p[1]) galleryZoomTo(dist(p[0], p[1]) / GZ.d0);
+    }, { passive: false });
+    const lift = e => {
+        const p = pair(e);
+        if (p && !(p[0] && p[1])) { GZ.ids = null; galleryZoomEnd(); }
+        if (!e.touches || !e.touches.length) { if (GZ.hold) GZ.quietUntil = performance.now() + 400; GZ.hold = false; }
+    };
+    grid.addEventListener('touchend', lift);
+    grid.addEventListener('touchcancel', e => { if (e.touches) lift(e); });
+    grid.addEventListener('click', e => { if (performance.now() < GZ.quietUntil || GZ.hold) { e.preventDefault(); e.stopPropagation(); } }, true);
+    grid.addEventListener('wheel', e => {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+        if (!GZ.wheelTimer) { if (!galleryZoomBegin(e.clientX, e.clientY)) return; GZ.wheelK = 1; }
+        clearTimeout(GZ.wheelTimer);
+        GZ.wheelK *= Math.exp(-Math.max(-40, Math.min(40, e.deltaY)) * 0.01);
+        galleryZoomTo(GZ.wheelK);
+        GZ.wheelTimer = setTimeout(() => { GZ.wheelTimer = null; galleryZoomEnd(); }, 180);
+    }, { passive: false });
+    const mac = !(navigator.maxTouchPoints > 0);
+    grid.addEventListener('gesturestart', e => { e.preventDefault(); if (mac) galleryZoomBegin(e.clientX, e.clientY); });
+    grid.addEventListener('gesturechange', e => { e.preventDefault(); if (mac) galleryZoomTo(e.scale); });
+    grid.addEventListener('gestureend', e => { e.preventDefault(); if (mac) galleryZoomEnd(); });
+    window.addEventListener('resize', galleryApplyZoom);
+}
+setupGalleryZoom();
 function renderGallery() {
     renderStorageStatus();
     const grid = document.getElementById('gallery-grid');
@@ -13716,6 +13877,7 @@ function renderGallery() {
         grid.appendChild(card);
     });
     appendExampleCards(grid);
+    galleryApplyZoom();
 }
 
 const EXAMPLE_PROJECTS = [{"name":"Mushroom","thumb":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAACoUlEQVR4AcSSP2tUQRTFh7EwRERCxCgKKQwxIEKaRLBQ1CCCVkYsFMTKxrUQsRDBRgQ/gDaCHyGdYmFMrBVxFYRAArJgk2IRBVMFkve7yX3cNztv3suyYcOeuf/OnHt2sv7owUsb/YR3ff7r2sDvX09rW//64WYp1x/Ye1iGRESJNKriyYnX0FyKx2IwMjbm0AYhX15Am3VE2ar8VFx4ewGqY7kk28fPpbsF02Jge9aXIAaODAzL8rKIawhl87Cv3547MVg9H16O1TOTcy7WR1z7VvTW9e+MBKsrKxLtYfXkBeyw2xzRsrsxE8rtmQEV1GhfgR4mALmFGJgYHJReVbyy/tmBN8PLzoIeCO8/u73s1AiRmpeyPG8LXGg935yldNTH/32SxQ+uTrprI0PS5xj9+NIBekB5zLinkcW21j5RXoAkROPMe2khymIgjcSBCcCdBK0w8tNDWx5iEaHU4tbFhgMFxaywJmK6GcVpX7ZrEUaIrS8t5148EkhOsyZCvVgtBmJ67dZC4f8d44Q9fg+APq+ABnkKYmBq9L9wwijN7OCZQZbmH12UNxJJqGtrbws0tCZPITQElx4gV6heWZQXUHI/YqmBy2dPu7UT4x1YfXjOHZp7XEDzRiePu2hUfSkxcOxUW3h1o5AjR937ludtgWZVDWfm/D2CQPOqe2VzeQFR2sExv/gqZ2t+f2qfs8gJFYnfPz0glLpRyNnBNwdZKp9m86+zCM2U6fs7G3vEOSplpLAPl28OyGMIzbAn1KH2SoQAYmL0mAHyGNrf/jgLy0ntyH8DIYllFjq3wqk8ZkY1rK5XooopKYw67yamduQvEJLCRTqffbfoxp88L6DxYymkR2vVsMPcgDaVFEad9yJa7Q4DvViwE41dN1BlZhMAAP//LkYyfwAAAAZJREFUAwCoj8SwsCOn/wAAAABJRU5ErkJggg==","data":{"version":7,"name":"Mushroom","gridW":32,"gridH":32,"profile":"pixelArt","activeFrameIndex":0,"activeLayerIndex":2,"activeLayerId":9,"frames":[{"name":"Frame 1","layers":[{"type":"pixel","name":"Sky","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABYElEQVR4AeyTMUqDQRCFl20MARFRUFGwSREQwcYUliJeQCsFSyvPYOMtvIOdYKF4A0ELQTBgY2Nhaa18zwysy7/JT0wYkQRm387s7Ly3L/xxeX730zNicP4NLeD15bS29Lvrg2JvnJla1CHIUJDCIFxrn9MW+vVBTCy0WoHZRN4vB6xYZyis1t8Pby+3aQ2Qa9NbHp+Of4iWgN6ZC0jAUmNO5CVENQ2l87xur+dOVaTzYn65Kt/ZuAhVdYZbPR16uP/AkeKt2xWmSzpPDqSHw+4ZWrpbJcJ6RybABhqmLlBDBME+DQloN5uqjRrPjp6DCQHJcSrliWmCCstv7vdIg+W/QYhL9+WAmLLlZOsqq4wnjZ3Zbw1eKHYvcnglYDzm1psqAZurH+r2wOhBymuNVw5Q8Iq/IWBl/V0GeGD0IOW1xuv/F0x3GggKXigHvMjhlQBZ4LRMBEwc+P8ODPq4vgAAAP//flWPYwAAAAZJREFUAwAmNNrhvIMpuwAAAABJRU5ErkJggg=="},{"type":"pixel","name":"Hills","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAyklEQVR4AeyWUQrCMBBEQy7qv5f0CPYiIp5AeR8TlnWprbSUwhQe22Rmk2X6094OfjyAE3ACTsAJOAEn4AScgBM4fwKX2/VdsfRn++8EdOk0vVqFdOrcMB0DzJmihhd0adTiu3Qqfoi63jsGwAASckUDvCD9cX+2CulU/EA/sCfGJ8AAGCrQQI26VOtcpVOl0Q/x/I4BsgljRDpe0HpJxQ/yxnNHAhhAplzRIO+vWdMPsWcMoE0MFdK3qPH8rwG2uGDNGbsP8GuYDwAAAP//lalyxwAAAAZJREFUAwBiNPiheZvhYQAAAABJRU5ErkJggg=="},{"type":"pixel","name":"Mushroom","color":null,"visible":true,"opacity":1,"blendMode":"source-over","dataURL":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAABQElEQVR4AeyUu05CQRCG91ja2WhlsLK20oLCGC0pjIU+hDZeKHwDKyp5DDpKCBUNNDwCp+QpIB/JbpbL3oaTEMiSfGEyOzP/v3NOzona8y8byBvIG8gbOKwNtGr1OUxvG3MbciD5qEZtgOHw2bhRLxdnRqfW/1dADqgBUxARBA0wEGEIzcME0BOq1edeAwzyCZePHwr0MP2fYsJrgIHluFTqr7lkGZOsEKcBbs9NUrR4H4AeeplB7MNpwG5izWDntJCdk8RRBrYNXjdEDTkgjkVsIFYgVOc08FUOi6tRd4PZ97067/yuMHm9VttqmSE2EGqs6ty5AZ/A08O7ObZjk0wIRAZ6g7aRsGOTTAhEBpjPzYF4F8QGuDnsIk6v2ADNVZANJG/g7q1ZnF7WV3j+aRXSx5FsQCrk6jt+A66b6/wCAAD//1FsEQsAAAAGSURBVAMANkhxQSpUKdoAAAAASUVORK5CYII="}],"layerTree":[{"kind":"layer","layerIndex":0},{"kind":"layer","layerIndex":1},{"kind":"layer","layerIndex":2}]}],"portraitTilePalettes":null,"portraitActiveTileKey":"0,0","portraitTileIsolation":false,"gridLines":false,"backgroundColor":null,"thumbHidden":false}}];
