@@ -77,6 +77,8 @@ input[type=color]{width:44px;height:44px;border:1px solid var(--line);border-rad
 #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:30}
 #busy.show{display:flex}
 #busyBox{padding:18px 22px;min-width:240px;text-align:center}
+#savePill{position:fixed;left:50%;transform:translateX(-50%);z-index:7;display:none;padding:6px 12px;font-size:13px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums;pointer-events:none}
+#savePill.show{display:block}
 #toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);padding:10px 14px;z-index:40;display:none;max-width:90vw;font-size:14px}
 #toast.show{display:block}
 #toast.err{border-color:var(--bad)}
@@ -270,11 +272,12 @@ details.dsect[open]>summary::after{transform:rotate(90deg)}
 </div>
 <input type="file" id="fileProj" style="display:none">
 <div id="busy"><div id="busyBox" class="glass"><div id="busyText">Working…</div></div></div>
+<div id="savePill" class="glass"></div>
 <div id="toast" class="glass"></div>
 
 <script>
 'use strict';
-const BUILD = 'tiled-engine beta 9.1';
+const BUILD = 'tiled-engine beta 9.2';
 const T = 256, TB = T * T * 4, HALF = T >> 1, QB = HALF * HALF * 4;
 const P32 = 4294967296, P36 = 68719476736;
 const $ = id => document.getElementById(id);
@@ -2108,7 +2111,7 @@ async function importImage(blob, mode) {
   if (iw > 20000 || ih > 20000) throw new Error('image is bigger than 20000 px');
   const name = (blob.name || 'Image').replace(/\.[^.]+$/, '');
   let target;
-  if (mode === 'canvas') { newDoc(iw, ih); target = doc.active; target.name = name; doc.name = name; }
+  if (mode === 'canvas') { await leaveProject(); busy('Slicing image into tiles…'); newDoc(iw, ih); target = doc.active; target.name = name; doc.name = name; }
   else if (mode === 'paint') target = addPaintLayer(name);
   else {
     target = makeLayer('ref', name, iw, ih);
@@ -2160,8 +2163,8 @@ function readSize() {
   const cl = v => Math.max(1, Math.min(20000, Math.round(+v || 0)));
   return [cl($('cw').value), cl($('ch').value)];
 }
-$('bNew').onclick = () => askConfirm('Start a new blank canvas? The current one stays saved in File.', () => { const [w, h] = readSize(); newBlankProject(w, h); toast('Blank ' + w + '×' + h); });
-$('bFill').onclick = () => askConfirm('Replace the current canvas and its layers with a test fill?', () => { const [w, h] = readSize(); fillTest(w, h, +$('coverage').value); });
+$('bNew').onclick = () => askConfirm('Start a new blank canvas? The current one stays saved in File.', async () => { await leaveProject(); const [w, h] = readSize(); newBlankProject(w, h); toast('Blank ' + w + '×' + h); });
+$('bFill').onclick = () => askConfirm('Replace the current canvas and its layers with a test fill?', async () => { await leaveProject(); const [w, h] = readSize(); fillTest(w, h, +$('coverage').value); });
 
 const nextFrame = () => new Promise(r => requestAnimationFrame(() => r()));
 function busy(text) { $('busyText').textContent = text; $('busy').classList.toggle('show', !!text); }
@@ -2954,7 +2957,7 @@ probeShow('');
 const DB_NAME = 'pixelAppBeta', MAIN_DB = 'pixelAppProjects';
 const CAN_Z = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 const RUNTIME_KEYS = new Set(['levels', 'dirty', 'pv', 's3', 'maxL', 'saved', 'glb', 'glbSaved']);
-let dbPromise = null, saving = false, saveAgain = false;
+let dbPromise = null, saveTask = null, saveWaiters = 0;
 const idb = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const txDone = t => new Promise((res, rej) => { t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('storage write was cancelled')); });
 function openDB() {
@@ -3047,10 +3050,38 @@ function docChanged() {
   if (doc.layers.some(l => l.glb && l.glbSaved !== doc.pid)) return true;
   return metaKey() !== doc.lastMeta;
 }
+function savePill(text) {
+  const p = $('savePill');
+  p.textContent = text; p.classList.toggle('show', !!text);
+  if (text) p.style.top = ($('top').getBoundingClientRect().bottom + 8) + 'px';
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function handsOff() { while ((stroke.active || gesture || shapeDrag || floatMove || refDrag) && !saveWaiters && !document.hidden) await sleep(60); }
+async function savesDone() {
+  saveWaiters++;
+  try { while (saveTask) await saveTask; } finally { saveWaiters--; }
+}
+async function leaveProject() {
+  const changed = !doc.scratch && docChanged();
+  if (!saveTask && !changed) return;
+  busy('Saving your drawing…');
+  try {
+    await savesDone();
+    if (!doc.scratch && docChanged()) { const run = saveNow(false); await savesDone(); await run; }
+  } finally { busy(''); }
+}
 async function saveNow(manual) {
-  if (saving) { saveAgain = true; return false; }
+  if (saveTask) {
+    const at = doc.layers;
+    await savesDone();
+    if (openingProject || (!manual && (doc.scratch || doc.layers !== at))) return false;
+    if (!manual && !docChanged()) return true;
+  }
   if (manual) doc.scratch = false;
-  saving = true;
+  const run = saveTask = writeProject(manual);
+  try { return await run; } finally { if (saveTask === run) saveTask = null; }
+}
+async function writeProject(manual) {
   const t0 = performance.now();
   let wrote = 0;
   try {
@@ -3058,16 +3089,18 @@ async function saveNow(manual) {
     if (!doc.pid) { doc.pid = Date.now() * 100 + Math.floor(Math.random() * 100); doc.savedLids = new Set(); }
     const pid = doc.pid, { puts, dels } = pendingWork(), total = puts.length;
     const big = total > 200;
-    for (let i = 0; i < puts.length; i += 48) {
-      const batch = puts.slice(i, i + 48).map(([l, k, t]) => ({ l, k, t, v: t.ver, d: t.data.slice() }));
+    for (let i = 0; i < puts.length; i += 16) {
+      await handsOff();
+      const batch = puts.slice(i, i + 16).map(([l, k, t]) => ({ l, k, t, v: t.ver, d: t.data.slice() }));
       const packed = await Promise.all(batch.map(b => tileEmpty(b.d) ? null : packTile(b.d)));
       const tx = db.transaction('tiles', 'readwrite'), st = tx.objectStore('tiles');
       batch.forEach((b, j) => { if (packed[j]) st.put(packed[j], [pid, b.l.id, b.k]); else st.delete([pid, b.l.id, b.k]); });
       await txDone(tx);
-      for (const b of batch) b.l.saved.set(b.k, { t: b.t, v: b.v });
+      for (const b of batch) { b.l.saved.set(b.k, { t: b.t, v: b.v }); doc.savedLids.add(b.l.id); }
       wrote += batch.length;
-      if (big) { busy('Saving tiles ' + Math.min(total, i + 48) + ' / ' + total); await nextFrame(); }
+      if (big) { savePill('Saving ' + Math.round(wrote / total * 100) + '%'); await sleep(0); }
     }
+    await handsOff();
     const live = new Set(doc.layers.map(l => l.id)), keptIds = new Set(doc.kept.map(k => k.meta.id));
     const tx = db.transaction(['tiles', 'blobs', 'projects'], 'readwrite'), ts = tx.objectStore('tiles'), bs = tx.objectStore('blobs');
     for (const [l, k] of dels) { ts.delete([pid, l.id, k]); l.saved.delete(k); }
@@ -3081,23 +3114,18 @@ async function saveNow(manual) {
     doc.savedLids = new Set([...live, ...keptIds]); doc.lastMeta = metaStr; doc.savedAt = rec.updatedAt;
     store.set('lastPid', pid);
     lastSaveInfo = { tiles: wrote, ms: performance.now() - t0 };
-    if (big) busy('');
     if (manual) toast('Saved “' + doc.name + '”' + (wrote ? ' · ' + wrote + ' tile' + (wrote > 1 ? 's' : '') + ' written' : ''));
     syncFileStatus();
     return true;
   } catch (e) {
-    busy('');
     const full = e && e.name === 'QuotaExceededError';
     toast(full ? 'Browser storage is full, so the project wasn’t saved. Save a project file or delete old projects.' : 'Could not save: ' + (e && e.message || e), true);
     return false;
-  } finally {
-    saving = false;
-    if (saveAgain) { saveAgain = false; setTimeout(() => autoSave(), 50); }
-  }
+  } finally { savePill(''); }
 }
 let lastSaveInfo = null;
 function autoSave() {
-  if (saving || stroke.active || doc.scratch || $('busy').classList.contains('show') || openingProject) return;
+  if (saveTask || stroke.active || doc.scratch || $('busy').classList.contains('show') || openingProject) return;
   if (docChanged()) saveNow(false);
 }
 setInterval(autoSave, 2000);
@@ -3129,7 +3157,8 @@ async function placeTilesFromStore(db, pid, byId) {
 }
 async function openProject(pid) {
   if (openingProject) return false;
-  if (docChanged() && !doc.scratch) await saveNow(false);
+  await leaveProject();
+  if (openingProject) return false;
   openingProject = true;
   store.set('opening', pid);
   try {
@@ -3193,6 +3222,7 @@ async function openProject(pid) {
 }
 function exit3DIfAny() { try { if (edit3D) exit3DEdit(); } catch (e) {} }
 async function deleteProject(pid) {
+  await savesDone();
   const db = await openDB(), tx = db.transaction(['projects', 'tiles', 'blobs'], 'readwrite');
   tx.objectStore('projects').delete(pid); tx.objectStore('tiles').delete(pidRange(pid)); tx.objectStore('blobs').delete(pidRange(pid));
   await txDone(tx);
@@ -3400,6 +3430,8 @@ async function openMainProject(id) {
     const data = row && row.data;
     if (!data || !data.gridW) throw new Error('that project has no saved data');
     const frame = (data.frames || [{ layers: data.layers }])[data.activeFrameIndex | 0] || data.frames[0];
+    await leaveProject();
+    busy('Reading the main app project…');
     exit3DIfAny();
     for (const l of doc.layers) if (l.kind === '3d') dispose3D(l);
     newDoc(data.gridW, data.gridH);
@@ -3494,7 +3526,7 @@ setInterval(syncFileStatus, 15000);
 window.__beta = {
   doc, cam, get renderer() { return renderer; }, undo, redo, flushMips, fillTest, newDoc, toggleFlip, setMode, setTool, brush, K, T,
   get undoBytes() { return undoBytes; }, get drawnTiles() { return drawnTiles; }, get lastLevel() { return lastLevel; }, get fallbacks() { return fallbacks; }, get blanks() { return blanks; }, get composites() { return composites; }, get idle() { return idle; },
-  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }, saveNow, openProject, listProjects, deleteProject, exportPNG, encodePNG, projectFileBlob, openProjectFile, openMainProject, listMainProjects, docChanged, autoSave, newBlankProject, setFileOpen, get lastExport() { return lastExport; }, get lastSaveInfo() { return lastSaveInfo; }, get saving() { return saving; }, get opening() { return openingProject; }, setBrushOpen
+  tileBytes, render: () => render(), zoomAt, fitView, resetRotation, toImage, setLayersOpen, setLayersStrip, sel, toolOpts, selPreview, bucketFill, wandAt, selectRect, applySelection, polyMask, clearSelection, selectAllInvert, selectionOp, commitShape, get floatMove() { return floatMove; }, probeStart, probeStop, get probe() { return probe; }, addLight3D, orbScreen, import3D, demo3D, enter3DEdit, getLut, exactMapSnap, applyExactRGBA, mainMapartMethod, lutLookup, mapPalette, MAPART_COLOUR_METHODS, exit3DEdit, bake3D, loadThree, set3DLook, play3D, get edit3D() { return edit3D; }, get threeInfo() { return threeR ? { shared: threeR.shared } : null; }, addPaintLayer, deleteLayer, moveLayer, importImage, sampleAt, pickAt, touchLayer, get rgb() { return rgb; }, saveNow, autoSave, openProject, listProjects, deleteProject, exportPNG, encodePNG, projectFileBlob, openProjectFile, openMainProject, listMainProjects, docChanged, autoSave, newBlankProject, setFileOpen, get lastExport() { return lastExport; }, get lastSaveInfo() { return lastSaveInfo; }, get saving() { return !!saveTask; }, get opening() { return openingProject; }, setBrushOpen
 };
 
 $('buildInfo').textContent = BUILD + ' · ' + (navigator.userAgent.match(/(iPhone|iPad|Android|Mac|Windows)[^;)]*/) || [''])[0];

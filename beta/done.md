@@ -55,13 +55,14 @@ Goal: canvases up to ~11000 px a side, crisp when zoomed in, smooth when zoomed 
 - Undo budget: default 512 MB, slider 16 MB – 1 GB (iPhone probe died at 1408 MB once, survived app switching at 1024 MB)
 - Selection tint no longer lags; Working… box on big Delete/Fill
 
-## Beta 9 — save and load (9 – 9.1)
+## Beta 9 — save and load (9 – 9.2)
 - Autosave to IndexedDB (only changed tiles, deflate-compressed); reopens on reload
 - File sheet with project list, open / delete
 - Full-size PNG export in 256-row strips
 - `.pxtiles` project files (save / open)
 - Copy-in of main-app projects
 - 3D layers saved with their GLB
+- Saving runs in the background with a small “Saving %” pill, so strokes drawn during an autosave are no longer lost; it pauses while you draw, and switching, deleting or exporting a project waits for it
 - Tidier phone panels: Brush drawer, layer rows (thumbnail + name + eye, ⋯ for settings and rename), single + Add menu, Debug closes to a pill
 
 ## iPhone stress test
