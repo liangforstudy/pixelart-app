@@ -1552,19 +1552,21 @@ async def test_resize_screen_keeps_view(pg):
     check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
 
 async def test_resize_from_view_panel(pg):
+    await pg.set_viewport_size({'width': 390, 'height': 700})
     await pg.evaluate("() => { window.__calls = []; const f = openResizeFor; openResizeFor = (...a) => { __calls.push(a.join()); return f(...a); }; }")
-    toast = "() => { const t = document.getElementById('appToast'); return t.style.display === 'block' && /MediBang/.test(t.textContent); }"
     await rs_open_from_file_panel(pg)
-    check('view resize: the File button opens it without the reminder', await pg.evaluate(SCREEN_OPEN) and not await pg.evaluate(toast))
+    check('view resize: the File button opens the screen', await pg.evaluate(SCREEN_OPEN))
     await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(200)
     await pg.evaluate("() => openPanel('view')"); await pg.wait_for_timeout(250)
+    note = await pg.evaluate("() => { const n = document.getElementById('viewResizeNote'); return [/MediBang/.test(n.textContent), n.getClientRects().length]; }")
+    check('view resize: the MediBang note sits on one line beside Canvas Size', note == [True, 1], note)
     box = await pg.locator('#viewResizeBtn').bounding_box()
     await pg.locator('#viewResizeBtn').click(); await pg.wait_for_timeout(350)
-    check('view resize: the View button opens the same screen, with the reminder', await pg.evaluate(SCREEN_OPEN) and await pg.evaluate(toast))
+    check('view resize: the View button opens the same screen, no toast', await pg.evaluate("() => RS.open && document.getElementById('appToast').style.display !== 'block'"))
     check('view resize: both buttons make the same call, and it is a 44 px target', await pg.evaluate("() => __calls.length === 2 && __calls[0] === __calls[1]") and box['height'] >= 43.9, box)
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
-    check('view resize: the reminder does not cover Confirm', not await pg.evaluate(SCREEN_OPEN))
-    await pg.evaluate("() => { resizePrefs.opens = 'sheet'; saveResizePrefs(); openResizeFromView(); }"); await pg.wait_for_timeout(250)
+    check('view resize: Confirm closes it', not await pg.evaluate(SCREEN_OPEN))
+    await pg.evaluate("() => { resizePrefs.opens = 'sheet'; saveResizePrefs(); openResizeFromEditor(); }"); await pg.wait_for_timeout(250)
     check('view resize: follows the "opens" setting too', await pg.locator('#resize-canvas-modal').is_visible() and not await pg.evaluate(SCREEN_OPEN))
     await pg.evaluate("() => { closeResizeCanvasSheet(false); resizePrefs.opens = 'screen'; saveResizePrefs(); }")
 
