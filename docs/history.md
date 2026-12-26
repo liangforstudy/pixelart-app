@@ -1,5 +1,7 @@
 # Pixel Art App: Docs and History
 
+To open the apps, go to the [README](../README.md).
+
 ## Docs
 
 Start with [`docs/Pixel_Art_App___Code_Documentation_and_Handoff.md`](Pixel_Art_App___Code_Documentation_and_Handoff.md). It and the other `Pixel_Art_App___*.md` files (Roadmap, Fix List, Functions, DOM, Class Methods, Renamed Identifiers) describe V1 47. [`Pixel art app core code philosophy.md`](Pixel%20art%20app%20core%20code%20philosophy.md) sets the rules the Code Documentation follows. Older notes and handoffs are in [`docs/archived/`](archived), kept for history.
