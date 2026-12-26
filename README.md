@@ -14,12 +14,11 @@
 
 <table align="center" width="100%">
   <tr>
-    <td align="center" width="40%"><a href="https://liangforstudy.github.io/pixelart-app/Pixel_Art_App.html"><img src="docs/images/app.jpg" width="260" alt="The main app, with a pixel art mushroom at sunset"></a></td>
-    <td align="center" width="40%"><a href="https://liangforstudy.github.io/pixelart-app/pixel_beta.html"><img src="docs/images/engine-beta.jpg" width="260" alt="The engine beta, with a 3D model layer over a pixel art sunset"></a></td>
+    <td align="center" width="40%"><a href="https://liangforstudy.github.io/pixelart-app/pixel_beta.html"><img src="docs/images/engine-beta.jpg" width="260" alt="The main app, with a 3D model layer over a pixel art sunset"></a></td>
   </tr>
   <tr>
-    <td align="center" valign="top" width="40%"><b><a href="https://liangforstudy.github.io/pixelart-app/Pixel_Art_App.html">Pixel Art App</a></b><br>The main app. Start here.</td>
-    <td align="center" valign="top" width="40%"><b><a href="https://liangforstudy.github.io/pixelart-app/pixel_beta.html">Engine beta</a></b><br>The next version: same app, much bigger canvases, 3D layers</td>
+    <td align="center" valign="top" width="40%"><b><a href="https://liangforstudy.github.io/pixelart-app/pixel_beta.html">Open My Pixelart App Here</a>
+    </td>
   </tr>
 </table>
 
