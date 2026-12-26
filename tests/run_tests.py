@@ -86,7 +86,7 @@ GROUPS = {
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
                  ['test_resize_prefs']),
     'new-canvas': ('New Canvas sheet (openNewCanvasModal, #newCanvasSizeBox, #newCanvasCreateBtn), startNewProjectFromGallery, the resize screen in "new" mode.',
-                   ['test_new_canvas_size_on_screen', 'test_new_canvas_pinch_resizes', 'test_new_canvas_discard', 'test_new_canvas_portrait_keeps_fields']),
+                   ['test_new_canvas_size_on_screen', 'test_new_canvas_pinch_resizes', 'test_new_canvas_grid_follows_pinch', 'test_new_canvas_button_morphs', 'test_new_canvas_card_shape', 'test_new_canvas_discard', 'test_new_canvas_portrait_keeps_fields']),
     'mapart': ('Mapart profile: MAPART_DATA, mapartSnapColor/mapartSnapRGB/mapartLab, syncMapartPalette, toggleMapartStaircase, resolveMapartStaircaseOff, mapartConvertToFlat (pixelsMulti history), mapart import snapping, New Canvas size in maps, mapart save/load, reference layer MAPART COLOURS (ReferenceLayer.mapartMatched, MAPART_REF_SCALINGS, lanczosResizeImage, refreshMapartReferenceLayers, #refMapartMatchBtn, #refMapartScalingRow, #refMapartMethodSelect, mapartSnapRGBWith, #mapartProgressToast).',
                ['test_mapart_new_canvas_in_maps', 'test_resize_sheet_no_autoselect_outside_mapart', 'test_mapart_resize_sheet_in_maps', 'test_mapart_palette_locked', 'test_mapart_snap_matches_mapartcraft',
                 'test_mapart_staircase_toggle', 'test_mapart_staircase_off_convert_undo', 'test_mapart_save_load_and_leave',
@@ -1969,6 +1969,67 @@ async def test_new_canvas_pinch_resizes(pg):
     check('new canvas pinch: size shown in the info bar', '64' in await pg.locator('#rsSize, #rsDetail').first.inner_text() or '64' in await pg.evaluate("() => document.getElementById('resizeScreen').innerText"))
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(500)
     check('new canvas pinch: confirm makes 64 x 32', await pg.evaluate("() => gridW === 64 && gridH === 32"))
+
+DASHED = "() => { const p = CanvasRenderingContext2D.prototype, o = p.setLineDash; let n = 0; p.setLineDash = function(a){ if (a.length) n++; return o.call(this, a); }; rsDraw(); p.setLineDash = o; return n; }"
+PINCH_GRID = """([x, y]) => { const c = document.getElementById('rsCanvas'), b = c.getBoundingClientRect(), v = RS.view, sq = rsGridSquare(v.s), d = window.devicePixelRatio || 1;
+  const m = n => ((n % 2) + 2) % 2, u = m((x - b.left - v.ox - RS.gridAt.x * v.s) / sq), w = m((y - b.top - v.oy - RS.gridAt.y * v.s) / sq);
+  return [u, w, c.getContext('2d').getImageData(Math.round((x - b.left) * d), Math.round((y - b.top) * d), 1, 1).data[0], v.s]; }"""
+
+async def test_new_canvas_grid_follows_pinch(pg):
+    await open_new_canvas_sheet(pg)
+    await pg.locator('#newCanvasCreateBtn').click(); await pg.wait_for_timeout(1100)
+    check('new canvas grid: no dotted outline of the old size', await pg.evaluate("() => { RS.rect = {x: -8, y: -8, w: 48, h: 48}; rsAfterRectChange(); return true; }") and await pg.evaluate(DASHED) == 0)
+    c = await pg.evaluate("() => { const b = document.getElementById('rsCanvas').getBoundingClientRect(), v = RS.view; return [b.left + v.ox + 21 * v.s, b.top + v.oy + 11 * v.s]; }")
+    t = await touch_session(pg)
+    first = await pg.evaluate(PINCH_GRID, c)
+    await t('touchStart', [(c[0]-70, c[1]), (c[0]+70, c[1])]); await pg.wait_for_timeout(30)
+    seen = []
+    for i in range(1, 6):
+        await t('touchMove', [(c[0]-70+7*i, c[1]), (c[0]+70-7*i, c[1])]); await pg.wait_for_timeout(30)
+        seen.append(await pg.evaluate(PINCH_GRID, c))
+    await t('touchEnd', []); await pg.wait_for_timeout(80)
+    check('new canvas grid: shrinks around the fingers, not the corner', seen[-1][3] < first[3] * 0.7 and all(abs(q[0]-first[0]) < 0.02 and abs(q[1]-first[1]) < 0.02 and q[2] == first[2] for q in seen), (first, seen))
+    await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(420)
+    r = await pg.evaluate("() => { const o = []; const x = { fillRect: (a, b) => o.push([a, b]), set fillStyle(v) {} }; const v = RS.view, q = RS.rect, [rx, ry] = rsToScreen(q.x, q.y); if (!RS.closing) return null; RS.anim = {mode: 'out', hs: 0, ap: 1}; rsDrawGrid(x, rx, ry, q.w * v.s, q.h * v.s); const sq = rsGridSquare(v.s); return [(o[1][0] - rx) / sq, (o[1][1] - ry) / sq]; }")
+    check('new canvas grid: settles onto the canvas corner when confirmed', r is not None and abs(r[0] - 1) < 0.02 and abs(r[1]) < 0.02, r)
+    await pg.wait_for_timeout(800)
+    await pg.evaluate("() => enterResizeScreen('editor')"); await pg.wait_for_timeout(800)
+    check('resize: the dotted outline is still there for an existing canvas', await pg.evaluate(DASHED) == 1)
+
+async def test_new_canvas_button_morphs(pg):
+    await open_new_canvas_sheet(pg)
+    r = await pg.evaluate("""() => { const b = document.getElementById('newCanvasCreateBtn'), q = b.getBoundingClientRect(); b.click();
+      const el = document.getElementById('rsMorph'), an = el.getAnimations({subtree: true}), box = () => { const g = el.getBoundingClientRect(); return [g.left, g.top, g.width, g.height]; };
+      an.forEach(a => { a.pause(); a.currentTime = 0; }); const start = box();
+      an.forEach(a => { a.currentTime = 379.9; }); const end = box();
+      const c = document.getElementById('rsCanvas').getBoundingClientRect(), v = RS.view;
+      an.forEach(a => { a.currentTime = 0; a.play(); });
+      return { btn: [q.left, q.top, q.width, q.height], start, end, want: [c.left + v.ox, c.top + v.oy, 32 * v.s, 32 * v.s] }; }""")
+    near = lambda a, b: all(abs(x - y) < 1.5 for x, y in zip(a, b))
+    check('new canvas morph: starts exactly on the Create Canvas button', near(r['start'], r['btn']), r)
+    check('new canvas morph: ends exactly on the new canvas', near(r['end'], r['want']), r)
+    await pg.wait_for_timeout(1100)
+    check('new canvas morph: cleaned up, canvas drawn, handles in', await pg.evaluate("() => !document.getElementById('rsMorph') && !RS.morph && !RS.anim && RS.open"))
+    await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(900)
+    await pg.evaluate("() => openNewCanvasModal()"); await pg.wait_for_timeout(300)
+    r = await pg.evaluate("() => { document.getElementById('newCanvasCreateBtn').click(); const on = !!RS.morph; document.getElementById('rsDiscardBtn').click(); return [on, !!document.getElementById('rsMorph'), RS.open]; }")
+    check('new canvas morph: discarding halfway leaves nothing behind', r == [True, False, False], r)
+    await pg.wait_for_timeout(900)
+    await pg.emulate_media(reduced_motion='reduce')
+    await pg.evaluate("() => openNewCanvasModal()"); await pg.wait_for_timeout(200)
+    r = await pg.evaluate("() => { document.getElementById('newCanvasCreateBtn').click(); return [RS.open, !!document.getElementById('rsMorph')]; }")
+    check('new canvas morph: Reduce Motion skips it', r == [True, False], r)
+    await pg.emulate_media(reduced_motion='no-preference')
+
+async def test_new_canvas_card_shape(pg):
+    await pg.set_viewport_size({'width': 393, 'height': 760})
+    await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(900)
+    r = await pg.evaluate("""() => { const size = c => { const b = c.getBoundingClientRect(); return [b.width, b.height]; };
+      const card = document.querySelector('.new-canvas-card'), q = card.getBoundingClientRect(), g = ['icon', 'label', 'hint'].map(k => card.querySelector('.new-canvas-card-' + k)), b = g.map(e => e.getBoundingClientRect()); return { text: g.map(e => e.textContent), font: g.map(e => getComputedStyle(e).fontSize), off: [b[1].left + b[1].width / 2 - q.left - q.width / 2, (b[0].top + b[2].bottom) / 2 - q.top - q.height / 2], add: size(document.querySelector('.new-canvas-card')), proj: size(document.querySelector('.gallery-card[data-id]')) }; }""")
+    check('gallery: the New Canvas card has the same shape as a project card', all(abs(x - y) < 0.6 for x, y in zip(r['add'], r['proj'])), r)
+    check('gallery: its text is unchanged and centred', r['text'] == ['+', 'New Canvas', 'Long-press to import an image'] and r['font'] == ['32px', '13px', '9px'] and max(map(abs, r['off'])) < 1.5, r)
+    await pg.locator('.new-canvas-card').click(); await pg.wait_for_timeout(300)
+    check('gallery: tapping it still opens the New Canvas sheet', await pg.locator('#newCanvasCreateBtn').is_visible())
 
 async def test_new_canvas_discard(pg):
     await open_new_canvas_sheet(pg)
