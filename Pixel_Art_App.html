@@ -5953,13 +5953,7 @@ function rsDraw(){
     ctx.globalAlpha=shown; ctx.setLineDash([5,4]); ctx.strokeStyle='#9a9a9a'; ctx.lineWidth=1; ctx.strokeRect(ox+.5,oy+.5,gw*s-1,gh*s-1); ctx.setLineDash([]); ctx.globalAlpha=1;
     // the rectangle + handles
     ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2;
-    if(shown>=1) ctx.strokeRect(rx,ry,rw,rh);
-    else if(shown>0.001){
-        const cs=[[rx,ry],[rx+rw,ry],[rx+rw,ry+rh],[rx,ry+rh]];
-        ctx.beginPath();
-        cs.forEach(([ax,ay],i)=>{ const [bx,by]=cs[(i+1)%4]; ctx.moveTo(ax+(bx-ax)*f0,ay+(by-ay)*f0); ctx.lineTo(ax+(bx-ax)*f1,ay+(by-ay)*f1); });
-        ctx.stroke();
-    }
+    ctx.globalAlpha=shown; ctx.strokeRect(rx,ry,rw,rh); ctx.globalAlpha=1;
     const hr=7*(an?an.hs:1);
     if(hr>0.3) rsHandles().forEach(h=>{ ctx.fillStyle='#fff'; ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(h.x,h.y,hr,0,Math.PI*2); ctx.fill(); ctx.stroke(); });
     ctx.globalAlpha=shown;

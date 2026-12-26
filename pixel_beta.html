@@ -7745,13 +7745,7 @@ function rsDraw(){
     ctx.globalAlpha=shown; ctx.setLineDash([5,4]); ctx.strokeStyle='#9a9a9a'; ctx.lineWidth=1; ctx.strokeRect(ox+.5,oy+.5,gw*s-1,gh*s-1); ctx.setLineDash([]); ctx.globalAlpha=1;
     // the rectangle + handles
     ctx.strokeStyle='#0a84ff'; ctx.lineWidth=2;
-    if(shown>=1) ctx.strokeRect(rx,ry,rw,rh);
-    else if(shown>0.001){
-        const cs=[[rx,ry],[rx+rw,ry],[rx+rw,ry+rh],[rx,ry+rh]];
-        ctx.beginPath();
-        cs.forEach(([ax,ay],i)=>{ const [bx,by]=cs[(i+1)%4]; ctx.moveTo(ax+(bx-ax)*f0,ay+(by-ay)*f0); ctx.lineTo(ax+(bx-ax)*f1,ay+(by-ay)*f1); });
-        ctx.stroke();
-    }
+    ctx.globalAlpha=shown; ctx.strokeRect(rx,ry,rw,rh); ctx.globalAlpha=1;
     boxDrawHandles(ctx,RS,an?an.hs:1);
     ctx.globalAlpha=shown;
     rsDrawDimension(ctx, String(r.w), Math.min(RS.cssW-20, Math.max(20, rx+rw/2)), Math.max(14, ry-26), 0);

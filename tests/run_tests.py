@@ -1559,6 +1559,11 @@ async def test_resize_screen_animations(pg):
     peak = await pg.evaluate("() => new Promise(r => { let mx = 0; const t0 = performance.now(); (function w(){ if (RS.anim) mx = Math.max(mx, RS.anim.hs); if (performance.now() - t0 < 750) requestAnimationFrame(w); else r(mx); })(); })")
     check('rs anim: handles pop with a little overshoot, then the intro ends', peak > 1.02 and await pg.evaluate("() => RS.anim === null && RS.open"), peak)
     check('rs anim: bars slid into place', await pg.evaluate("() => ['rsHint', 'rsBar'].every(i => getComputedStyle(document.getElementById(i)).transform === 'none') && getComputedStyle(document.getElementById('rsStage')).opacity === '1'"))
+    r = await pg.evaluate("""() => { const c = document.getElementById('rsCanvas'), x = c.getContext('2d'), d = window.devicePixelRatio || 1, v = RS.view, w = gridW * v.s, h = gridH * v.s;
+      const at = (px, py) => { const p = x.getImageData(Math.round(px * d), Math.round(py * d), 1, 1).data; return p[2] - p[0]; };
+      const sides = () => [at(v.ox + w * .25, v.oy), at(v.ox + w, v.oy + h * .25), at(v.ox + w * .75, v.oy + h), at(v.ox, v.oy + h * .75), at(v.ox + w * .75, v.oy), at(v.ox + w * .25, v.oy + h)];
+      const out = {}; for (const [k, a] of [['none', {mode: 'in', hs: 1, ap: 0}], ['half', {mode: 'in', hs: 1, ap: .5}], ['leaving', {mode: 'out', hs: 1, ap: .5}], ['full', null]]) { RS.anim = a; rsDraw(); out[k] = sides(); } return out; }""")
+    check('rs anim: the blue outline fades all round at once, in and out', max(r['none']) < 20 and all(30 < x < min(r['full']) - 30 for x in r['half'] + r['leaving']), r)
     await pg.evaluate("() => { RS.rect = {x: 0, y: 0, w: 40, h: 36}; rsAfterRectChange(); rsConfirm(); }")
     out = await pg.evaluate("() => ({open: RS.open, mode: RS.anim && RS.anim.mode, disp: document.getElementById('resizeScreen').style.display, w: gridW, pe: getComputedStyle(document.getElementById('resizeScreen')).pointerEvents})")
     check('rs anim: confirm resizes at once while the exit plays, without blocking taps', out == {'open': False, 'mode': 'out', 'disp': 'flex', 'w': 40, 'pe': 'none'}, out)
