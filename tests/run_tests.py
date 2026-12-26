@@ -53,7 +53,7 @@ GROUPS = {
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
                 ['test_palette_drag_swaps']),
     'transform': ('Transform screen (V2_6): xfOpen/xfClose/xfDone/xfCancel, xfResample, xfNudge/xfStepSize/xfStepRotate/xfFlip, xfFieldChanged, handles (xfPointerDown/Move), layerTransform history, #xfScreen, buildTransformOpenRow.',
-                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro', 'test_transform_keeps_view']),
+                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro', 'test_transform_keeps_view', 'test_transform_resets_rotation']),
     'eyedrop': ('Eyedropper (Colours drawer #coloursEyedropBtn, startEyedropFromColours, #currentColourChip) and sample size: EYEDROP_SAMPLE_SIZES, setEyedropSampleSize, renderEyedropSampleRow, averageCanvasColour, open-this-menu-after-selecting checkboxes (eyedropReopenPrefs, setEyedropReopen, eyedropAfterSample), #eyedropToast (updateEyedropToast), #eyedropControls, doToolAt eyedrop, cursor square.',
                 ['test_eyedrop_sample_size', 'test_eyedrop_faded_reference', 'test_eyedrop_from_colours', 'test_eyedrop_reopen_and_toast']),
     'space-pan': ('Hold Space to pan: spacePanHeld, setSpacePanHeld, keyTargetIsTextField, setupKeyboardShortcuts keydown/keyup, onStart viaSpace manualPan, window mousemove forwarding manualPan.',
@@ -80,7 +80,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_resets_rotation', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -1549,6 +1549,7 @@ async def test_resize_screen_keeps_view(pg):
     want = await pg.evaluate(seen)
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
     got = await pg.evaluate(MAIN_VIEW)
+    check('screen: confirm shows no size toast', not await pg.evaluate("() => document.body.innerText.includes('Canvas is now')"))
     check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
 
 async def test_resize_screen_animations(pg):
@@ -1619,6 +1620,34 @@ async def test_transform_keeps_view(pg):
         got = await pg.evaluate(MAIN_VIEW)
         check('xf view: ' + how.split(' ')[-1] + ' leaves the canvas where it was on the Transform screen', same_view(got, want) and want[0] > before[0] * 1.3, (got, want))
         before = got
+
+STRAIGHT = "() => cameraRotation === 0 && document.getElementById('rotationLabel').textContent === '0\u00B0' && getComputedStyle(document.getElementById('rotationResetFab')).display === 'none'"
+
+async def test_resize_screen_resets_rotation(pg):
+    for btn in ('#rsDiscardBtn', '#rsConfirmBtn'):
+        await pg.evaluate("() => { cameraRotation = 37; layoutAll(); }")
+        await rs_open_from_file_panel(pg)
+        if btn == '#rsConfirmBtn': await pg.evaluate("() => { RS.rect = {x: -4, y: -6, w: 40, h: 42}; rsAfterRectChange(); }")
+        want = await pg.evaluate("() => { const v = rsViewOnScreen(); return [v.s, v.x + RS.rect.x * v.s, v.y + RS.rect.y * v.s]; }")
+        await pg.locator(btn).click(); await pg.wait_for_timeout(200)
+        got = await pg.evaluate(MAIN_VIEW)
+        check('screen: ' + btn + ' straightens a rotated canvas and keeps the view', await pg.evaluate(STRAIGHT) and same_view(got, want), (got, want))
+
+async def test_transform_resets_rotation(pg):
+    await new_canvas(pg)
+    await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#AA0000'])
+    for how in ('xfCancelBtn', 'xfDoneBtn'):
+        for moved in (False, True):
+            await pg.evaluate("() => { cameraRotation = 37; layoutAll(); }")
+            await pg.evaluate("() => xfOpen()"); await pg.wait_for_timeout(700)
+            if moved:
+                b = await pg.locator('#xfCanvas').bounding_box()
+                await pg.mouse.move(b['x'] + b['width'] * 0.4, b['y'] + b['height'] * 0.45)
+                for _ in range(3): await pg.mouse.wheel(0, -100); await pg.wait_for_timeout(40)
+            want = await pg.evaluate("() => { const v = xfViewOnScreen(); return [v.s, v.x, v.y]; }")
+            await pg.locator('#' + how).click(); await pg.wait_for_timeout(900)
+            got = await pg.evaluate(MAIN_VIEW)
+            check('xf view: ' + how + (' after zooming' if moved else '') + ' straightens a rotated canvas and keeps the view', await pg.evaluate(STRAIGHT) and same_view(got, want), (got, want))
 
 async def test_resize_screen_lock_ratio(pg):
     await rs_open_from_file_panel(pg)

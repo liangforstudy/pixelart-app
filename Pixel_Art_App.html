@@ -1840,7 +1840,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_25';
+const BUILD_VERSION = 'V2_8_26';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -5812,6 +5812,7 @@ function rsFinishClose(){
 }
 function exitResizeScreen(instant){
     RS.open=false; RS.drag=null; RS.pinch=null; RS.pointers.clear(); RS.alpha=null;
+    straightenOnScreenExit();
     const scr=document.getElementById('resizeScreen');
     if(instant || uiReducedMotion() || scr.style.display==='none') rsFinishClose();
     else {
@@ -5847,10 +5848,9 @@ function rsConfirm(){
         if(back==='new'){ const b=document.getElementById('rsCanvas').getBoundingClientRect(); keep={s:RS.view.s, cx:b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, cy:b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s}; }
         exitResizeScreen(back==='gallery');
         if(back==='new'){ startNewProjectFromGallery(r.w,r.h); rsKeepViewAfterNew(keep); return; } // built at the right size: right layer type, no undo entry
-        const changed=applyCanvasResizeOffset(r.w,r.h,-r.x,-r.y);
+        applyCanvasResizeOffset(r.w,r.h,-r.x,-r.y);
         if(back!=='gallery') keepCanvasView({ s:view.s, x:view.x+r.x*view.s, y:view.y+r.y*view.s });
         if(back==='gallery') goToMainMenu();               // saves + refreshes the thumbnail
-        else if(changed) showAppToast(`Canvas is now ${gridW} × ${gridH}`, 2500);
     };
     const lost=rsCroppedPixelCount();
     if(lost>0) elementTapTwiceConfirm(btn,'✅ CONFIRM',`⚠️ CROPS ${lost.toLocaleString()} PX · TAP AGAIN`,doIt);
@@ -6356,6 +6356,7 @@ function updateUndoRedoFabs() {
 // Sets the canvas view rotation back to 0 degrees. layoutAll() re-applies
 // the camera transform and refreshes the label and FAB.
 function resetCanvasRotation() { cameraRotation = 0; layoutAll(); }
+function straightenOnScreenExit() { if (cameraRotation) resetCanvasRotation(); }
 
 // Shows draggable-point handles on the active vector layer's committed
 // splines while the Edit Points tool is selected -- without this, a
@@ -14263,7 +14264,7 @@ function xfKeepView() {
     keepCanvasView(v);
 }
 function xfClose() {
-    if (XF.open) xfKeepView();
+    if (XF.open) { straightenOnScreenExit(); xfKeepView(); }
     XF.open = false; XF.drag = null; XF.pinch = null; XF.ptrs.clear();
     if (uiReducedMotion() || document.getElementById('xfScreen').style.display === 'none') { xfFinishClose(); return; }
     XF.closing = true;
