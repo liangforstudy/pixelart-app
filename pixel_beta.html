@@ -1858,7 +1858,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_1';
+const BUILD_VERSION = 'V2_10_2';
 const STORE_PREFIX = 'pixelBeta:';
 const appStore = {
     getItem: k => localStorage.getItem(STORE_PREFIX + k),
@@ -7553,8 +7553,9 @@ function exitResizeScreen(){
 // Discard backs out to the hub without creating anything (the blank canvas
 // was never saved); Confirm rebuilds the blank canvas at the chosen size.
 function rsDiscard(){
-    const back=RS.returnTo; exitResizeScreen();
+    const back=RS.returnTo, view=rsViewOnScreen(); exitResizeScreen();
     if(back==='gallery' || back==='new'){ document.getElementById('pixel-canvas-screen').style.display='none'; showGallery(); } // nothing saved
+    else keepCanvasView(view);
 }
 // Opaque pixels of the (current frame's) drawing that fall outside the rectangle.
 function rsCroppedPixelCount(){
@@ -7571,12 +7572,13 @@ function rsCroppedPixelCount(){
 function rsConfirm(){
     const btn=document.getElementById('rsConfirmBtn'), r=RS.rect;
     const doIt=()=>{
-        const back=RS.returnTo;
+        const back=RS.returnTo, view=rsViewOnScreen();
         let keep=null;
         if(back==='new'){ const b=document.getElementById('rsCanvas').getBoundingClientRect(); keep={s:RS.view.s, cx:b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, cy:b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s}; }
         exitResizeScreen();
         if(back==='new'){ startNewProjectFromGallery(r.w,r.h); rsKeepViewAfterNew(keep); return; } // built at the right size: right layer type, no undo entry
         const changed=applyCanvasResizeOffset(r.w,r.h,-r.x,-r.y);
+        if(back!=='gallery') keepCanvasView({ s:view.s, x:view.x+r.x*view.s, y:view.y+r.y*view.s });
         if(back==='gallery') goToMainMenu();               // saves + refreshes the thumbnail
         else if(changed) showAppToast(`Canvas is now ${gridW} × ${gridH}`, 2500);
     };
@@ -7584,21 +7586,42 @@ function rsConfirm(){
     if(lost>0) elementTapTwiceConfirm(btn,'✅ CONFIRM',`⚠️ CROPS ${lost.toLocaleString()} PX · TAP AGAIN`,doIt);
     else doIt();
 }
+function rsViewOnScreen(){
+    const b=document.getElementById('rsCanvas').getBoundingClientRect();
+    return { s:RS.view.s, x:b.left+RS.view.ox, y:b.top+RS.view.oy };
+}
+function keepCanvasView(v){
+    if(!v || !(v.s>0) || !container || !viewport) return;
+    const s=Math.max(ZOOM_STEPS[0]*0.7, Math.min(ZOOM_STEPS[ZOOM_STEPS.length-1]*1.4, v.s));
+    const vp=viewport.getBoundingClientRect(), mx=vp.left+vp.width/2, my=vp.top+vp.height/2;
+    const cx=mx+(v.x+gridW*v.s/2-mx)*s/v.s, cy=my+(v.y+gridH*v.s/2-my)*s/v.s;
+    const hw=gridW*s/2, hh=gridH*s/2, m=40;
+    if(cx+hw<vp.left+m || cx-hw>vp.right-m || cy+hh<vp.top+m || cy-hh>vp.bottom-m) return;
+    let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/s))<Math.abs(Math.log(ZOOM_STEPS[best]/s))) best=i; });
+    zoomIndex=best; scale=ZOOM_STEPS[best]; cameraScale=s/scale; cameraPanX=0; cameraPanY=0;
+    layoutAll();
+    const b=container.getBoundingClientRect();
+    cameraPanX=cx-(b.left+b.width/2); cameraPanY=cy-(b.top+b.height/2);
+    applyCameraTransform();
+    updateRotationFab();
+    if(typeof updatePortraitTileOverlay==='function') updatePortraitTileOverlay();
+}
 function rsKeepViewAfterNew(keep){
     if(!keep) return;
     let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/keep.s))<Math.abs(Math.log(ZOOM_STEPS[best]/keep.s))) best=i; });
     zoomIndex=best; scale=ZOOM_STEPS[best];
     resetCameraPanZoom(); layoutAll();
     const b=container.getBoundingClientRect();
-    viewport.scrollLeft+= (b.left+b.width/2)-keep.cx;
-    viewport.scrollTop+= (b.top+b.height/2)-keep.cy;
+    cameraPanX=keep.cx-(b.left+b.width/2);
+    cameraPanY=keep.cy-(b.top+b.height/2);
+    applyCameraTransform();
     const a=container.getBoundingClientRect(), k=keep.s/scale;
     if(Math.abs(k-1)<0.01 || !container.animate) return;
     try { if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch(_){}
     const rot=' rotate('+cameraRotation+'deg)';
     container.animate([
-        { transform:'translate('+(keep.cx-(a.left+a.width/2))+'px,'+(keep.cy-(a.top+a.height/2))+'px)'+rot+' scale('+k+')' },
-        { transform:'translate(0px,0px)'+rot+' scale(1)' }
+        { transform:'translate('+(cameraPanX+keep.cx-(a.left+a.width/2))+'px,'+(cameraPanY+keep.cy-(a.top+a.height/2))+'px)'+rot+' scale('+k+')' },
+        { transform:'translate('+cameraPanX+'px,'+cameraPanY+'px)'+rot+' scale(1)' }
     ], { duration:320, easing:'cubic-bezier(.32,.72,0,1)' });
 }
 function rsReset(){ RS.rect={x:0,y:0,w:gridW,h:gridH}; rsAfterRectChange(); boxHistPush(RS); }
@@ -15170,6 +15193,7 @@ function xfOpen() {
     if (animate) XF.anim = { mode: 'in', hs: 0, ap: 0 };
     xfResizeCanvas();
     xfFocusView();
+    XF.openedView = xfViewOnScreen();
     if (animate) {
         const bar = document.getElementById('xfBar'), hd = document.getElementById('xfSplitHandle');
         scr.style.setProperty('--xf-bottom-h', ((bar ? bar.offsetHeight : 0) + (hd ? hd.offsetHeight : 0) + 40) + 'px');
@@ -15215,7 +15239,15 @@ function xfFinishClose() {
         XF.src = XF.backdrop = XF.comp = null; XF.compKey = null; XF.srcRead = XF.srcMask = XF.isSel = null; XF.srcData = null;
     }
 }
+function xfViewOnScreen() { const m = xfViewMetrics(); return { s: m.sc, x: m.rect.left + m.ox, y: m.rect.top + m.oy }; }
+function xfKeepView() {
+    const v = xfViewOnScreen(), o = XF.openedView;
+    XF.openedView = null;
+    if (!o || !(v.s > 0) || (Math.abs(v.s / o.s - 1) < 0.001 && Math.abs(v.x - o.x) < 0.5 && Math.abs(v.y - o.y) < 0.5)) return;
+    keepCanvasView(v);
+}
 function xfClose() {
+    if (XF.open) xfKeepView();
     XF.open = false; boxReset(XF);
     if (uiReducedMotion() || document.getElementById('xfScreen').style.display === 'none') { xfFinishClose(); return; }
     XF.closing = true;

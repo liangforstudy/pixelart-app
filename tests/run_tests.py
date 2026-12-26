@@ -53,7 +53,7 @@ GROUPS = {
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
                 ['test_palette_drag_swaps']),
     'transform': ('Transform screen (V2_6): xfOpen/xfClose/xfDone/xfCancel, xfResample, xfNudge/xfStepSize/xfStepRotate/xfFlip, xfFieldChanged, handles (xfPointerDown/Move), layerTransform history, #xfScreen, buildTransformOpenRow.',
-                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro']),
+                  ['test_transform_basics', 'test_transform_selection_and_kinds', 'test_transform_live_preview', 'test_transform_intro_outro', 'test_transform_keeps_view']),
     'eyedrop': ('Eyedropper (Colours drawer #coloursEyedropBtn, startEyedropFromColours, #currentColourChip) and sample size: EYEDROP_SAMPLE_SIZES, setEyedropSampleSize, renderEyedropSampleRow, averageCanvasColour, open-this-menu-after-selecting checkboxes (eyedropReopenPrefs, setEyedropReopen, eyedropAfterSample), #eyedropToast (updateEyedropToast), #eyedropControls, doToolAt eyedrop, cursor square.',
                 ['test_eyedrop_sample_size', 'test_eyedrop_faded_reference', 'test_eyedrop_from_colours', 'test_eyedrop_reopen_and_toast']),
     'space-pan': ('Hold Space to pan: spacePanHeld, setSpacePanHeld, keyTargetIsTextField, setupKeyboardShortcuts keydown/keyup, onStart viaSpace manualPan, window mousemove forwarding manualPan.',
@@ -80,7 +80,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -1525,6 +1525,51 @@ async def test_resize_screen_discard(pg):
     await rs_drag(pg, (32, 16), (50.2, 16))
     await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(150)
     check('screen: discard closes it and changes nothing', not await pg.evaluate(SCREEN_OPEN) and await pg.evaluate("() => gridW === 32 && gridH === 32"))
+
+MAIN_VIEW = "() => { const r = container.getBoundingClientRect(), s = scale * cameraScale; return [s, r.left + r.width / 2 - gridW * s / 2, r.top + r.height / 2 - gridH * s / 2]; }"
+
+def same_view(a, b): return abs(a[0] / b[0] - 1) < 0.005 and abs(a[1] - b[1]) < 1.5 and abs(a[2] - b[2]) < 1.5
+
+async def test_resize_screen_keeps_view(pg):
+    if APP_FILE != 'pixel_beta.html': return
+    seen = "() => { const v = rsViewOnScreen(); return [v.s, v.x + RS.rect.x * v.s, v.y + RS.rect.y * v.s]; }"
+    move = "() => { RS.view.s *= 1.37; RS.view.ox -= 60; RS.view.oy += 35; rsDraw(); }"
+    await rs_open_from_file_panel(pg); await pg.evaluate(move)
+    want = await pg.evaluate(seen)
+    await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(200)
+    got = await pg.evaluate(MAIN_VIEW)
+    check('screen: discard leaves the canvas where it was on the resize screen', same_view(got, want), (got, want))
+    await pg.evaluate("() => layoutAll()")
+    check('screen: the view survives a later layout', same_view(await pg.evaluate(MAIN_VIEW), want))
+    p = await grid_point(pg, 7.5, 9.5)
+    await pg.evaluate("() => { selectedColor = '#123456'; }")
+    await pg.mouse.click(*p); await pg.wait_for_timeout(150)
+    check('screen: drawing lands on the right pixel at the kept zoom', await px(pg, 7, 9) == '#123456')
+    await rs_open_from_file_panel(pg); await pg.evaluate(move)
+    await pg.evaluate("() => { RS.rect = {x: -4, y: -6, w: 40, h: 42}; rsAfterRectChange(); }")
+    want = await pg.evaluate(seen)
+    await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(200)
+    got = await pg.evaluate(MAIN_VIEW)
+    check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
+
+async def test_transform_keeps_view(pg):
+    if APP_FILE != 'pixel_beta.html': return
+    await new_canvas(pg)
+    await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#AA0000'])
+    before = await pg.evaluate(MAIN_VIEW)
+    await pg.evaluate("() => xfOpen()"); await pg.wait_for_timeout(700)
+    await pg.evaluate("() => xfCancel()"); await pg.wait_for_timeout(900)
+    check('xf view: closing without moving the view changes nothing', await pg.evaluate(MAIN_VIEW) == before)
+    for how in ('xfCancel()', 'xfNudge(1, 0); xfDone()'):
+        await pg.evaluate("() => xfOpen()"); await pg.wait_for_timeout(700)
+        b = await pg.locator('#xfCanvas').bounding_box()
+        await pg.mouse.move(b['x'] + b['width'] * 0.4, b['y'] + b['height'] * 0.45)
+        for _ in range(3): await pg.mouse.wheel(0, -100); await pg.wait_for_timeout(40)
+        want = await pg.evaluate("() => { const v = xfViewOnScreen(); return [v.s, v.x, v.y]; }")
+        await pg.evaluate("() => { " + how + "; }"); await pg.wait_for_timeout(900)
+        got = await pg.evaluate(MAIN_VIEW)
+        check('xf view: ' + how.split(' ')[-1] + ' leaves the canvas where it was on the Transform screen', same_view(got, want) and want[0] > before[0] * 1.3, (got, want))
+        before = got
 
 async def test_resize_screen_lock_ratio(pg):
     await rs_open_from_file_panel(pg)
