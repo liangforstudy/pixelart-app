@@ -1531,7 +1531,6 @@ MAIN_VIEW = "() => { const r = container.getBoundingClientRect(), s = scale * ca
 def same_view(a, b): return abs(a[0] / b[0] - 1) < 0.005 and abs(a[1] - b[1]) < 1.5 and abs(a[2] - b[2]) < 1.5
 
 async def test_resize_screen_keeps_view(pg):
-    if APP_FILE != 'pixel_beta.html': return
     seen = "() => { const v = rsViewOnScreen(); return [v.s, v.x + RS.rect.x * v.s, v.y + RS.rect.y * v.s]; }"
     move = "() => { RS.view.s *= 1.37; RS.view.ox -= 60; RS.view.oy += 35; rsDraw(); }"
     await rs_open_from_file_panel(pg); await pg.evaluate(move)
@@ -1553,7 +1552,6 @@ async def test_resize_screen_keeps_view(pg):
     check('screen: confirm leaves the new canvas exactly on the rectangle', same_view(got, want) and await pg.evaluate("() => gridW === 40 && gridH === 42"), (got, want))
 
 async def test_transform_keeps_view(pg):
-    if APP_FILE != 'pixel_beta.html': return
     await new_canvas(pg)
     await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#AA0000'])
     before = await pg.evaluate(MAIN_VIEW)
