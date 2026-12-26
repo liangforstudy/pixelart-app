@@ -1873,7 +1873,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_5';
+const BUILD_VERSION = 'V2_10_6';
 const STORE_PREFIX = 'pixelBeta:';
 const appStore = {
     getItem: k => localStorage.getItem(STORE_PREFIX + k),
@@ -5001,35 +5001,29 @@ function stageRender(st) {
     if (more.v) st.kick();
 }
 
-const regionScratchA = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
-const regionScratchB = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
-const regionScratchC = (() => { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; return c; })();
+const REGION_CHUNK_TILES = 8;
 function regionTileImage(t) { return new ImageData(new Uint8ClampedArray(stageTilePixels(t, stageScratch)), TILE_SIZE, TILE_SIZE); }
-function regionHookedTile(t, ft, eff) {
-    const a = regionScratchA.getContext('2d'), r = regionScratchC.getContext('2d');
-    a.globalCompositeOperation = 'source-over'; a.globalAlpha = 1;
-    a.putImageData(regionTileImage(t), 0, 0);
-    r.globalCompositeOperation = 'copy'; r.globalAlpha = 1; r.drawImage(regionScratchA, 0, 0); r.globalCompositeOperation = 'source-over';
+function regionHookedImage(t, ft, eff) {
+    const img = regionTileImage(t), d = img.data, src = ft ? stageTilePixels(ft, stageScratch2) : null;
     if (eff.type === 'clip') {
-        if (!ft) return regionScratchC;
-        const b = regionScratchB.getContext('2d');
-        b.putImageData(regionTileImage(ft), 0, 0);
-        a.globalCompositeOperation = 'source-in'; a.globalAlpha = eff.opacity; a.drawImage(regionScratchB, 0, 0);
-        a.globalCompositeOperation = 'source-over'; a.globalAlpha = 1;
-        r.drawImage(regionScratchA, 0, 0);
-        return regionScratchC;
+        if (!src) return img;
+        for (let i = 0; i < d.length; i += 4) {
+            const ba = d[i + 3] / 255, ca = src[i + 3] / 255 * eff.opacity * ba;
+            if (ca <= 0) continue;
+            const oa = ca + ba * (1 - ca);
+            for (let c = 0; c < 3; c++) d[i + c] = Math.round((src[i + c] * ca + d[i + c] * ba * (1 - ca)) / oa);
+            d[i + 3] = Math.round(oa * 255);
+        }
+        return img;
     }
-    const src = ft ? stageTilePixels(ft, stageScratch2) : null, img = new ImageData(TILE_SIZE, TILE_SIZE), md = img.data;
-    for (let i = 0; i < md.length; i += 4) {
+    for (let i = 0; i < d.length; i += 4) {
         const al = src ? src[i + 3] / 255 : 0;
-        const lum = al ? Math.round((0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) * al + 255 * (1 - al)) : 255;
-        md[i + 3] = Math.round(lum * eff.opacity);
+        const lum = al ? (0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) * al + 255 * (1 - al) : 255;
+        d[i + 3] = Math.round(d[i + 3] * lum / 255 * eff.opacity);
     }
-    const b = regionScratchB.getContext('2d');
-    b.putImageData(img, 0, 0);
-    r.globalCompositeOperation = 'destination-in'; r.drawImage(regionScratchB, 0, 0); r.globalCompositeOperation = 'source-over';
-    return regionScratchC;
+    return img;
 }
+function settleCanvas(ctx) { try { ctx.getImageData(0, 0, 1, 1); } catch (e) {} }
 function regionDrawPixelLayer(octx, l, eff, rx, ry, rw, rh, k) {
     const mp = stageSyncLayer(l), ep = eff ? stageSyncLayer(eff) : null;
     const L = k >= 1 ? 0 : Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(1 / k))));
@@ -5037,14 +5031,25 @@ function regionDrawPixelLayer(octx, l, eff, rx, ry, rw, rh, k) {
     const S = TILE_SIZE << L, lv = mp.levels[L], elv = ep ? ep.levels[L] : null;
     const tx0 = Math.max(0, Math.floor(rx / S)), ty0 = Math.max(0, Math.floor(ry / S));
     const tx1 = Math.min(lv.tw - 1, Math.floor((rx + rw - 1) / S)), ty1 = Math.min(lv.th - 1, Math.floor((ry + rh - 1) / S));
-    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-        const kk = tileKey(tx, ty), t = lv.map.get(kk);
-        if (!t) continue;
-        let cv;
-        if (eff) cv = regionHookedTile(t, elv.map.get(kk), eff);
-        else { regionScratchA.getContext('2d').putImageData(regionTileImage(t), 0, 0); cv = regionScratchA; }
-        octx.drawImage(cv, tx * S, ty * S, S, S);
+    const used = [];
+    for (let cy = ty0; cy <= ty1; cy += REGION_CHUNK_TILES) for (let cx = tx0; cx <= tx1; cx += REGION_CHUNK_TILES) {
+        const found = [];
+        for (let ty = cy; ty <= Math.min(ty1, cy + REGION_CHUNK_TILES - 1); ty++) for (let tx = cx; tx <= Math.min(tx1, cx + REGION_CHUNK_TILES - 1); tx++) if (lv.map.get(tileKey(tx, ty))) found.push([tx, ty]);
+        if (!found.length) continue;
+        const ax = Math.min(...found.map(f => f[0])), ay = Math.min(...found.map(f => f[1]));
+        const nx = Math.max(...found.map(f => f[0])) - ax + 1, ny = Math.max(...found.map(f => f[1])) - ay + 1;
+        const cv = document.createElement('canvas'); cv.width = nx * TILE_SIZE; cv.height = ny * TILE_SIZE;
+        const g = cv.getContext('2d');
+        for (const [tx, ty] of found) {
+            const kk = tileKey(tx, ty), t = lv.map.get(kk);
+            g.putImageData(eff ? regionHookedImage(t, elv.map.get(kk), eff) : regionTileImage(t), (tx - ax) * TILE_SIZE, (ty - ay) * TILE_SIZE);
+        }
+        octx.drawImage(cv, ax * S, ay * S, nx * S, ny * S);
+        used.push(cv);
     }
+    if (!used.length) return;
+    settleCanvas(octx);
+    for (const cv of used) cv.width = cv.height = 0;
 }
 function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs, thumb, gW, gH) {
     gW = gW || gridW; gH = gH || gridH;
@@ -5167,7 +5172,8 @@ function treeThumbnailCanvas(tree, gW, gH, bg, size) {
     return flattenTreeRegion(tree, 0, 0, gW, gH, k, false, bg, true, true, gW, gH);
 }
 function serializePixelTiles(l) {
-    const out = [], c = regionScratchA, g = c.getContext('2d');
+    const out = [], c = document.createElement('canvas'); c.width = c.height = TILE_SIZE;
+    const g = c.getContext('2d', { willReadFrequently: true });
     for (const [k, t] of l.tiles) {
         g.putImageData(t.img, 0, 0);
         out.push([tileKeyX(k), tileKeyY(k), c.toDataURL()]);
@@ -6555,7 +6561,7 @@ async function pxtilesToSaveData(file) {
             const iw = Math.max(1, +m.w || 1), ih = Math.max(1, +m.h || 1), k = Math.min(1, REFERENCE_MAX_DIM / Math.max(iw, ih));
             const rc = document.createElement('canvas'); rc.width = Math.max(1, Math.round(iw * k)); rc.height = Math.max(1, Math.round(ih * k));
             const rg = rc.getContext('2d'); rg.imageSmoothingEnabled = k < 1; rg.imageSmoothingQuality = 'high';
-            for (const e of tilesBy.get(m.id) || []) { tg.putImageData(new ImageData(await tileBytes(e), TILE_SIZE, TILE_SIZE), 0, 0); rg.drawImage(tc, (e.k % 65536) * TILE_SIZE * k, Math.floor(e.k / 65536) * TILE_SIZE * k, TILE_SIZE * k, TILE_SIZE * k); }
+            for (const e of tilesBy.get(m.id) || []) { tg.putImageData(new ImageData(await tileBytes(e), TILE_SIZE, TILE_SIZE), 0, 0); rg.drawImage(tc, (e.k % 65536) * TILE_SIZE * k, Math.floor(e.k / 65536) * TILE_SIZE * k, TILE_SIZE * k, TILE_SIZE * k); settleCanvas(rg); }
             out.push(Object.assign(common, geo(m, iw, ih), { type: 'reference', flipH: false, flipV: false, sampling: ['auto', 'pixel', 'smooth'].includes(m.sampling) ? m.sampling : 'auto', mapartMatch: false, mapartScaling: 'pixel', mapartMethod: null, dataURL: rc.toDataURL() }));
         } else if (m.kind === '3d') {
             const lw = Math.max(1, +m.w || 64), lh = Math.max(1, +m.h || 64), b = blobs.get(m.id);
@@ -7549,7 +7555,7 @@ function enterResizeScreen(returnTo){
     RS.rect = {x:0,y:0,w:gridW,h:gridH}; RS.lock=false; RS.snap=false; RS.cssW=0; boxReset(RS);
     try {
         const tree=frames[activeFrameIndex].layerTree, k=Math.min(1, MAX_PREVIEW_SIDE/Math.max(gridW,gridH));
-        RS.art=flattenTreeRegion(tree,0,0,gridW,gridH,k,false,undefined,false);
+        RS.art=flattenTreeRegion(tree,0,0,gridW,gridH,k,false,undefined,true);
         const a=new SelMask(gridW,gridH), rows=Math.max(1,Math.min(TILE_SIZE,Math.floor(4194304/gridW)));
         for(let y=0;y<gridH;y+=rows){ const n=Math.min(rows,gridH-y), d=flattenTreeRegion(tree,0,y,gridW,n,1,undefined,undefined,false).getContext('2d').getImageData(0,0,gridW,n).data, m=new Uint8Array(gridW*n);
             for(let i=0;i<m.length;i++) if(d[i*4+3]>0) m[i]=1;
@@ -14260,6 +14266,7 @@ function openProjectDb() {
                 try { db.close(); } catch (e) {}
                 if (projectDb === db) { projectDb = null; projectStorageState = 'failed'; projectStorageError = 'storage was closed by another tab'; renderStorageStatus(); }
             };
+            db.onclose = () => { if (projectDb === db) reopenProjectDb(); };
             settle({ db, state: 'ready', error: '' });
         };
         req.onerror = () => settle({ db: null, state: 'failed', error: req.error ? (req.error.name + ': ' + req.error.message) : 'unknown error' });
@@ -14372,7 +14379,7 @@ function reportStorageWriteError(err) {
     const name = err && err.name;
     const msg = name === 'QuotaExceededError'
         ? 'Browser storage is full. This project is kept for this session only -- save it as a file (long-press > Save File) or delete old projects.'
-        : "Couldn't save to browser storage" + (err && err.message ? ' (' + err.message + ')' : '') + '. This project is kept for this session only.';
+        : "Couldn't save to browser storage" + (err && (err.message || err.name) ? ' (' + (err.message || err.name) + ')' : '') + '. This project is kept for this session only -- save it as a file to be safe (long-press > Save File).';
     console.warn('project storage write failed:', name, err && err.message);
     showAppToast(msg, 8000);
 }
@@ -14381,6 +14388,20 @@ function persistProject(entry, data) {
     const meta = projectMetaOf(entry);
     try { cloudMarkDirty(meta.id); } catch (_) {}
     if (!projectDb) { if (data != null) projectDataMemory.set(meta.id, data); return; }
+    writeProjectRows(meta, data, false);
+}
+function writeProjectRows(meta, data, retried) {
+    const fail = err => {
+        if (data != null) projectDataMemory.set(meta.id, data);
+        if (retried || !projectDb || (err && err.name === 'QuotaExceededError')) { reportStorageWriteError(err); return; }
+        console.warn('project save interrupted, trying again:', err && (err.message || err.name));
+        reopenProjectDb().then(ok => {
+            const now = projectStore.find(p => p.id === meta.id);
+            if (!now || (data != null && !projectDataMemory.has(meta.id))) return;
+            if (!ok) { reportStorageWriteError(err); return; }
+            writeProjectRows(projectMetaOf(now), data != null ? projectDataMemory.get(meta.id) : null, true);
+        });
+    };
     try {
         const tx = projectDb.transaction(['meta', 'data'], 'readwrite');
         tx.objectStore('meta').put(meta);
@@ -14391,12 +14412,23 @@ function persistProject(entry, data) {
             requestPersistentStorage();
             refreshStorageEstimate();
         };
-        const onFail = () => { if (data != null) projectDataMemory.set(meta.id, data); reportStorageWriteError(tx.error); };
-        tx.onabort = onFail;
-    } catch (e) {
-        if (data != null) projectDataMemory.set(meta.id, data);
-        reportStorageWriteError(e);
-    }
+        tx.onabort = () => fail(tx.error);
+    } catch (e) { fail(e); }
+}
+let projectDbReopening = null;
+function reopenProjectDb() {
+    if (projectDbReopening) return projectDbReopening;
+    projectDbReopening = (async () => {
+        if (document.hidden) await new Promise(r => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); r(); } }));
+        const old = projectDb;
+        const r = await openProjectDb();
+        if (!r.db) return false;
+        if (projectDb !== old) { try { r.db.close(); } catch (e) {} return !!projectDb; }
+        projectDb = r.db;
+        try { if (old) old.close(); } catch (e) {}
+        return true;
+    })().finally(() => { projectDbReopening = null; });
+    return projectDbReopening;
 }
 function deleteProjectRecord(id) {
     projectDataMemory.delete(id);

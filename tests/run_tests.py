@@ -69,7 +69,7 @@ GROUPS = {
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=. pixel_beta.html only.',
               ['test_stage_draws_layers', 'test_stage_follows_camera', 'test_stage_blend_modes', 'test_stage_groups_masks_clips', 'test_stage_vector_and_reference', 'test_stage_falls_back_to_dom', 'test_stage_undo_and_zoom_out', 'test_stage_idle', 'test_stage_renderers']),
     'big-canvas': ('Canvases up to MAX_CANVAS_SIDE (11000): New Canvas/resize limits, paint, bucket fill, undo, flip, save and reopen, export, spritesheet strips, gallery thumbnail, stage zoomed out; at 11000: vector layer tiles, transform screen, resize screen, image import in strips. pixel_beta.html only.',
-                   ['test_big_canvas_4096', 'test_big_paths_match', 'test_big_canvas_11000']),
+                   ['test_big_canvas_4096', 'test_big_paths_match', 'test_big_canvas_11000', 'test_tiled_previews_iphone']),
     'tile-select': ('Tile-aware bucket fill and selections (engine move 4b step 2): buildBucketSample (sampler), computeBucketMask windows (bucketFillWindow, bucketGlobalFill, bucketPass), computeBucketMaskMirrored parts, showBucketPreview, SelMask (wandSelection), wandWindowed, performWandSelection/performReferenceWandSelection, performLassoSelection, applySelectionMask, selection undo, the screen-space #selectionOverlay (drawSelectionAnts). pixel_beta.html only.',
                     ['test_fill_window_matches_whole', 'test_selection_tiles', 'test_selection_big_canvas']),
     'layout': ('Floating bars, top-left #topBar, bottom #floatingBar, panels/drawers opening (togglePanel, closePanel).',
@@ -98,7 +98,7 @@ GROUPS = {
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
     'gallery': ('Hub/gallery and saving: projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
-                ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage']),
+                ['test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
            ['test_3d_import_and_render', 'test_3d_offline_message', 'test_3d_animation_and_idle', 'test_3d_pixel_look_and_map_colours', 'test_3d_orbit_and_light_orb', 'test_3d_bake', 'test_3d_save_and_reopen', 'test_3d_duplicate_and_undo', 'test_3d_demo']),
     'mem-probe': ('Memory probe in the Debug drawer: memProbeStart/memProbeStep/memProbeStop, memProbeShow, setupMemProbe (crash detection on the next load, app-switch survival), #memProbeHold, #memProbeOut. pixel_beta.html only.',
@@ -1716,6 +1716,45 @@ async def test_beta_own_storage(pg):
         check('own storage: the main app still has its own gallery and sign-in', await p.evaluate("() => projectStore.length === 2 && cloud.token === 'main-token'"))
     finally:
         await ctx.close()
+
+async def test_tiled_previews_iphone(pg):
+    r = await pg.evaluate("""async () => {
+      const W = 2959, H = 1948, C = CanvasRenderingContext2D.prototype;
+      gridW = W; gridH = H; layers.forEach(l => shiftLayerForCanvas(l, 0, 0)); syncLayersAfterCanvasSize(); layoutAll();
+      const l = layers[0], blocks = [];
+      for (let j = 0; j < 8; j++) for (let i = 0; i < 12; i++) blocks.push([i * 246 + 60, j * 243 + 60, '#' + ((40 + i * 17) * 65536 + (30 + j * 26) * 256 + 90).toString(16).padStart(6, '0')]);
+      for (const [x, y, c] of blocks) for (let b = 0; b < 100; b++) for (let a = 0; a < 100; a++) l.setU32(x + a, y + b, packColor(c));
+      l.redrawFromData();
+      const rc = document.createElement('canvas'); rc.width = rc.height = 40; const rx = rc.getContext('2d'); rx.fillStyle = '#ff00ff'; rx.fillRect(0, 0, 40, 40);
+      const im = new Image(); im.src = rc.toDataURL(); await im.decode();
+      const ref = new ReferenceLayer('ref', im); ref.gx = 0; ref.gy = 0; ref.gw = 40; ref.gh = 40; addLayer(ref); reindexDom(); setActiveLayer(0);
+      const od = C.drawImage, op = C.putImageData, og = C.getImageData, waiting = new Map(); let late = 0;
+      C.drawImage = function (src, ...a) { if (src instanceof HTMLCanvasElement) waiting.set(src, this.canvas); return od.call(this, src, ...a); };
+      C.putImageData = function (...a) { if (waiting.has(this.canvas)) late++; return op.apply(this, a); };
+      C.getImageData = function (...a) { for (const [s, d] of waiting) if (d === this.canvas) waiting.delete(s); return og.apply(this, a); };
+      const wrong = (cv, k, ox = 0, oy = 0) => { const g = cv.getContext('2d'); let n = 0; for (const [x, y, c] of blocks) { const X = Math.floor((x + 50 - ox) * k), Y = Math.floor((y + 50 - oy) * k); if (X < 1 || Y < 1 || X >= cv.width - 1 || Y >= cv.height - 1) continue; const p = og.call(g, X, Y, 1, 1).data, v = parseInt(c.slice(1), 16); if (Math.abs(p[0] - (v >> 16)) > 3 || Math.abs(p[1] - (v >> 8 & 255)) > 3 || p[3] !== 255) n++; } return n; };
+      const out = {}, tree = frames[activeFrameIndex].layerTree;
+      const run = (name, f) => { late = 0; waiting.clear(); const bad = f(); out[name] = [bad, late]; };
+      run('layer thumbnail', () => { const c = pixelLayerPreview(l, 400); return wrong(c, 400 / W); });
+      run('gallery thumbnail', () => { const c = treeThumbnailCanvas(tree, W, H, null, 400); return wrong(c, 400 / W); });
+      run('export strip', () => wrong(flattenTreeRegion(tree, 0, 0, W, 256, 1, false, null, false, false, W, H), 1));
+      run('transform', () => { xfOpen(); const c = xfLiveComposite({ x: 0, y: 0, w: W, h: H, k: .5 }); const n = wrong(c, .5); xfCancel(); return n; });
+      run('resize screen', () => { enterResizeScreen('editor'); const n = wrong(RS.art, 1), p = og.call(RS.art.getContext('2d'), 20, 20, 1, 1).data; out.ref = [p[0], p[1], p[2]]; rsDiscard(); return n; });
+      C.drawImage = od; C.putImageData = op; C.getImageData = og;
+      return out; }""")
+    for name in ('layer thumbnail', 'gallery thumbnail', 'export strip', 'transform', 'resize screen'):
+        check('tiled previews: ' + name + ' is right at 2959 x 1948 and never reuses a canvas it has just drawn from', r[name] == [0, 0], r[name])
+    check('tiled previews: the resize screen shows reference layers too', r['ref'] == [255, 0, 255], r['ref'])
+
+async def test_save_retries(pg):
+    if APP_FILE != 'pixel_beta.html': return
+    read = "(id) => new Promise(r => { const q = projectDb.transaction('data').objectStore('data').get(id); q.onsuccess = () => r(q.result && q.result.data.name); })"
+    toast = "() => { const t = document.getElementById('appToast'); return t.style.display === 'block' ? t.textContent : ''; }"
+    await pg.evaluate("() => { hideAppToast(); const t = projectDb.transaction.bind(projectDb); let n = 0; projectDb.transaction = (...a) => { const x = t(...a); if (a[1] === 'readwrite' && !n++) queueMicrotask(() => x.abort()); return x; }; }")
+    pid = await pg.evaluate("() => saveCurrentStateToStore(null, 'Retry me')"); await pg.wait_for_timeout(700)
+    check('save retry: an interrupted save is written again, with no error', await pg.evaluate(read, pid) == 'Retry me' and "Couldn't" not in await pg.evaluate(toast) and await pg.evaluate("(id) => !projectDataMemory.has(id)", pid), await pg.evaluate(toast))
+    pid = await pg.evaluate("() => { projectDb.close(); return saveCurrentStateToStore(null, 'After close'); }"); await pg.wait_for_timeout(700)
+    check('save retry: storage closed by the phone is reopened', await pg.evaluate(read, pid) == 'After close')
 
 async def test_resize_from_gallery(pg):
     await pg.evaluate(DRAW, [[[0, 0]], '#ABCDEF'])
