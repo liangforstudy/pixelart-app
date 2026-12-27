@@ -1153,6 +1153,8 @@
             #pnToolGrid { grid-template-columns: repeat(14, 1fr); }
             #pnOpts { bottom: calc(47px + var(--pn-sab)); }
         }
+        @media (max-width: 1079px) { .pn-roomy { display: none !important; } }
+        @media (max-width: 879px) { .pn-mid { display: none !important; } }
         @media (max-width: 369px) { #pnRoot #pnSwapTop, #pnRoot #pnDeselect { display: none !important; } }
         @media (prefers-reduced-motion: reduce) { #pnToolChip .pn-chev { transition: none; } }
     </style>
@@ -2070,7 +2072,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_33';
+const BUILD_VERSION = 'V2_8_34';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -14735,6 +14737,8 @@ function xfOpen() {
         XF.kind = 'reference';
         XF.src = layer.mapartMatchActive() ? layer.image : layer.el; XF.srcData = null;
         XF.st0 = { cx: layer.gx + layer.gw / 2, cy: layer.gy + layer.gh / 2, w: layer.gw, h: layer.gh, rot: layer.rotation || 0, fh: !!layer.flipH, fv: !!layer.flipV };
+    } else if (XF.paste) {
+        xfSetupPaste(layer);
     } else {
         XF.kind = layer instanceof ImageLayer ? 'image' : 'pixel';
         const rgba = xfLayerRGBA(layer);
@@ -17737,6 +17741,9 @@ const PN_ICONS = {
     vshape: '<path d="M12 3.500l8 6-3 10H7l-3-10z" fill="#2a5f8a"/>',
     vedit: '<path d="M5 18C6 8 13 6 19 6"/><rect x="3" y="16" width="4" height="4" fill="#4ab1ff" stroke="none"/><rect x="17" y="4" width="4" height="4" fill="#4ab1ff" stroke="none"/><path d="M12 12l7 3-3 1.200L14.800 19z" fill="#e8e8ea"/>',
     vmove: '<path d="M4 7C9 2 14 12 20 7"/><path d="M12 13v8M8 17h8M12 13l-1.500 1.500M12 13l1.500 1.500M12 21l-1.500-1.500M12 21l1.500-1.500M8 17l1.500-1.500M8 17l1.500 1.500M16 17l-1.500-1.500M16 17l-1.500 1.500"/>',
+    cut: '<circle cx="6.500" cy="17.500" r="2.700" stroke="#5cb8ff"/><circle cx="17.500" cy="17.500" r="2.700" stroke="#5cb8ff"/><path d="M8 15.200L16.500 3.500M16 15.200L7.500 3.500"/>',
+    copy: '<rect x="4" y="3.500" width="11" height="13" rx="1"/><rect x="9" y="7.500" width="11" height="13" rx="1" fill="#2a5f8a"/>',
+    paste: '<rect x="4.500" y="4.500" width="13" height="16" rx="1.500"/><path d="M8.500 4.500a2.500 2.500 0 0 1 5 0V6.500h-5z" fill="#ffd257" stroke="#ffd257"/><rect x="10.500" y="10.500" width="10" height="10.500" rx="1" fill="#2a5f8a"/>',
     undo: '<path d="M8.500 4.500L4 9l4.500 4.500M4.500 9H14a5.500 5.500 0 0 1 0 11h-4" stroke="#5cb8ff" stroke-width="2"/>',
     redo: '<path d="M15.500 4.500L20 9l-4.500 4.500M19.500 9H10a5.500 5.500 0 0 0 0 11h4" stroke="#5cb8ff" stroke-width="2"/>',
     save: '<path d="M4 4h13l3 3v13H4z"/><path d="M8 4v5h7V4M7.500 20v-7h9v7"/>',
@@ -17855,13 +17862,17 @@ function pnMenus() {
             { t: 'Open project…', f: () => projectInput.click() },
             { t: 'Save project file', k: 'Ctrl+S', f: saveProject },
             { t: 'Export PNG', f: () => saveImage() },
-            { t: 'Copy picture', f: copyToClipboard }, 0,
+            { t: 'Copy whole picture', f: copyToClipboard }, 0,
             { t: 'More file options…', f: () => openPanel('file') },
             { t: 'Back to gallery', f: goToMainMenu } ] },
         { name: 'Edit', items: [
             { t: 'Undo', k: 'Ctrl+Z', f: undo, off: !undoStack.length },
             { t: 'Redo', k: 'Ctrl+Y', f: redo, off: !redoStack.length },
             { t: 'History…', k: 'F6', f: () => togglePanel('history') }, 0,
+            { t: 'Cut', k: 'Ctrl+X', f: pnCut, off: !px },
+            { t: 'Copy', k: 'Ctrl+C', f: pnCopy, off: !px },
+            { t: 'Paste', k: 'Ctrl+V', f: () => pnPaste(false) },
+            { t: 'Paste into new layer', k: 'Ctrl+Shift+V', f: () => pnPaste(true) }, 0,
             { t: 'Select all', k: 'Ctrl+A', f: pnSelectAll, off: pnIsVector() },
             { t: 'Deselect', k: 'Ctrl+D', f: deselect, off: !sel },
             { t: 'Erase selection', k: 'Delete', f: pnEraseSelection, off: !sel || !px },
@@ -17925,14 +17936,17 @@ function pnBuildTop() {
     const mb = add('pn-ib pn-phone-only', pnIcon('menu'), 'Menu', b => pnShowMenu('all', b), 'pnMenuBtn'); mb.dataset.menu = 'all'; mb.setAttribute('aria-expanded', 'false');
     pnMenus().forEach(x => { const b = add('pn-menu-btn pn-wide-only', x.name, x.name, el => pnShowMenu(x.name, el)); b.dataset.menu = x.name; b.setAttribute('aria-expanded', 'false'); b.onpointerenter = e => { if (e.pointerType === 'mouse' && pnOpenMenu && pnOpenMenu !== x.name) pnShowMenu(x.name, b); }; });
     div('pn-div pn-wide-only');
-    add('pn-ib pn-wide-only', pnIcon('save'), 'Save project file (Ctrl+S)', () => uiAction(saveProject));
+    add('pn-ib pn-wide-only pn-roomy', pnIcon('save'), 'Save project file (Ctrl+S)', () => uiAction(saveProject));
+    add('pn-ib pn-wide-only pn-roomy', pnIcon('cut'), 'Cut (Ctrl+X)', () => uiAction(pnCut), 'pnCutBtn');
+    add('pn-ib pn-wide-only pn-roomy', pnIcon('copy'), 'Copy (Ctrl+C)', () => uiAction(pnCopy), 'pnCopyBtn');
+    add('pn-ib pn-wide-only pn-roomy', pnIcon('paste'), 'Paste (Ctrl+V)', () => uiAction(() => pnPaste(false)), 'pnPasteBtn');
     add('pn-ib', pnIcon('undo'), 'Undo (Ctrl+Z)', () => uiAction(undo), 'pnUndo');
     add('pn-ib', pnIcon('redo'), 'Redo (Ctrl+Y)', () => uiAction(redo), 'pnRedo');
     add('pn-ib', pnIcon('deselect'), 'Deselect (Ctrl+D)', () => uiAction(deselect), 'pnDeselect');
-    add('pn-ib pn-wide-only', pnIcon('grid'), 'Pixel grid', () => uiAction(toggleGridLines), 'pnGrid');
+    add('pn-ib pn-wide-only pn-roomy', pnIcon('grid'), 'Pixel grid', () => uiAction(toggleGridLines), 'pnGrid');
     div('pn-gap');
     add('pn-ib pn-wide-only', pnIcon('tools'), 'Tools window (F5)', pnToggleTools, 'pnWinTools');
-    add('pn-ib pn-wide-only', pnIcon('history'), 'History window (F6)', () => togglePanel('history'), 'pnWinHistory');
+    add('pn-ib pn-wide-only pn-mid', pnIcon('history'), 'History window (F6)', () => togglePanel('history'), 'pnWinHistory');
     add('pn-ib pn-phone-only', pnIcon('swap'), 'Swap colours (X)', () => uiAction(pnSwapColours), 'pnSwapTop');
     const c = add('pn-phone-only', '<i class="pn-chip"></i><i class="pn-chip"></i>', 'Colours', () => togglePanel('colors'), 'pnColourTop');
     add('pn-ib', pnIcon('layers'), 'Layers window (F7)', () => togglePanel('layers'), 'pnWinLayers');
@@ -17963,7 +17977,7 @@ function pnOptionDefs() {
     const act = (label, fn, off, on) => out.push({ type: 'act', label, fn, off, on });
     const S = window.pixelToolState, put = (k, elId) => v => { S[k] = v; const e = pnEl(elId); if (e) e.value = v; updateUI(); };
     const mode = () => seg('Mode', [['replace', 'Replace'], ['add', 'Add'], ['subtract', 'Subtract']], () => pixelSelectionMode, setPixelSelectionMode);
-    const selActs = () => { act('Move / resize', () => xfOpen(), !sel); if (px) act('Erase', pnEraseSelection, !sel); act('Deselect', deselect, !sel); };
+    const selActs = () => { if (px) { act('Copy', pnCopy, !sel); act('Cut', pnCut, !sel); } act('Paste', () => pnPaste(false)); act('Move / resize', () => xfOpen(), !sel); if (px) act('Erase', pnEraseSelection, !sel); act('Deselect', deselect, !sel); };
     if (id === 'brush' || id === 'softBrush') {
         range('Brush width', 1, 100, ' px', () => S.brushSize, put('brushSize', 'pixel-brush-size'), true);
         if (!fallback.softBrush) seg('Edge', [['brush', 'Hard'], ['softBrush', 'Soft']], () => currentTool, handleToolBtn);
@@ -18035,7 +18049,7 @@ function pnSyncNow() {
     const p = pnPrimaryColour(), top = pnEl('pnColourTop');
     pnPaintChip(pnEl('pnPrimary'), p); pnPaintChip(pnEl('pnSecondary'), pnSecondaryColour);
     pnPaintChip(top.lastElementChild, p); pnPaintChip(top.firstElementChild, pnSecondaryColour);
-    pnEl('pnUndo').disabled = !undoStack.length; pnEl('pnRedo').disabled = !redoStack.length; pnEl('pnDeselect').disabled = !pnHasSelection();
+    pnEl('pnUndo').disabled = !undoStack.length; pnEl('pnRedo').disabled = !redoStack.length; pnEl('pnCutBtn').disabled = pnEl('pnCopyBtn').disabled = !isPixelLike(activeLayer()); pnEl('pnDeselect').disabled = !pnHasSelection();
     const on = (id, v) => { const b = pnEl(id); b.classList.toggle('on', !!v); b.setAttribute('aria-pressed', String(!!v)); };
     on('pnGrid', showGridLines); on('pnWinTools', pnPrefs.tools); on('pnWinHistory', openPanelName === 'history'); on('pnWinLayers', openPanelName === 'layers'); on('pnWinColours', openPanelName === 'colors'); on('pnColourTop', openPanelName === 'colors');
     pnEl('pnHint').textContent = pnCurrent().hint; pnEl('pnSize').textContent = gridW + ' × ' + gridH; pnSyncZoom();
@@ -18097,6 +18111,189 @@ function pnCursorMove(e) {
     const x = Math.floor((dx * Math.cos(a) - dy * Math.sin(a)) / k + gridW / 2), y = Math.floor((dx * Math.sin(a) + dy * Math.cos(a)) / k + gridH / 2);
     pnEl('pnCursor').textContent = x >= 0 && y >= 0 && x < gridW && y < gridH ? x + ', ' + y : '';
 }
+const PN_CLIP_MAX = 16000000, MAX_PASTE_SIDE = 4096;
+let pnClip = null, pnClipFresh = false;
+function pnPixelReader(layer) {
+    if (typeof layer.getU32 === 'function') return (x, y) => layer.getU32(x, y);
+    if (layer.imageData) { const d = new Uint32Array(layer.imageData.data.buffer, layer.imageData.data.byteOffset, layer.gridW * layer.gridH); return (x, y) => d[y * layer.gridW + x]; }
+    const seen = new Map();
+    return (x, y) => {
+        const v = layer.pixelData[x][y]; if (v == null) return 0;
+        let u = seen.get(v);
+        if (u === undefined) { const c = parseStoredColor(v); u = c ? ((Math.round(c.a * 255) << 24) | (c.b << 16) | (c.g << 8) | c.r) >>> 0 : 0; seen.set(v, u); }
+        return u;
+    };
+}
+function pnCopyBounds(layer) {
+    if (hasWandSelection()) return typeof wandSelection.bounds === 'function' ? wandSelection.bounds() : selectionBoundsFromMask(wandSelection);
+    if (selection) return { x0: Math.max(0, selection.x0), y0: Math.max(0, selection.y0), x1: Math.min(gridW - 1, selection.x1), y1: Math.min(gridH - 1, selection.y1) };
+    if (typeof tileContentBounds === 'function') return tileContentBounds(layer);
+    const at = pnPixelReader(layer); let x0 = gridW, y0 = gridH, x1 = -1, y1 = -1;
+    for (let y = 0; y < gridH; y++) for (let x = 0; x < gridW; x++) if (at(x, y) >>> 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    return x1 < 0 ? null : { x0, y0, x1, y1 };
+}
+function pnHardAlpha() { return ['portrait', 'sprite', 'mapart'].includes(selectedProfile); }
+function pnPieceCanvas(pieceW, pieceH) { const c = document.createElement('canvas'); c.width = pieceW; c.height = pieceH; return c; }
+function pnClipCanvas(data, w, h) { const c = pnPieceCanvas(w, h); c.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0); return c; }
+function pnCopy() {
+    const layer = activeLayer();
+    if (!isPixelLike(layer)) { showAppToast('Copy works on pixel layers. Pick one in Layers first.', 3000); return false; }
+    const b = pnCopyBounds(layer);
+    if (!b || b.x1 < b.x0 || b.y1 < b.y0) { showAppToast('There is nothing here to copy.', 2500); return false; }
+    const w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
+    if (w * h > PN_CLIP_MAX) { showAppToast('That area is too big to copy. Select 4000 × 4000 or less.', 3500); return false; }
+    const at = pnPixelReader(layer), wand = hasWandSelection() ? wandSelection : null, px = new Uint32Array(w * h), mask = wand ? new Uint8Array(w * h) : null;
+    const inside = !wand ? null : typeof wand.get === 'function' ? (x, y) => wand.get(x, y) : (x, y) => wand[y * gridW + x];
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+        if (inside && !inside(b.x0 + x, b.y0 + y)) continue;
+        if (mask) mask[i] = 1;
+        px[i] = at(b.x0 + x, b.y0 + y);
+    }
+    pnClip = { w, h, x: b.x0, y: b.y0, data: new Uint8ClampedArray(px.buffer), mask };
+    pnClipFresh = true;
+    try {
+        const png = new Promise((ok, no) => pnClipCanvas(pnClip.data, w, h).toBlob(v => v ? ok(v) : no(new Error('no image')), 'image/png'));
+        png.catch(() => {});
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]).catch(err => traceLog('system clipboard write failed: ' + (err && err.message)));
+    } catch (err) { traceLog('system clipboard not available: ' + (err && err.message)); }
+    showAppToast('Copied ' + w + ' × ' + h, 1500);
+    return true;
+}
+function pnCut() {
+    if (!pnCopy()) return;
+    if (pnHasSelection()) pnEraseSelection(); else executeClear();
+}
+function pnSameAsClip(c) {
+    if (!pnClip || pnClip.w !== c.w || pnClip.h !== c.h) return false;
+    const a = pnClip.data, b = c.data;
+    for (let i = 0; i < a.length; i += 4) {
+        if (Math.abs(a[i + 3] - b[i + 3]) > 2) return false;
+        if (a[i + 3] > 250 && (Math.abs(a[i] - b[i]) > 3 || Math.abs(a[i + 1] - b[i + 1]) > 3 || Math.abs(a[i + 2] - b[i + 2]) > 3)) return false;
+    }
+    return true;
+}
+async function pnClipFromBlob(blob) {
+    const url = URL.createObjectURL(blob), img = new Image();
+    try {
+        await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('That picture could not be read.')); img.src = url; });
+        const k = Math.min(1, Math.sqrt(PN_CLIP_MAX / (img.naturalWidth * img.naturalHeight)), MAX_PASTE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.floor(img.naturalWidth * k)), h = Math.max(1, Math.floor(img.naturalHeight * k));
+        const c = pnPieceCanvas(w, h);
+        const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+        const got = { w, h, x: null, y: null, data: g.getImageData(0, 0, w, h).data, mask: null };
+        return pnSameAsClip(got) ? pnClip : got;
+    } finally { URL.revokeObjectURL(url); }
+}
+function pnPlacePaste(c) {
+    const fit = Math.min(1, gridW / c.w, gridH / c.h), w = Math.max(1, Math.round(c.w * fit)), h = Math.max(1, Math.round(c.h * fit));
+    const keeps = fit === 1 && c.x != null && c.x + w <= gridW && c.y + h <= gridH;
+    return { w, h, x: keeps ? c.x : Math.floor((gridW - w) / 2), y: keeps ? c.y : Math.floor((gridH - h) / 2), fitted: fit < 1 };
+}
+function pnPasteData(c) {
+    const data = new Uint8ClampedArray(c.data);
+    if (pnHardAlpha()) for (let i = 3; i < data.length; i += 4) data[i] = data[i] >= 128 ? 255 : 0;
+    return data;
+}
+function pnPasteClip(c, newLayer) {
+    if (!c || !pnEditorShown() || XF.open || RS.open) return;
+    if (!newLayer && isPixelLike(activeLayer())) pnPasteFloating(c); else pnPasteNewLayer(c);
+}
+function pnPasteFloating(c) {
+    XF.paste = { ...c, data: pnPasteData(c), at: pnPlacePaste(c) };
+    const ok = xfOpen(), fitted = XF.paste.at.fitted;
+    XF.paste = null; XF.pasting = !!ok;
+    if (ok) showAppToast(fitted ? 'Shrunk to fit the canvas. Drag to place it, then tap Done.' : 'Drag to place it, then tap Done.', 2500);
+}
+function xfSetupPaste(layer) {
+    const p = XF.paste, mask = p.mask;
+    XF.src = pnClipCanvas(p.data, p.w, p.h); XF.srcW = p.w; XF.srcH = p.h; XF.srcX = XF.srcY = 0;
+    if (typeof xfLayerRGBA === 'function') {
+        XF.kind = layer instanceof ImageLayer ? 'image' : 'pixel';
+        XF.srcData = p.data; XF.srcMask = mask || new Uint8Array(p.w * p.h).fill(1);
+        XF.baseData = xfLayerRGBA(layer); XF.base = pnClipCanvas(XF.baseData, gridW, gridH);
+    } else {
+        const px = new Uint32Array(p.data.buffer);
+        XF.kind = 'pixel'; XF.isSel = () => false;
+        XF.srcRead = (u, v) => px[v * p.w + u]; XF.srcMask = (u, v) => mask ? !!mask[v * p.w + u] : true;
+    }
+    XF.hadSelection = true; XF.selBefore = selectionSnapshot();
+    XF.st0 = { cx: p.at.x + p.at.w / 2, cy: p.at.y + p.at.h / 2, w: p.at.w, h: p.at.h, rot: 0, fh: false, fv: false };
+}
+function pnPasteNewLayer(c) {
+    const at = pnPlacePaste(c); let data = pnPasteData(c);
+    if (at.fitted) {
+        const s = pnPieceCanvas(at.w, at.h);
+        const g = s.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = !pnHardAlpha() && xfPrefs.interp !== 'nearest';
+        g.drawImage(pnClipCanvas(data, c.w, c.h), 0, 0, at.w, at.h); data = g.getImageData(0, 0, at.w, at.h).data;
+    }
+    const before = captureTreeState(), photo = typeof shouldUseImageMode === 'function' && window.ImageLayer && selectedProfile === 'pixelArt' && shouldUseImageMode(gridW, gridH);
+    const l = photo ? new ImageLayer('Pasted', gridW, gridH) : new PixelLayer('Pasted', gridW, gridH), seen = new Map();
+    addLayer(l); reindexDom(); setActiveLayer(layers.indexOf(l));
+    const px = new Uint32Array(data.buffer);
+    if (photo) {
+        const d = new Uint32Array(l.imageData.data.buffer);
+        for (let y = 0; y < at.h; y++) d.set(px.subarray(y * at.w, (y + 1) * at.w), (at.y + y) * gridW + at.x);
+        l.redrawFromData();
+    } else bulkPixelWrite(() => {
+        for (let y = 0, i = 0; y < at.h; y++) for (let x = 0; x < at.w; x++, i++) {
+            const u = px[i]; if (!(u >>> 24)) continue;
+            let v = seen.get(u);
+            if (v === undefined) {
+                const r = u & 255, gg = u >>> 8 & 255, b = u >>> 16 & 255, a = u >>> 24;
+                v = a === 255 ? rgbToHexBytes(r, gg, b) : 'rgba(' + r + ',' + gg + ',' + b + ',' + (a / 255).toFixed(4) + ')';
+                if (selectedProfile === 'mapart') v = mapartSnapColor(v);
+                if (seen.size < 65536) seen.set(u, v);
+            }
+            l.plot(at.x + x, at.y + y, v);
+        }
+    });
+    pushTreeOperation('Paste into new layer', before);
+    refreshHookedComposites(); renderLayersPanel(); pnSync();
+    showAppToast(at.fitted ? 'Pasted into a new layer, shrunk to fit the canvas.' : 'Pasted into a new layer.', 2000);
+}
+async function pnPaste(newLayer) {
+    if (pnClip && pnClipFresh) { pnPasteClip(pnClip, newLayer); return; }
+    let blob = null, blocked = false;
+    try {
+        for (const it of await navigator.clipboard.read()) { const t = it.types.find(x => x.startsWith('image/')); if (t) { blob = await it.getType(t); break; } }
+    } catch (err) { blocked = true; traceLog('clipboard read failed: ' + (err && err.message)); }
+    await pnPasteBlob(blob, newLayer, blocked);
+}
+async function pnPasteBlob(blob, newLayer, blocked) {
+    let c = pnClip;
+    if (blob) { try { c = await pnClipFromBlob(blob); } catch (err) { showAppToast(err.message, 3000); return; } }
+    if (!c) { showAppToast(blocked ? 'The browser didn\'t let the app read the clipboard. Allow pasting and try again.' : 'There is no picture to paste. Copy one first.', 3500); return; }
+    pnPasteClip(c, newLayer);
+}
+function pnClipboardBusy(t) {
+    const pal = pnEl('globalCommandPalette');
+    return !pnEditorShown() || XF.open || RS.open || isDrawing || (keyTargetIsTextField(t) && t.type !== 'range') || (pal && pal.style.display !== 'none');
+}
+function pnClipKeydown(e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || e.repeat || pnClipboardBusy(e.target)) return;
+    const k = e.key.toLowerCase();
+    if (k === 'c' && !e.shiftKey) { e.preventDefault(); uiAction(pnCopy); }
+    else if (k === 'x' && !e.shiftKey) { e.preventDefault(); uiAction(pnCut); }
+    else if (k === 'v' && (e.shiftKey || (pnClip && pnClipFresh))) { e.preventDefault(); uiAction(() => pnPaste(e.shiftKey)); }
+}
+function pnPasteEvent(e) {
+    if (pnClipboardBusy(e.target)) return;
+    const f = [...(e.clipboardData ? e.clipboardData.files : [])].find(x => x.type.startsWith('image/'));
+    e.preventDefault(); pnPasteBlob(f || null, false, false);
+}
+(function setupPixelClipboard() {
+    window.addEventListener('keydown', pnClipKeydown);
+    document.addEventListener('paste', pnPasteEvent);
+    window.addEventListener('blur', () => { pnClipFresh = false; });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pnClipFresh = false; });
+    const open = window.xfOpen; window.xfOpen = function () { XF.pasting = false; return open.apply(this, arguments); };
+    const done = window.xfDone; window.xfDone = function () {
+        const was = XF.pasting, top = undoStack[undoStack.length - 1]; XF.pasting = false;
+        const r = done.apply(this, arguments), now = undoStack[undoStack.length - 1];
+        if (was && now && now !== top) now.label = 'Paste';
+        return r;
+    };
+})();
 (function setupPaintnetToolbar() {
     pnBuildTop();
     pnEl('pnSwap').innerHTML = pnIcon('swap'); pnEl('pnSwap').title = 'Swap colours (X)';

@@ -46,6 +46,8 @@ def check(name, ok, detail=''):
 GROUPS = {
     'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
                  ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
+    'clipboard': ('Copy, cut and paste: pnClip, pnCopy, pnCut, pnPaste, pnPasteEvent, pnPasteFloating + xfSetupPaste (XF.paste in xfOpen), pnPasteNewLayer, pnClipFromBlob, pnPlacePaste.',
+                  ['test_clip_copy_paste', 'test_clip_shapes_and_cut', 'test_clip_new_layer', 'test_clip_outside_pictures', 'test_clip_profiles_and_layers', 'test_clip_photo_canvas', 'test_clip_toolbar_widths']),
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
@@ -338,6 +340,117 @@ async def test_pn_classic_switch(pg):
     await p2.goto(BASE_URL + APP_FILE); await p2.wait_for_timeout(1200)
     check('pn switch: a new visitor gets the Paint.NET style', await p2.evaluate("() => document.body.classList.contains('pn')"))
     await p2.close()
+
+XF_SHUT = "() => new Promise(r => { const t0 = performance.now(); (function w() { if (!XF.open && !XF.closing || performance.now() - t0 > 5000) return r(); setTimeout(w, 30); })(); })"
+
+async def clip_done(pg):
+    await pg.evaluate("() => xfDone()"); await pg.evaluate(XF_SHUT)
+
+async def clip_event(pg, w, h, colour):
+    await pg.evaluate("""([w, h, col]) => new Promise(r => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, h);
+        c.toBlob(b => { const d = new DataTransfer(); d.items.add(new File([b], 'x.png', { type: 'image/png' })); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); setTimeout(r, 500); }); })""", [w, h, colour])
+
+async def test_clip_copy_paste(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate(DRAW, [[[5, 5], [6, 5]], '#FF0000']); await pg.evaluate(DRAW, [[[15, 5]], '#0000FF'])
+    await pg.evaluate("() => { handleToolBtn('select'); selection = { x0: 5, y0: 5, x1: 6, y1: 5 }; updateSelectionBox(); }")
+    await pg.keyboard.press('Control+c')
+    check('clip: copy keeps the picture and takes the selected pixels', await px(pg, 5, 5) == '#FF0000' and await pg.evaluate("() => [pnClip.w, pnClip.h, pnClip.x, pnClip.y]") == [2, 1, 5, 5])
+    n = await pg.evaluate("() => undoStack.length")
+    await pg.keyboard.press('Control+v'); await pg.wait_for_timeout(700)
+    check('clip: paste floats in the Transform screen, nothing changed yet', await pg.evaluate("() => XF.open && XF.pasting && undoStack.length") == n)
+    for _ in range(10): await pg.evaluate("() => xfNudge(1, 0)")
+    moved = await pg.evaluate("() => XF.st.cx - XF.st0.cx")
+    await pg.keyboard.press('Enter'); await pg.evaluate(XF_SHUT)
+    got = [await px(pg, x, 5) for x in (5, 6, 15, 16)]
+    check('clip: pasting leaves the original pixels alone', moved == 10 and got == ['#FF0000'] * 4, [moved, got])
+    check('clip: one undo step, named Paste', await pg.evaluate("() => [undoStack.length, historyEntryLabel(undoStack[undoStack.length - 1], 0)]") == [n + 1, 'Paste'])
+    check('clip: what was pasted stays selected', await pg.evaluate("() => { const b = pnCopyBounds(activeLayer()); return [b.x0, b.y0, b.x1, b.y1]; }") == [15, 5, 16, 5])
+    await pg.evaluate("() => undo()")
+    check('clip: undo brings back what was underneath', [await px(pg, 15, 5), await px(pg, 16, 5)] == ['#0000FF', None])
+    await pg.evaluate("() => redo()")
+    check('clip: redo pastes again', await px(pg, 15, 5) == '#FF0000')
+    n = await pg.evaluate("() => undoStack.length")
+    await pg.keyboard.press('Control+v'); await pg.wait_for_timeout(700); await pg.keyboard.press('Escape'); await pg.evaluate(XF_SHUT)
+    check('clip: Escape cancels a paste', await pg.evaluate("() => undoStack.length") == n)
+
+async def test_clip_shapes_and_cut(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#00AA00'])
+    await pg.evaluate(DRAW, [[[4, 4], [5, 5]], '#FFAA00'])
+    await pg.evaluate("() => { handleToolBtn('wand'); wandGlobal = true; }"); await tap(pg, 4, 4)
+    await pg.keyboard.press('Control+x')
+    check('clip: cut with the wand takes only the selected colour', [await px(pg, 4, 4), await px(pg, 5, 5), await px(pg, 6, 6)] == [None, None, '#00AA00'])
+    a = await pg.evaluate("() => { const u = new Uint32Array(pnClip.data.buffer); return [pnClip.w, pnClip.h, [...pnClip.mask], [...u].map(v => v >>> 24)]; }")
+    check('clip: the copied shape is not a full rectangle', a == [2, 2, [1, 0, 0, 1], [255, 0, 0, 255]], a)
+    await pg.keyboard.press('Control+v'); await pg.wait_for_timeout(600); await clip_done(pg)
+    check('clip: pastes back in the same place', [await px(pg, 4, 4), await px(pg, 5, 5), await px(pg, 4, 5)] == ['#FFAA00', '#FFAA00', '#00AA00'])
+    await pg.evaluate("() => deselect()"); await pg.keyboard.press('Control+x')
+    check('clip: cut with no selection takes the whole layer', await pg.evaluate("() => pnClip.w === 4 && pnClip.h === 4 && activeLayer().pixelData.every(c => c.every(v => v == null))"))
+    await pg.evaluate("() => undo()")
+    check('clip: and undo restores it', await px(pg, 6, 6) == '#00AA00')
+
+async def test_clip_new_layer(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate(DRAW, [[[3, 4]], '#FF0000'])
+    await pg.keyboard.press('Control+c'); n = await pg.evaluate("() => layers.length")
+    await pg.keyboard.press('Control+Shift+v'); await pg.wait_for_timeout(300)
+    check('clip new layer: added, active and holding the pixels in place', await pg.evaluate("() => [layers.length, activeLayer().name]") == [n + 1, 'Pasted'] and await px(pg, 3, 4) == '#FF0000')
+    await pg.evaluate("() => undo()")
+    check('clip new layer: one undo removes it', await pg.evaluate("() => layers.length") == n)
+    await pg.evaluate("() => redo()")
+    check('clip new layer: redo brings it back with its pixels', await pg.evaluate("() => layers.some(l => l.name === 'Pasted' && l.pixelData[3][4] === '#FF0000')"))
+    await pg.evaluate("() => { addVectorLayer(); }"); await pg.keyboard.press('Control+v'); await pg.wait_for_timeout(300)
+    check('clip new layer: pasting on a vector layer makes a pixel layer', await pg.evaluate("() => !XF.open && isPixelLike(activeLayer()) && layers.filter(l => l.name === 'Pasted').length") == 2)
+
+async def test_clip_outside_pictures(pg):
+    await pg.evaluate(PN_ON)
+    await clip_event(pg, 6, 4, '#12AB34')
+    check('clip outside: a picture from another app opens as a paste, centred', await pg.evaluate("() => XF.open && [XF.st.w, XF.st.h, XF.st.cx, XF.st.cy]") == [6, 4, 16, 16])
+    await clip_done(pg)
+    check('clip outside: its pixels land exactly', [await px(pg, 13, 14), await px(pg, 18, 17), await px(pg, 19, 17)] == ['#12AB34', '#12AB34', None])
+    await clip_event(pg, 200, 100, '#0000FF')
+    check('clip outside: a big picture shrinks to fit', await pg.evaluate("() => XF.open && [XF.st.w, XF.st.h]") == [32, 16])
+    await pg.evaluate("() => xfCancel()"); await pg.evaluate(XF_SHUT)
+    await pg.evaluate("() => { deselect(); const l = activeLayer(); l.plot(2, 2, '#FF00FF'); l.redrawFromData(); selection = { x0: 2, y0: 2, x1: 3, y1: 3 }; pnCopy(); pnClipFresh = false; }")
+    await pg.evaluate("""() => new Promise(r => pnClipCanvas(pnClip.data, 2, 2).toBlob(b => { const d = new DataTransfer(); d.items.add(new File([b], 'x.png', { type: 'image/png' })); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); setTimeout(r, 500); }))""")
+    check('clip outside: the app recognises its own copy and keeps its place', await pg.evaluate("() => XF.open && [XF.st.cx, XF.st.cy]") == [3, 3])
+    await pg.evaluate("() => xfCancel()"); await pg.evaluate(XF_SHUT)
+    await pg.evaluate("() => { pnClip = null; document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: new DataTransfer(), cancelable: true })); }"); await pg.wait_for_timeout(100)
+    check('clip outside: nothing to paste says so', 'no picture to paste' in await pg.locator('#appToast').text_content())
+    await pg.evaluate("() => { Object.defineProperty(navigator, 'clipboard', { value: { read: () => Promise.reject(new Error('no')) }, configurable: true }); return pnPaste(false); }")
+    check('clip outside: a blocked clipboard says so', 'read the clipboard' in await pg.locator('#appToast').text_content())
+
+async def test_clip_profiles_and_layers(pg):
+    await mapart_canvas(pg); await pg.evaluate(PN_ON)
+    await clip_event(pg, 5, 5, 'rgba(18,171,52,0.9)')
+    await clip_done(pg)
+    got = await pg.evaluate("() => { const c = Math.floor(gridW / 2), v = activeLayer().pixelData[c][Math.floor(gridH / 2)]; return [v, mapartAllowedHexes().includes(v)]; }")
+    check('clip mapart: pasted colours become solid map colours', got[1], got)
+    await clip_event(pg, 5, 5, '#12AB34'); await pg.evaluate("() => xfCancel()"); await pg.evaluate(XF_SHUT)
+    await pg.evaluate("() => { deselect(); pnCopy(); return pnPaste(true); }")
+    check('clip mapart: into a new layer too', await pg.evaluate("() => { const l = activeLayer(); return l.name === 'Pasted' && mapartAllowedHexes().includes(l.pixelData[Math.floor(gridW / 2)][Math.floor(gridH / 2)]); }"))
+
+async def test_clip_photo_canvas(pg):
+    await pg.evaluate("() => applyCanvasResize(600, 600, 0, 0)"); await pg.wait_for_timeout(400)
+    await pg.evaluate(PN_ON); await pg.evaluate(DRAW, [[[500, 500], [501, 500]], '#FF0000'])
+    await pg.evaluate("() => { addPixelLayer(); }"); await pg.evaluate(DRAW, [[[300, 300]], '#00FF00'])
+    t0 = time.time(); await pg.keyboard.press('Control+c'); await pg.evaluate("() => pnPaste(true)"); dt = time.time() - t0
+    check('clip big: copy and paste into a new layer on 600x600', await px(pg, 300, 300) == '#00FF00' and dt < 3, [await px(pg, 300, 300), dt])
+    await pg.evaluate("() => { selection = { x0: 300, y0: 300, x1: 320, y1: 320 }; pnCopy(); return pnPaste(false); }"); await pg.wait_for_timeout(600)
+    await pg.evaluate("() => { XF.st.cx += 100; }"); await clip_done(pg)
+    check('clip big: floating paste lands and leaves the original', [await px(pg, 300, 300), await px(pg, 400, 300)] == ['#00FF00', '#00FF00'])
+
+async def test_clip_toolbar_widths(pg):
+    await pg.evaluate(PN_ON)
+    for w in (760, 768, 834, 1024, 1080, 1280):
+        await pg.set_viewport_size({'width': w, 'height': 900}); await pg.wait_for_timeout(120)
+        r = await pg.evaluate("() => { const d = document.getElementById('debugFab').getBoundingClientRect().left, v = [...document.querySelectorAll('#pnTop button')].filter(b => b.offsetParent); return Math.max(...v.map(b => b.getBoundingClientRect().right)) - d; }")
+        check(f'clip toolbar: top bar fits at {w} px', r <= 1, r)
+    check('clip toolbar: Cut, Copy and Paste buttons show on a PC', await pg.locator('#pnCutBtn').is_visible() and await pg.locator('#pnCopyBtn').is_visible() and await pg.locator('#pnPasteBtn').is_visible())
+    await pg.evaluate(DRAW, [[[5, 5]], '#FF0000'])
+    await pg.locator('#pnCopyBtn').click(); await pg.locator('#pnPasteBtn').click(); await pg.wait_for_timeout(500)
+    check('clip toolbar: the buttons copy and paste', await pg.evaluate("() => XF.open && XF.pasting"))
 
 async def test_colour_triangle_layout(pg):
     await mapart_canvas(pg)
