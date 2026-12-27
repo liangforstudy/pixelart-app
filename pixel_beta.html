@@ -869,19 +869,22 @@
         /* Free-width drawer: hide what doesn't fit as it narrows (strip mode has its own rules). */
         @container (max-width: 300px) {
             #panel-layers:not(.strip) .layer-type-badge, #panel-layers:not(.strip) .layer-settings-title small, #panel-layers:not(.strip) .layer-opacity-caption, #panel-layers:not(.strip) .layer-opacity-row > span { display: none; }
-            #panel-layers:not(.strip) .layers-icon-grid { grid-template-columns: repeat(3, 1fr); }
+            #panel-layers:not(.strip) :is(.layers-icon-grid, .layers-select-grid) { grid-template-columns: repeat(3, 1fr); }
+            #panel-layers:not(.strip) .layers-tool-btn { font-size: 0; gap: 0; }
+            #panel-layers:not(.strip) .layers-tool-btn span { font-size: 18px; }
         }
         @container (max-width: 240px) {
             #panel-layers:not(.strip) .layers-drawer-title { display: none; }
             #panel-layers:not(.strip) .layers-icon-btn { font-size: 0; min-height: 44px; }
-            #panel-layers:not(.strip) .layers-icon-btn span { font-size: 18px; }
+            #panel-layers:not(.strip) .layers-icon-btn span, #panel-layers:not(.strip) .layer-act { font-size: 18px; }
+            #panel-layers:not(.strip) .layer-act::after { display: none; }
             #panel-layers:not(.strip) .layer-opacity-row { flex-wrap: wrap; }
             #panel-layers:not(.strip) .layer-opacity-row > * { flex: 1 1 100%; min-width: 0; }
             #panel-layers:not(.strip) .layer-row .layer-color-tag { display: none; }
         }
         @container (max-width: 190px) {
-            #panel-layers:not(.strip) .layers-icon-grid { grid-template-columns: repeat(2, 1fr); }
-            #panel-layers:not(.strip) .layer-settings-actions { flex-wrap: wrap; }
+            #panel-layers:not(.strip) :is(.layers-icon-grid, .layers-select-grid, .layer-settings-actions) { grid-template-columns: repeat(2, 1fr); }
+            #panel-layers:not(.strip) .layer-settings-actions.one { grid-template-columns: 1fr; }
             #panel-layers:not(.strip) .layer-row .layer-name { font-size: 11px; }
         }
         #panel-layers.layers-drawer.edge-dragging { transition: none !important; }
@@ -912,22 +915,64 @@
         .layers-icon-btn.active { background: #0078d4; color: #fff; }
         .layers-icon-btn:disabled { opacity: 0.35; }
         .layers-icon-btn:active { background: rgba(255,255,255,0.16); }
-        #layerSelectionActions { flex-wrap: wrap; }
-        #panel-layers.selecting .layers-icon-grid { display: none; }
+        #layersToolbar { flex: none; position: relative; z-index: 6; padding: 8px; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; border-bottom: 1px solid rgba(255,255,255,0.08); }
+        #layersToolbar .layer-search-results { margin-top: 0; }
+        #layersToolbar .layer-search-results:empty { display: none; }
+        #panel-layers.strip #layersToolbar, #panel-layers.selecting #layersToolbar, #panel-layers.selecting .layers-icon-grid { display: none; }
+        .layers-tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 2px; border-radius: 14px; background: rgba(0,0,0,0.28); }
+        .layers-tool-btn { height: 44px; min-width: 0; border: none; border-radius: 12px; background: transparent; color: #ddd; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 0 2px; cursor: pointer; }
+        .layers-tool-btn span { font-size: 15px; }
+        .layers-tool-btn:active { background: rgba(255,255,255,0.12); }
+        .layers-tool-btn[aria-expanded="true"] { background: rgba(255,255,255,0.18); color: #fff; }
+        .layers-menu { display: flex; flex-direction: column; gap: 8px; max-height: 42vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+        .layers-menu[hidden] { display: none; }
+        .layers-menu > * { flex: none; }
+        .layers-menu-note { font-size: 11px; color: #999; text-align: center; }
+        .layers-switch-row { min-height: 44px; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; background: rgba(255,255,255,0.06); color: #ddd; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 0 12px; text-align: left; cursor: pointer; }
+        .layers-switch-row i { flex: none; width: 44px; height: 26px; border-radius: 13px; background: #555; position: relative; transition: background .2s; }
+        .layers-switch-row i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .2s; }
+        .layers-switch-row[aria-checked="true"] i { background: #0a84ff; }
+        .layers-switch-row[aria-checked="true"] i::after { transform: translateX(18px); }
+        @media (max-height: 500px) {
+            @container (min-width: 290px) {
+                #panel-layers:not(.strip) .layers-drawer-title { visibility: hidden; }
+                #panel-layers:not(.strip) #layersToolbar { padding: 0 8px; gap: 0; }
+                #panel-layers:not(.strip) #layersToolbar > :not(.layers-tools):not(:empty) { margin: 8px 0; }
+                #panel-layers:not(.strip) .layers-tools { position: absolute; left: 56px; right: 56px; top: -53px; }
+                #panel-layers:not(.strip) .layers-tool-btn { font-size: 0; gap: 0; }
+                #panel-layers:not(.strip) .layers-tool-btn span { font-size: 18px; }
+            }
+        }
+        #layerSelectionActions { flex-direction: column; gap: 8px; }
+        #layerSelectionActions .layers-done-btn, #layerSelectionActions .num-input { flex: none; width: 100%; height: 44px; }
+        .layers-select-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+        .layer-act { font-size: 18px; }
+        .layer-act::after { content: attr(data-label); font-size: 10px; }
+        .layer-act.soft-disabled { opacity: 0.35; }
+        .layer-act.danger { color: #ff8a80; }
+        .layer-act.tap-armed, .layer-act.confirming { background: #b3261e; color: #fff; }
+        .layer-act.tap-armed::after, .layer-act.confirming::after { content: 'Tap again'; }
         .layer-search-shell.collapsed { display: none; }
         .layers-done-btn { flex: 1 0 100%; height: 48px; border: none; border-radius: 12px; background: #0a84ff; color: #fff; font-size: 15px; font-weight: 800; letter-spacing: .5px; cursor: pointer; box-shadow: 0 0 0 2px rgba(10,132,255,.35); }
         .layers-done-btn:active { filter: brightness(1.15); }
         .layers-hdr-btn.done { background: #0a84ff; font-size: 13px; font-weight: 800; }
         #panel-layers.selecting { border-color: #0a84ff; box-shadow: 0 0 0 2px rgba(10,132,255,.5), 0 10px 30px rgba(0,0,0,0.45); }
-        .layers-prefs { display: flex; flex-direction: column; gap: 6px; }
-        .layers-pref-caption { flex: none; font-size: 9px; color: #888; width: 34px; }
-        #layerSettingsPane { display: flex; flex-direction: column; gap: 6px; }
+        #layerSettingsPane { display: flex; flex-direction: column; gap: 8px; }
         #layerSettingsPane:empty { display: none; }
         .layer-settings-title { font-size: 12px; font-weight: 700; color: #eee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .layer-settings-title small { color: #888; font-weight: 600; text-transform: uppercase; font-size: 9px; margin-left: 6px; }
         #layerSettingsPane .layer-opacity-row { margin-top: 0; border-radius: 10px; background: rgba(0,120,212,0.12); border: 1px solid rgba(0,120,212,0.5); }
-        .layer-settings-actions { display: flex; gap: 6px; }
-        .layer-settings-actions .layer-icon-btn { flex: 1; width: auto; height: 44px; border-radius: 10px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08); font-size: 18px; }
+        .layer-settings-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+        .layer-settings-actions.one { grid-template-columns: 1fr; }
+        .layer-settings-actions.three { grid-template-columns: repeat(3, 1fr); }
+        #layerSettingsPane .layer-main-row { padding: 0; border: none; background: none; gap: 8px; }
+        .layer-main-row .layer-opacity-caption { display: none; }
+        .layer-main-row .ios-slider { height: 44px; border-radius: 22px; box-sizing: border-box; min-width: 0; container-type: inline-size; }
+        .layer-main-row .ios-slider::before { content: 'Opacity'; position: absolute; z-index: 1; left: 14px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 12px; font-weight: 600; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.9); pointer-events: none; }
+        .layer-main-row .ios-slider-fill { border-radius: 22px 0 0 22px; }
+        .layer-main-row .ios-slider-fill.full { border-radius: 22px; }
+        .layer-main-row .ios-slider-label { left: auto !important; left: calc(100cqw - 52px) !important; width: 40px; justify-content: flex-end; color: #fff; font-size: 13px; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+        .layer-main-row .num-input { flex: 0 0 38%; min-width: 0; height: 44px; border-radius: 12px; background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.08); font-weight: 600; }
         #panel-layers .layer-row { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; min-height: 52px; box-sizing: border-box; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform 0.15s ease-out; }
         #panel-layers .layer-row.active-layer { border-color: #2f8cff; background: rgba(47,140,255,0.18); }
         #panel-layers .layer-row img { border-radius: 8px !important; }
@@ -1604,6 +1649,39 @@
                 <div class="layers-drawer-title">Layers</div>
                 <button class="layers-hdr-btn" id="layersQuickAddBtn" onclick="uiAction(layersHeaderAction)" aria-label="New pixel layer">＋</button>
             </div>
+            <div id="layersToolbar">
+                <div class="layers-tools">
+                    <button class="layers-tool-btn" id="layersAddMenuBtn" aria-expanded="false" aria-controls="layersAddMenu" onclick="uiAction(() => toggleLayersMenu('add'))"><span>➕</span>Add</button>
+                    <button class="layers-tool-btn" id="layerSelectBtn" onclick="uiAction(toggleLayerSelectionMode)"><span>☑️</span>Select</button>
+                    <button class="layers-tool-btn" id="layerSearchOpenBtn" aria-expanded="false" onclick="uiAction(toggleLayerSearch)"><span>🔍</span>Search</button>
+                    <button class="layers-tool-btn" id="layersMoreMenuBtn" aria-expanded="false" aria-controls="layersMoreMenu" onclick="uiAction(() => toggleLayersMenu('more'))"><span>⋯</span>More</button>
+                </div>
+                <div id="layersAddMenu" class="layers-menu" hidden>
+                    <div class="layers-icon-grid" onclick="closeLayersMenu()">
+                        <button class="layers-icon-btn" onclick="uiAction(addPixelLayer)"><span>🟦</span>Pixel</button>
+                        <button class="layers-icon-btn" onclick="uiAction(addVectorLayer)"><span>🖊️</span>Vector</button>
+                        <button class="layers-icon-btn" onclick="uiAction(addEmptyGroup)"><span>🗂️</span>Group</button>
+                        <button class="layers-icon-btn" onclick="uiAction(openPixelLayerImport)"><span>🖼️</span>Import</button>
+                        <button class="layers-icon-btn" onclick="uiAction(addMaskLayer)"><span>🎭</span>Mask</button>
+                        <button class="layers-icon-btn" onclick="uiAction(addClipLayer)"><span>✂️</span>Clip</button>
+                        <button class="layers-icon-btn" onclick="uiAction(() => { traceLog('+ REFERENCE button pressed, opening file picker'); refInput.click(); })"><span>🌄</span>Reference</button>
+                        <button class="layers-icon-btn" id="add3dLayerBtn" onclick="uiAction(() => document.getElementById('model3dInput').click())"><span>🧊</span>3D model</button>
+                    </div>
+                    <div class="layers-menu-note">Mask and Clip attach to the selected pixel layer.</div>
+                </div>
+                <div id="layersMoreMenu" class="layers-menu" hidden>
+                    <div class="layers-icon-grid">
+                        <button class="layers-icon-btn" id="layersBgBtn" onclick="uiAction(() => { closeLayersMenu(); openBackgroundPickerFromLayers(); })"><span id="layersBgSwatch" class="bg-mini bg-none"></span>Background</button>
+                        <button class="layers-icon-btn" id="thumbSizeToggleBtn" onclick="uiAction(toggleLayerThumbSize)"><span>🔎</span>Big thumbs</button>
+                        <button class="layers-icon-btn" id="globalSearchBtn" onclick="uiAction(() => { closeLayersMenu(); openGlobalCommandPalette(); })"><span>⌘</span>Commands</button>
+                    </div>
+                    <button class="layers-switch-row" id="layersReturnPrefBtn" role="switch" aria-checked="true" onclick="uiAction(toggleLayersReturnPref)">Reopen after each stroke<i></i></button>
+                </div>
+                <div id="layerSearchShell" class="layer-search-shell collapsed">
+                    <input id="layerSearchInput" class="num-input" style="height:44px; text-align:left; padding:0 12px;" placeholder="Search layers, groups, tools…" autocomplete="off" onclick="uiAction(focusLayerSearch)">
+                </div>
+                <div id="layerSearchResults" class="layer-search-results"></div>
+            </div>
             <div id="layersSplit">
                 <div id="layersTopPane" class="cdsplit-top">
             <div id="framesSection" style="display:none;">
@@ -1621,45 +1699,23 @@
                 </div>
             </div>
                 <div id="layerSettingsPane"></div>
-                <div class="layers-icon-grid">
-                    <div id="layerSelectionToolbar" style="display:contents;">
-                        <button class="layers-icon-btn" id="layerSelectBtn" onclick="uiAction(toggleLayerSelectionMode)"><span>☑️</span>Select</button>
-                        <button class="layers-icon-btn" id="groupSelectedBtn" onclick="uiAction(createGroupFromSelected)"><span>📥</span>Group selected</button>
+                <div id="layerSelectionActions" style="display:none;">
+                    <button class="layers-done-btn" id="layerSelectionDoneBtn" onclick="uiAction(toggleLayerSelectionMode)">✓ DONE</button>
+                    <div id="selectionCount" class="selection-count">0 selected</div>
+                    <div class="layers-select-grid">
+                        <button class="layers-icon-btn" onclick="uiAction(selectAllTreeNodes)"><span>☑️</span>Select all</button>
+                        <button class="layers-icon-btn" onclick="uiAction(clearTreeSelection)"><span>✖️</span>Select none</button>
+                        <button class="layers-icon-btn" onclick="uiAction(toggleSelectedVisibility)"><span>👁️</span>Show / hide</button>
+                        <button class="layers-icon-btn" onclick="uiAction(duplicateSelectedItems)"><span>📋</span>Duplicate</button>
+                        <button class="layers-icon-btn" onclick="uiAction(() => moveSelectedBlock(1))"><span>⬆️</span>Move up</button>
+                        <button class="layers-icon-btn" onclick="uiAction(() => moveSelectedBlock(-1))"><span>⬇️</span>Move down</button>
+                        <button class="layers-icon-btn" id="groupSelectedActionBtn" onclick="uiAction(createGroupFromSelected)"><span>📥</span>Group</button>
+                        <button class="layers-icon-btn" onclick="uiAction(ungroupSelected)"><span>↪️</span>Ungroup</button>
+                        <button class="layers-icon-btn" onclick="uiAction(mergeSelectedGroups)"><span>🗂️</span>Merge groups</button>
+                        <button class="layers-icon-btn layer-act danger" id="deleteSelectedItemsBtn" data-label="Delete" onclick="uiAction(confirmDeleteSelectedItems)">🗑️</button>
                     </div>
-                    <button class="layers-icon-btn" id="layerSearchOpenBtn" onclick="uiAction(toggleLayerSearch)"><span>🔍</span>Search</button>
-                    <button class="layers-icon-btn" id="globalSearchBtn" onclick="uiAction(openGlobalCommandPalette)"><span>⌘</span>Command</button>
-                    <button class="layers-icon-btn" onclick="uiAction(addPixelLayer)"><span>➕</span>Pixel</button>
-                    <button class="layers-icon-btn" onclick="uiAction(addVectorLayer)"><span>🖊️</span>Vector</button>
-                    <button class="layers-icon-btn" onclick="uiAction(addEmptyGroup)"><span>🗂️</span>Group</button>
-                    <button class="layers-icon-btn" onclick="uiAction(openPixelLayerImport)"><span>🖼️</span>Import</button>
-                    <button class="layers-icon-btn" onclick="uiAction(() => { traceLog('+ REFERENCE button pressed, opening file picker'); refInput.click(); })"><span>🌄</span>Reference</button>
-                    <button class="layers-icon-btn" id="add3dLayerBtn" onclick="uiAction(() => document.getElementById('model3dInput').click())"><span>🧊</span>3D model</button>
-                    <button class="layers-icon-btn" onclick="uiAction(addMaskLayer)"><span>🎭</span>Mask</button>
-                    <button class="layers-icon-btn" onclick="uiAction(addClipLayer)"><span>✂️</span>Clip</button>
-                    <button class="layers-icon-btn" id="layersBgBtn" onclick="uiAction(openBackgroundPickerFromLayers)"><span id="layersBgSwatch" class="bg-mini bg-none"></span>Background</button>
-                    <button class="layers-icon-btn" id="thumbSizeToggleBtn" onclick="uiAction(toggleLayerThumbSize)"><span>🔎</span>Big thumbs</button>
+                    <select class="num-input" id="copyRefsAsSelect" aria-label="Copy selected reference layers as" onchange="const v=this.value; this.value=''; if(v) uiAction(() => copySelectedReferencesAs(v));"><option value="">Copy references as…</option><option value="pixel">Pixel layers</option><option value="mask">Mask layers</option><option value="clip">Clip layers</option></select>
                 </div>
-                <div class="row" id="layerSelectionActions" style="display:none; flex-wrap:wrap;"><button class="layers-done-btn" id="layerSelectionDoneBtn" onclick="uiAction(toggleLayerSelectionMode)">✓ DONE</button><div id="selectionCount" class="selection-count">0 selected</div>
-                <button class="btn" onclick="uiAction(selectAllTreeNodes)">SELECT ALL</button>
-                <button class="btn" onclick="uiAction(clearTreeSelection)">CLEAR</button><button class="btn" onclick="uiAction(toggleSelectedVisibility)">👁 VISIBILITY</button>
-                <button class="btn" id="groupSelectedActionBtn" onclick="uiAction(createGroupFromSelected)">🗂️ GROUP</button>
-                <button class="btn" onclick="uiAction(() => moveSelectedBlock(1))">⬆️ MOVE UP</button>
-                <button class="btn" onclick="uiAction(() => moveSelectedBlock(-1))">⬇️ MOVE DOWN</button>
-                <button class="btn" onclick="uiAction(duplicateSelectedItems)">📋 DUPLICATE</button>
-                <button class="btn" id="deleteSelectedItemsBtn" onclick="uiAction(confirmDeleteSelectedItems)">🗑️ DELETE</button>
-                <button class="btn" onclick="uiAction(ungroupSelected)">↪️ UNGROUP</button>
-                <select class="num-input" id="copyRefsAsSelect" aria-label="Copy selected reference layers as" onchange="const v=this.value; this.value=''; if(v) uiAction(() => copySelectedReferencesAs(v));"><option value="">🧱 COPY REFS AS…</option><option value="pixel">PIXEL LAYERS</option><option value="mask">MASK LAYERS</option><option value="clip">CLIP LAYERS</option></select>
-                <button class="btn" onclick="uiAction(mergeSelectedGroups)">🗂️ MERGE GROUPS</button>
-
-            </div>
-                <div id="layerSearchShell" class="layer-search-shell collapsed">
-                    <input id="layerSearchInput" class="num-input" style="height:42px; text-align:left; padding:0 12px;" placeholder="Search layers, groups, tools…" autocomplete="off" onclick="uiAction(focusLayerSearch)">
-                </div>
-                <div id="layerSearchResults" class="layer-search-results"></div>
-                <div class="layers-prefs">
-                    <button class="btn" id="layersReturnPrefBtn" onclick="uiAction(toggleLayersReturnPref)">COMES BACK AFTER A STROKE: ON</button>
-                </div>
-                <div style="font-size:9px; color:#888; text-align:center;">Mask/Clip attach to the pixel layer directly below them when created -- select a pixel layer first.</div>
                 <input type="file" id="refInput" accept="image/*" style="display:none">
                 <input type="file" id="model3dInput" style="display:none">
                 </div>
@@ -1903,7 +1959,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_13';
+const BUILD_VERSION = 'V2_10_14';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -8958,6 +9014,7 @@ function toggleLayerSearch(){
     if(!shell)return;
     const collapsed=shell.classList.toggle('collapsed');
     const input=document.getElementById('layerSearchInput');
+    document.getElementById('layerSearchOpenBtn').setAttribute('aria-expanded', String(!collapsed));
     if(collapsed){
         if(input) input.value='';
         const box=document.getElementById('layerSearchResults'); if(box){box.innerHTML='';box.style.display='none';}
@@ -8970,6 +9027,8 @@ function focusLayerSearch(){
     const input=document.getElementById('layerSearchInput');
     if(!shell||!input)return;
     shell.classList.remove('collapsed');
+    closeLayersMenu();
+    document.getElementById('layerSearchOpenBtn').setAttribute('aria-expanded', 'true');
     input.focus();
     input.select();
 }
@@ -9251,7 +9310,7 @@ function renderLayersPanel() {
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
         row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(name,badge); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(up,down);}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';dup.title='Duplicate layer';if(layer.type!=='reference')acts.append(clr);acts.append(dup,del);settings.append(acts);const opRow=document.createElement('div');opRow.className='layer-opacity-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -9259,8 +9318,8 @@ function renderLayersPanel() {
             // excluded from compositing/export elsewhere in this file
             // (flattenLayersToCanvas, flattenGroupSubtreeToCanvas), so a
             // blend mode on either wouldn't have a coherent meaning.
-            if(layer.type==='pixel'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=v.toUpperCase();if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
-            settings.appendChild(opRow);if(isPixelLike(layer)||layer.type==='reference')settings.appendChild(buildTransformOpenRow());if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
+            if(layer.type==='pixel'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
+            settings.append(opRow,acts);if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
     };
     const renderGroupRow=(node,depth)=>{
         const row=document.createElement('div'); row.className='layer-row group-row'+(activeGroupId===node.id?' active-layer':'')+(layerSelectionMode&&isNodeSelected(node)?' selected-layer':''); row.dataset.nodeId=nodeId(node); row.style.paddingLeft=(depth*18)+'px';
@@ -9276,17 +9335,16 @@ function renderLayersPanel() {
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteGroup(node,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=e=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && activeGroupId===node.id){setLayersDrawerMode('full');return;}if(e.target===exp||e.target===sel||e.target===vis||e.target===name)return;if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else{activeGroupId=node.id;activeLayerId=null;activeLayerIndex=-1;renderLayersPanel();}};
         row.append(colorTag,exp,sel,vis,icon,name); list.appendChild(row);
-        if(!layerSelectionMode && activeGroupId===node.id){ const settings=document.getElementById('layerSettingsPane'); const title=document.createElement('div'); title.className='layer-settings-title'; title.textContent=node.name; const tsm=document.createElement('small'); tsm.textContent='group'; title.append(tsm); settings.append(title); const acts=document.createElement('div'); acts.className='layer-settings-actions'; acts.append(del); settings.append(acts); const op=document.createElement('div'); op.className='layer-opacity-row'; const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';op.append(opCaption); const sliderCtl=mkIosSlider(Math.round(node.opacity*100),v=>{node.opacity=v/100;applyGroupVisualState(node);}); op.append(sliderCtl.el); const bm=document.createElement('select'); bm.className='num-input'; BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=v.toUpperCase();if((node.blendMode||'source-over')===v)o.selected=true;bm.appendChild(o);}); bm.onchange=()=>{node.blendMode=bm.value;applyGroupBlendMode(node);}; op.append(bm); settings.appendChild(op); }
+        if(!layerSelectionMode && activeGroupId===node.id){ const settings=document.getElementById('layerSettingsPane'); const title=document.createElement('div'); title.className='layer-settings-title'; title.textContent=node.name; const tsm=document.createElement('small'); tsm.textContent='group'; title.append(tsm); settings.append(title); const acts=document.createElement('div'); acts.className='layer-settings-actions'; acts.classList.add('one'); acts.append(layerAct(del,'Delete group','danger')); const op=document.createElement('div'); op.className='layer-opacity-row layer-main-row'; const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';op.append(opCaption); const sliderCtl=mkIosSlider(Math.round(node.opacity*100),v=>{node.opacity=v/100;applyGroupVisualState(node);}); op.append(sliderCtl.el); const bm=document.createElement('select'); bm.className='num-input'; BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((node.blendMode||'source-over')===v)o.selected=true;bm.appendChild(o);}); bm.onchange=()=>{node.blendMode=bm.value;applyGroupBlendMode(node);}; op.append(bm); settings.append(op,acts); }
         if(!node.collapsed)renderNodes(node.children,depth+1);
     };
     renderNodes(f.layerTree,0);
     updatePortraitTileControls();
     updatePortraitTileOverlay();
     const searchInput=document.getElementById('layerSearchInput'); if(searchInput && searchInput.value) renderLayerSearchResults(searchInput.value);
-    const sb=document.getElementById('layerSelectionToolbar'); const sa=document.getElementById('layerSelectionActions'); const gb=document.getElementById('groupSelectedBtn'); const ga=document.getElementById('groupSelectedActionBtn');
-    if(sb) sb.style.display=layerSelectionMode?'none':'contents';
+    const sa=document.getElementById('layerSelectionActions'); const ga=document.getElementById('groupSelectedActionBtn');
     const qa=document.getElementById('layersQuickAddBtn'); if(qa){ qa.classList.toggle('done', !!layerSelectionMode); qa.textContent=layerSelectionMode?'Done':'＋'; qa.setAttribute('aria-label', layerSelectionMode?'Done selecting':'New pixel layer'); }
-    const lpn=document.getElementById('panel-layers'); if(lpn) lpn.classList.toggle('selecting', !!layerSelectionMode); if(sa) sa.style.display=layerSelectionMode?'flex':'none'; const sc=document.getElementById('selectionCount'); if(sc) sc.innerText=selectedNodeIds.size+' selected'; if(gb) gb.disabled=selectedNodeIds.size===0; if(ga) ga.disabled=selectedNodeIds.size===0;
+    const lpn=document.getElementById('panel-layers'); if(lpn) lpn.classList.toggle('selecting', !!layerSelectionMode); if(sa) sa.style.display=layerSelectionMode?'flex':'none'; const sc=document.getElementById('selectionCount'); if(sc) sc.innerText=selectedNodeIds.size+' selected'; if(ga) ga.disabled=selectedNodeIds.size===0;
 }
 const LAYERS_DRAWER_PREFS_KEY = 'pixelArtLayersDrawerPrefs';
 const LAYERS_FREE_MIN_W = 150; // below this a released drag drops to the 96px strip
@@ -9307,13 +9365,22 @@ function applyLayersDrawerPrefs(){
     p.style.width = layersDrawerPrefs.mode==='strip' ? '' : Math.max(LAYERS_FREE_MIN_W, Math.min(layersFullMaxW(), layersDrawerPrefs.width))+'px';
     applyDrawerGlass();
     const wb=document.getElementById('layersWidthBtn'); if(wb){ wb.textContent = layersDrawerPrefs.mode==='strip' ? '⟨' : '⟩'; wb.setAttribute('aria-label', layersDrawerPrefs.mode==='strip' ? 'Show the full layers panel' : 'Show the thumbnail strip'); }
-    const rb=document.getElementById('layersReturnPrefBtn'); if(rb){ rb.textContent = 'COMES BACK AFTER A STROKE: ' + (layersDrawerPrefs.returnAfterStroke ? 'ON' : 'OFF'); rb.classList.toggle('active', layersDrawerPrefs.returnAfterStroke); }
+    const rb=document.getElementById('layersReturnPrefBtn'); if(rb) rb.setAttribute('aria-checked', String(layersDrawerPrefs.returnAfterStroke));
     if(layersSplit) layersSplit.applyPct(); else { const tp=document.getElementById('layersTopPane'); if(tp) tp.style.maxHeight=layersDrawerPrefs.split+'%'; }
     buildDrawerGlassSlider();
 }
+function toggleLayersMenu(name){
+    [['add','layersAddMenu','layersAddMenuBtn'],['more','layersMoreMenu','layersMoreMenuBtn']].forEach(([n,menuId,btnId])=>{
+        const menu=document.getElementById(menuId), btn=document.getElementById(btnId); if(!menu||!btn) return;
+        const show=n===name && menu.hidden;
+        menu.hidden=!show; btn.setAttribute('aria-expanded', String(show));
+    });
+    if(name && !document.getElementById('layerSearchShell').classList.contains('collapsed')) toggleLayerSearch();
+}
+function closeLayersMenu(){ toggleLayersMenu(null); }
 function layersHeaderAction(){ if(layerSelectionMode) toggleLayerSelectionMode(); else addPixelLayer(); }
 // Re-renders so thumbnails are redrawn at the new mode's size (72px strip vs 28/64px full).
-function setLayersDrawerMode(mode){ const next = mode==='full' ? 'full' : 'strip'; const changed = layersDrawerPrefs.mode !== next; layersDrawerPrefs.mode = next; saveLayersDrawerPrefs(); applyLayersDrawerPrefs(); if (changed && openPanelName==='layers') { try { renderLayersPanel(); } catch(_){} } }
+function setLayersDrawerMode(mode){ const next = mode==='full' ? 'full' : 'strip'; const changed = layersDrawerPrefs.mode !== next; layersDrawerPrefs.mode = next; if (next === 'strip') closeLayersMenu(); saveLayersDrawerPrefs(); applyLayersDrawerPrefs(); if (changed && openPanelName==='layers') { try { renderLayersPanel(); } catch(_){} } }
 function toggleLayersDrawerWidth(){ setLayersDrawerMode(isLayersStrip() ? 'full' : 'strip'); }
 const LAYERS_AUTO_CLOSE_STROKES = 3;
 let layersStrokesSinceOpen = 0;
@@ -9430,6 +9497,19 @@ function deleteGroup(node,btn){
 
 // Small factory for the plain icon buttons in each layer row (reorder/
 // clear/delete) -- they only ever differ by label and click handler.
+function layerAct(btn, label, extra) {
+    btn.classList.remove('layer-icon-btn');
+    btn.classList.add('layers-icon-btn', 'layer-act');
+    if (extra) btn.classList.add(extra);
+    btn.dataset.label = label;
+    btn.setAttribute('aria-label', label);
+    return btn;
+}
+function blendModeLabel(v) {
+    if (v === 'source-over') return 'Normal';
+    const t = v.replace(/-/g, ' ');
+    return t[0].toUpperCase() + t.slice(1);
+}
 function mkLayerIconBtn(text, onClick) {
     const btn = document.createElement('button');
     btn.className = 'layer-icon-btn';
@@ -10754,7 +10834,7 @@ const rectDeleteConfirm = makeTapTwiceConfirm({
 // Tap-twice confirm for the multi-select layers-panel bulk delete (native
 // confirm() proved unreliable on iOS -- see makeTapTwiceConfirm below).
 const deleteSelectedItemsConfirm = makeTapTwiceConfirm({
-    btnId: 'deleteSelectedItemsBtn', idleText: '\ud83d\uddd1\ufe0f DELETE', armedText: '\u26A0\ufe0f TAP AGAIN TO DELETE',
+    btnId: 'deleteSelectedItemsBtn', idleText: '\ud83d\uddd1\ufe0f', armedText: '\u26A0\ufe0f',
     onConfirm: () => performDeleteSelectedItems()
 });
 // Erases (sets to transparent) every pixel inside the current selection on the active layer.
@@ -13629,12 +13709,14 @@ function elementTapTwiceConfirm(btn, idleText, armedText, onConfirm, timeoutMs) 
         if (state) clearTimeout(state.timer);
         const timer = setTimeout(() => {
             const s = elementTapTwiceState.get(btn);
-            if (s) { s.armed = false; if (btn.isConnected) btn.innerText = idleText; }
+            if (s) { s.armed = false; if (btn.isConnected) btn.innerText = idleText; btn.classList.remove('tap-armed'); }
         }, timeoutMs || 4000);
         elementTapTwiceState.set(btn, { armed: true, timer });
         btn.innerText = armedText;
+        btn.classList.add('tap-armed');
     } else {
         clearTimeout(state.timer);
+        btn.classList.remove('tap-armed');
         elementTapTwiceState.delete(btn);
         onConfirm();
     }
@@ -16011,13 +16093,10 @@ function xfDone() {
     renderLayersPanel();
 }
 // Layer settings row: opens the Transform screen.
-function buildTransformOpenRow() {
-    const row = document.createElement('div'); row.className = 'row';
-    const b = document.createElement('button'); b.className = 'btn'; b.id = 'layerTransformOpenBtn';
-    b.textContent = '⤡ TRANSFORM' + (hasWandSelection() || selection ? ' SELECTION' : '');
-    b.onclick = (e) => { e.stopPropagation(); uiAction(xfOpen); };
-    row.appendChild(b);
-    return row;
+function buildTransformOpenBtn() {
+    const b = layerAct(mkLayerIconBtn('⤡', e => { e.stopPropagation(); uiAction(xfOpen); }), 'Transform' + (hasWandSelection() || selection ? ' selection' : ''));
+    b.id = 'layerTransformOpenBtn';
+    return b;
 }
 (function setupTransformScreen() {
     const init = () => {

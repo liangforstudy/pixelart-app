@@ -46,8 +46,8 @@ def check(name, ok, detail=''):
 GROUPS = {
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
-    'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, icon row, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
-                      ['test_layers_drawer_modes', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_drawers_share_glass_and_motion']),
+    'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
+                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_drawers_share_glass_and_motion']),
     'colour-triangle': ('Colour triangle in the Colours panel (V2_9): krt state, krtHsvToRgb/krtRgbToHsv, krtBuildRing/krtBuildTriangle/krtDraw, krtPointerDown/Move/End, krtEmit, krtSyncFromSelected, krtRefreshUI, krtAddSwatch, krtMapPoints/krtDrawMapPoints/krtDrawSnapMarker (map dots, hue ticks, snap marker, DOTS toggle), krtNearest/krtRenderSuggest/krtPickSuggestion (6 suggested map colours), #krtCanvas, #krtReadout, #krtAddBtn; snaps to the map colours in Mapart via mapartSnapColor.',
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
@@ -1122,6 +1122,46 @@ async def test_layers_drawer_modes(pg):
     check('layers drawer: tapping the selected thumbnail widens it', not await pg.evaluate("() => isLayersStrip()"))
     check('layers drawer: mode is remembered', await pg.evaluate("() => JSON.parse((typeof appStore === 'object' ? appStore : localStorage).getItem(LAYERS_DRAWER_PREFS_KEY)).mode === 'full'"))
 
+async def test_layers_toolbar_menus(pg):
+    await pg.set_viewport_size({'width': 390, 'height': 844}); await pg.wait_for_timeout(200)
+    await open_layers_full(pg, 0)
+    vis = lambda s: pg.locator(s).is_visible()
+    check('layers toolbar: menus start closed', not await vis('#layersAddMenu') and not await vis('#layersMoreMenu'))
+    await pg.locator('#layersAddMenuBtn').click()
+    check('layers toolbar: Add opens the layer types', await vis('#layersAddMenu') and await pg.locator('#layersAddMenuBtn').get_attribute('aria-expanded') == 'true')
+    small = await pg.evaluate("() => [...document.querySelectorAll('#layersToolbar button')].filter(b => b.offsetParent && b.getBoundingClientRect().height < 44).length")
+    check('layers toolbar: every button at least 44px tall', small == 0, small)
+    check('layers toolbar: nothing overflows sideways', await pg.evaluate("() => { const t = document.getElementById('layersToolbar'); return t.scrollWidth <= t.clientWidth + 1; }"))
+    await pg.locator('#layersMoreMenuBtn').click()
+    check('layers toolbar: More replaces Add', await vis('#layersMoreMenu') and not await vis('#layersAddMenu'))
+    await pg.locator('#layerSearchOpenBtn').click()
+    check('layers toolbar: Search replaces More', await vis('#layerSearchInput') and not await vis('#layersMoreMenu'))
+    await pg.locator('#layersAddMenuBtn').click()
+    check('layers toolbar: Add replaces Search', await vis('#layersAddMenu') and not await vis('#layerSearchInput'))
+    n = await pg.evaluate("() => layers.length")
+    await pg.locator('#layersAddMenu button', has_text='Vector').click(); await pg.wait_for_timeout(100)
+    check('layers toolbar: picking a type adds it and closes the menu', await pg.evaluate("() => layers.length") == n + 1 and await pg.evaluate("() => activeLayer().type") == 'vector' and not await vis('#layersAddMenu'))
+    await pg.locator('#layersMoreMenuBtn').click()
+    await pg.evaluate("() => setLayersDrawerMode('strip')"); await pg.wait_for_timeout(300)
+    check('layers toolbar: hidden in the strip', not await vis('#layersToolbar'))
+    await pg.evaluate("() => setLayersDrawerMode('full')"); await pg.wait_for_timeout(300)
+    check('layers toolbar: menu is closed again after the strip', not await vis('#layersMoreMenu'))
+
+async def test_layers_settings_card(pg):
+    await open_layers_full(pg, 1)
+    blend = pg.locator('#layerSettingsPane select')
+    check('layer settings: blend mode reads Normal', await blend.evaluate("s => s.selectedOptions[0].innerText") == 'Normal')
+    await blend.select_option('color-dodge')
+    check('layer settings: blend mode is stored and reads Color dodge', await pg.evaluate("() => activeLayer().blendMode") == 'color-dodge' and await blend.evaluate("s => s.selectedOptions[0].innerText") == 'Color dodge')
+    labels = await pg.evaluate("() => [...document.querySelectorAll('#layerSettingsPane .layer-act')].map(b => b.dataset.label)")
+    check('layer settings: every action has a label', labels == ['Transform', 'Duplicate', 'Clear', 'Delete'], labels)
+    bin_ = pg.locator('#layerSettingsPane .layer-act.danger')
+    await bin_.click()
+    check('layer settings: first Delete tap asks to tap again', await pg.evaluate("() => layers.length") == 2 and await bin_.evaluate("b => getComputedStyle(b, '::after').content") == '"Tap again"')
+    await bin_.click(); await pg.wait_for_timeout(100)
+    check('layer settings: second tap deletes', await pg.evaluate("() => layers.length") == 1)
+    check('layer settings: Delete is off for the only layer', await bin_.is_disabled())
+
 async def test_layers_drawer_hides_while_drawing(pg):
     await open_layers_full(pg, 0)
     x1, y1 = await grid_point(pg, 5, 5); x2, y2 = await grid_point(pg, 8, 8); x3, y3 = await grid_point(pg, 12, 12)
@@ -1131,7 +1171,7 @@ async def test_layers_drawer_hides_while_drawing(pg):
     check('layers drawer: comes back after the stroke', await pg.evaluate("() => openPanelName === 'layers' && !document.getElementById('panel-layers').classList.contains('stroke-hidden')"))
     check('layers drawer: the stroke was drawn', await px(pg, 5, 5) is not None)
     await pg.evaluate("() => setLayersDrawerMode('full')"); await pg.wait_for_timeout(300)
-    await pg.locator('#layersReturnPrefBtn').click(); await pg.wait_for_timeout(100)
+    await pg.locator('#layersMoreMenuBtn').click(); await pg.locator('#layersReturnPrefBtn').click(); await pg.wait_for_timeout(100)
     await pg.mouse.move(x3, y3); await pg.mouse.down(); await pg.mouse.up(); await pg.wait_for_timeout(50)
     check('layers drawer: with the setting off it stays closed', await pg.evaluate("() => openPanelName === null"))
 
@@ -1184,7 +1224,7 @@ async def test_layers_duplicate_reachable(pg):
     await pg.evaluate("() => undo()")
     check('dup: one undo removes the copy', await pg.evaluate("() => layers.length === 1"))
     await pg.locator('#layerSelectBtn').click(); await pg.wait_for_timeout(300)
-    hit = await pg.evaluate("""() => { const b = [...document.querySelectorAll('#layerSelectionActions button')].find(b => b.textContent.includes('DUPLICATE')); const r = b.getBoundingClientRect();
+    hit = await pg.evaluate("""() => { const b = [...document.querySelectorAll('#layerSelectionActions button')].find(b => b.textContent.includes('Duplicate')); const r = b.getBoundingClientRect();
         const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return el === b || b.contains(el); }""")
     check('dup: Select mode DUPLICATE is on screen and not covered', hit)
     check('dup: add-layer buttons hidden while selecting', await pg.evaluate("() => getComputedStyle(document.querySelector('.layers-icon-grid')).display === 'none'"))
@@ -2375,7 +2415,7 @@ async def test_background_fill(pg):
     target, drawing = pal[1], pal[0]
     await pg.evaluate("(c) => handleSwatchClick(c)", drawing)
     await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }"); await pg.wait_for_timeout(300)
-    await pg.locator('#layersBgBtn').click(); await pg.wait_for_timeout(150)
+    await pg.locator('#layersMoreMenuBtn').click(); await pg.locator('#layersBgBtn').click(); await pg.wait_for_timeout(150)
     check('bg: Layers Background button opens Colours in pick mode', await pg.evaluate("() => openPanelName === 'colors' && backgroundPickMode && document.getElementById('bgPickHint').style.display === ''"))
     await pg.evaluate(SWATCH_CLICK, target); await pg.wait_for_timeout(150)
     check('bg: tapping a swatch sets the background, drawing colour unchanged', await pg.evaluate("([t, d]) => backgroundColor === t && selectedColor === d && !backgroundPickMode", [target, drawing]))
@@ -2772,7 +2812,7 @@ async def test_transform_selection_and_kinds(pg):
     await pg.evaluate(DRAW, [[[x, 10] for x in range(2, 8)], '#123456'])
     # select only x 2..4 of the row
     await pg.evaluate("() => { const big = typeof SelMask === 'function', m = big ? new SelMask() : new Uint8Array(gridW * gridH); for (let x = 2; x <= 4; x++) { if (big) m.set(x, 10, 1); else m[10 * gridW + x] = 1; } window.selAt = (x, y) => (big ? wandSelection.get(x, y) : wandSelection[y * gridW + x]) === 1; setSelectionRaw(m, 3, selectionBoundsFromMask(m)); renderLayersPanel(); }")
-    check('xf: with a selection the button says TRANSFORM SELECTION', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').textContent.includes('SELECTION'); }"))
+    check('xf: with a selection the button says Transform selection', await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return document.getElementById('layerTransformOpenBtn').dataset.label === 'Transform selection'; }"))
     await pg.evaluate("() => { xfOpen(); XF.st.cy += 5; xfDone(); }")
     g = await pg.evaluate(LAYER_GRID)
     check('xf: only the selected pixels move, the rest stays', g == {'2,15':'#123456','3,15':'#123456','4,15':'#123456','5,10':'#123456','6,10':'#123456','7,10':'#123456'}, g)
@@ -2905,7 +2945,9 @@ async def test_3d_import_and_render(pg):
     check('3d: outside the model the layer is transparent (checkerboard shows)', near_rgb(c[1], ca, 4) or near_rgb(c[1], cb, 4), [c[1], ca, cb])
     check('3d: drawn through the stage like a reference layer', await pg.evaluate("() => stage.on && stage.why === ''"))
     await open_layers_settings(pg)
-    check('3d: the Layers drawer has a 3D model button', await pg.locator('#add3dLayerBtn').is_visible())
+    await pg.locator('#layersAddMenuBtn').click()
+    check('3d: the Layers drawer Add menu has a 3D model button', await pg.locator('#add3dLayerBtn').is_visible())
+    await pg.evaluate("() => closeLayersMenu()")
     bad = await pg.evaluate("async () => { const inp = document.getElementById('model3dInput'); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'notes.txt')); inp.files = dt.files; inp.dispatchEvent(new Event('change')); await new Promise(r => setTimeout(r, 150)); return [document.getElementById('appToast') ? document.getElementById('appToast').textContent : document.body.innerText, layers.length]; }")
     check('3d: picking a non-3D file shows a message in the page instead of breaking', 'isn\u2019t a GLB' in bad[0] and bad[1] == 2, bad)
 
