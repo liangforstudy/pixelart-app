@@ -297,7 +297,7 @@ async def test_pn_menus_and_windows(pg):
     await pg.keyboard.press('F5')
     await pg.keyboard.press('Control+b'); await pg.wait_for_timeout(200)
     r = await pg.evaluate("() => { const c = container.getBoundingClientRect(), t = document.getElementById('pnOpts').getBoundingClientRect(), l = document.getElementById('pnTools').getBoundingClientRect(), s = document.getElementById('pnStatus').getBoundingClientRect(); return [c.top - t.bottom, s.top - c.bottom, c.left - l.right]; }")
-    check('pn windows: Ctrl+B fits the canvas between the bars', min(r) > -45, r)
+    check('pn windows: Ctrl+B fits the canvas between the bars', min(r) >= 0, r)
     x, y = await grid_point(pg, 4, 9); await pg.mouse.move(x, y)
     check('pn status: shows the pixel under the pointer', await pg.locator('#pnCursor').text_content() == '4, 9', await pg.locator('#pnCursor').text_content())
 

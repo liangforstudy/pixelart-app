@@ -8271,6 +8271,7 @@ function computeFitToScreenZoomIndex(w, h) {
     const idealScale = Math.min(availW / w, availH / h);
     let bestIdx = 0, bestDiff = Infinity;
     ZOOM_STEPS.forEach((z, i) => {
+        if (pnPrefs.on && i > 0 && z > idealScale) return;
         const diff = Math.abs(z - idealScale);
         if (diff < bestDiff) { bestDiff = diff; bestIdx = i; }
     });
