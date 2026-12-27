@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <style>
+        :where(html, body, body *) { touch-action: manipulation; }
         html, body {
             height: 100%; margin: 0; overflow: hidden;
             background: #121212; color: #fff;
@@ -1869,7 +1870,9 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_30';
+const BUILD_VERSION = 'V2_8_31';
+document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
+document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
