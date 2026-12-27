@@ -44,6 +44,8 @@ def check(name, ok, detail=''):
 # ---------------------------------------------------------------- groups
 # group -> (what it covers in Pixel_Art_App.html, [test names])
 GROUPS = {
+    'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
+                 ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
@@ -149,6 +151,8 @@ def static_checks():
     if m: print('      build ' + m.group(1))
 
 # ---------------------------------------------------------------- browser helpers
+CLASSIC_INIT = """try { ['', 'pixelBeta:'].forEach(p => { const k = p + 'pixelart.paintnetToolbar'; if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify({ on: false })); }); } catch (_) {}"""
+
 async def new_canvas(pg):
     await pg.goto(BASE_URL + APP_FILE)
     await pg.wait_for_timeout(1200)
@@ -187,6 +191,153 @@ async def krt_drag(pg, kind, a, b=0):
     x, y = await pg.evaluate(KRT_POINT, [kind, a, b])
     await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.up()
     await pg.wait_for_timeout(60)
+
+PN_ON = "() => new Promise(r => { setPaintnetToolbar(true); requestAnimationFrame(() => requestAnimationFrame(r)); })"
+PN_WAIT = "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+PN_TOOL = "() => [currentTool, document.querySelector('#pnToolGrid .on').dataset.pnTool]"
+
+async def pn_tool(pg, name):
+    await pg.locator(f'#pnToolGrid [data-pn-tool="{name}"]').click(); await pg.evaluate(PN_WAIT)
+
+async def pn_opt(pg, text):
+    await pg.locator('#pnOptBody button', has_text=text).first.click(); await pg.evaluate(PN_WAIT)
+
+async def test_pn_layout_and_tools(pg):
+    await pg.evaluate(PN_ON)
+    check('pn: tools window shown, old bottom bar hidden', await pg.locator('#pnTools').is_visible() and not await pg.locator('#floatingBar').is_visible())
+    order = await pg.evaluate("() => [...document.querySelectorAll('#pnToolGrid button')].map(b => b.dataset.pnTool)")
+    check('pn: 14 tools in order', order == ['select','move','lasso','pan','wand','bucket','vgradient','brush','eraser','pencil','eyedrop','line','shapes','colorToAlpha'], order)
+    want = {'select':'select','lasso':'lasso','pan':'pan','wand':'wand','bucket':'bucket','vgradient':'vgradient','brush':'brush','eraser':'hardEraser','pencil':'pencil','eyedrop':'eyedrop','line':'line','shapes':'rect','colorToAlpha':'colorToAlpha'}
+    bad = []
+    for b, tool in want.items():
+        await pn_tool(pg, b); got = await pg.evaluate(PN_TOOL)
+        if got != [tool, b]: bad.append((b, got))
+    check('pn: every tool button picks its tool and lights up', not bad, bad)
+    small = await pg.evaluate("() => [...document.querySelectorAll('#pnTop button, #pnToolGrid button, #pnOpts button')].filter(b => b.offsetParent).map(b => [b.id || b.textContent, b.getBoundingClientRect()]).filter(([n, r]) => r.width < 43.5 || r.height < 41.5).map(([n]) => n)")
+    check('pn: buttons are full touch size', not small, small)
+
+async def test_pn_options(pg):
+    await pg.evaluate(PN_ON)
+    await pn_tool(pg, 'brush')
+    await pg.get_by_label('Brush width up').click(); await pg.evaluate(PN_WAIT)
+    check('pn options: brush width stepper', await pg.evaluate("() => pixelToolState.brushSize") == 9)
+    await pg.locator('#pnOptBody input[type=range]').first.fill('20'); await pg.evaluate(PN_WAIT)
+    check('pn options: slider sets width and the readout', await pg.evaluate("() => [pixelToolState.brushSize, document.querySelector('.pn-val').textContent]") == [20, '20 px'])
+    await pn_opt(pg, 'Soft')
+    await pn_tool(pg, 'pencil'); await pn_tool(pg, 'brush')
+    check('pn options: paintbrush remembers Soft', await pg.evaluate(PN_TOOL) == ['softBrush', 'brush'])
+    await pn_tool(pg, 'shapes'); await pn_opt(pg, 'Ellipse')
+    check('pn options: Shapes switches to ellipse', await pg.evaluate(PN_TOOL) == ['ellipse', 'shapes'])
+    await pn_tool(pg, 'bucket'); await pn_opt(pg, 'Global')
+    await pg.get_by_label('Tolerance up').click(); await pg.evaluate(PN_WAIT)
+    check('pn options: bucket flood mode and tolerance', await pg.evaluate("() => [bucketGlobal, bucketFuzzy, bucketTolerance]") == [True, True, 1])
+    await pg.get_by_label('Tolerance down').click()
+    check('pn options: tolerance 0 is an exact match', await pg.evaluate("() => bucketFuzzy") is False)
+    await pg.locator('#pnMore').click(); await pg.wait_for_timeout(400)
+    check('pn options: More opens the drawer without duplicate tool buttons', await pg.locator('#mirrorControls').is_visible() and await pg.evaluate("() => ![...document.querySelectorAll('#toolsDrawer .tool-btn')].some(b => b.offsetParent)"))
+
+async def test_pn_shortcuts(pg):
+    await pg.evaluate(PN_ON)
+    got = []
+    for k in 'bepfghkosssoo': 
+        await pg.keyboard.press(k); await pg.evaluate(PN_WAIT); got.append(await pg.evaluate("() => currentTool"))
+    check('pn keys: tool letters, S and O cycle', got == ['brush','hardEraser','pencil','bucket','vgradient','pan','eyedrop','line','select','lasso','wand','line','rect'], got)
+    await pg.keyboard.press('b'); await pg.keyboard.press(']'); await pg.keyboard.press(']'); await pg.keyboard.press('[')
+    check('pn keys: brackets change brush width', await pg.evaluate("() => pixelToolState.brushSize") == 9)
+    await pg.evaluate(DRAW, [[[5, 5], [6, 6]], '#FF0000'])
+    await pg.keyboard.press('Control+a'); await pg.evaluate(PN_WAIT)
+    check('pn keys: Ctrl+A selects the whole canvas', await pg.evaluate("() => selection && [selection.x0, selection.y0, selection.x1, selection.y1]") == [0, 0, 31, 31])
+    await pg.keyboard.press('Delete')
+    check('pn keys: Delete erases the selection', await px(pg, 5, 5) is None)
+    await pg.keyboard.press('Control+z')
+    check('pn keys: and undo brings it back', await px(pg, 5, 5) == '#FF0000')
+    await pg.evaluate("() => { selectedColor = '#00FF00'; }"); await pg.keyboard.press('Backspace')
+    check('pn keys: Backspace fills the selection', await px(pg, 20, 20) == '#00FF00', await px(pg, 20, 20))
+    await pg.keyboard.press('Control+d')
+    check('pn keys: Ctrl+D deselects', await pg.evaluate("() => !selection && !hasWandSelection()"))
+    await pg.keyboard.press('p'); await pg.evaluate("() => openGlobalCommandPalette()"); await pg.wait_for_timeout(200)
+    await pg.locator('#globalCommandInput').press('b')
+    check('pn keys: typing in a text field does not switch tools', await pg.evaluate("() => currentTool") == 'pencil')
+
+async def test_pn_colours_and_right_button(pg):
+    await pg.evaluate(PN_ON)
+    await pn_tool(pg, 'pencil')
+    await pg.evaluate("() => handleSwatchClick('#FF0000')")
+    await tap(pg, 10, 10)
+    x, y = await grid_point(pg, 12, 12)
+    await pg.mouse.move(x, y); await pg.mouse.down(button='right'); await pg.mouse.up(button='right'); await pg.wait_for_timeout(80)
+    check('pn colours: left paints primary, right paints secondary', [await px(pg, 10, 10), await px(pg, 12, 12)] == ['#FF0000', '#FFFFFF'], [await px(pg, 10, 10), await px(pg, 12, 12)])
+    check('pn colours: primary is back after a right-button stroke', await pg.evaluate("() => selectedColor") == '#FF0000')
+    await pg.keyboard.press('x'); await pg.evaluate(PN_WAIT)
+    check('pn colours: X swaps', await pg.evaluate("() => [selectedColor, pnSecondaryColour]") == ['#FFFFFF', '#FF0000'])
+    await pg.locator('#pnSwap').click(); await pn_tool(pg, 'eraser')
+    check('pn colours: the eraser keeps showing the primary colour', await pg.evaluate("() => [selectedColor, pnPrimaryColour()]") == [None, '#FF0000'])
+    await pg.keyboard.press('x'); await tap(pg, 10, 10)
+    check('pn colours: swapping with the eraser still erases', await px(pg, 10, 10) is None)
+    await pn_tool(pg, 'pencil')
+    check('pn colours: and the pencil gets the swapped colour', await pg.evaluate("() => selectedColor") == '#FFFFFF')
+
+async def test_pn_menus_and_windows(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate(DRAW, [[[3, 3]], '#FF0000'])
+    await pg.locator('[data-menu="Layers"]').click()
+    await pg.get_by_role('menuitem', name='Clear layer').click()
+    check('pn menus: Clear layer asks for a second tap', await px(pg, 3, 3) == '#FF0000' and await pg.locator('#pnMenu').is_visible())
+    await pg.locator('.pn-mi.arm').click()
+    check('pn menus: second tap clears and closes the menu', await px(pg, 3, 3) is None and not await pg.locator('#pnMenu').is_visible())
+    await pg.locator('[data-menu="View"]').click(); await pg.get_by_role('menuitem', name='Pixel grid').click(); await pg.evaluate(PN_WAIT)
+    check('pn menus: Pixel grid toggles', await pg.evaluate("() => showGridLines && document.getElementById('pnGrid').classList.contains('on')"))
+    await pg.locator('[data-menu="Edit"]').click(); await pg.keyboard.press('Escape')
+    check('pn menus: Escape closes', not await pg.locator('#pnMenu').is_visible())
+    for key, name in [('F6', 'history'), ('F7', 'layers'), ('F8', 'colors')]:
+        await pg.keyboard.press(key); a = await pg.evaluate("() => openPanelName"); await pg.keyboard.press(key); b = await pg.evaluate("() => openPanelName")
+        check(f'pn windows: {key} toggles {name}', [a, b] == [name, None], [a, b])
+    await pg.keyboard.press('F5'); await pg.evaluate(PN_WAIT)
+    check('pn windows: F5 hides the tools window', not await pg.locator('#pnTools').is_visible())
+    await pg.keyboard.press('F5')
+    await pg.keyboard.press('Control+b'); await pg.wait_for_timeout(200)
+    r = await pg.evaluate("() => { const c = container.getBoundingClientRect(), t = document.getElementById('pnOpts').getBoundingClientRect(), l = document.getElementById('pnTools').getBoundingClientRect(), s = document.getElementById('pnStatus').getBoundingClientRect(); return [c.top - t.bottom, s.top - c.bottom, c.left - l.right]; }")
+    check('pn windows: Ctrl+B fits the canvas between the bars', min(r) > -45, r)
+    x, y = await grid_point(pg, 4, 9); await pg.mouse.move(x, y)
+    check('pn status: shows the pixel under the pointer', await pg.locator('#pnCursor').text_content() == '4, 9', await pg.locator('#pnCursor').text_content())
+
+async def test_pn_layer_kinds(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate("() => addVectorLayer()"); await pg.evaluate(PN_WAIT)
+    ids = await pg.evaluate("() => [...document.querySelectorAll('#pnToolGrid button')].map(b => b.dataset.pnTool)")
+    check('pn layers: vector layer shows the vector tools', ids == ['vpen','vshape','vedit','vmove','vgradient','eyedrop','pan'], ids)
+    await pg.evaluate("() => { setActiveLayer(0); selectedProfile = 'mapart'; updateToolVisibility(); }"); await pg.evaluate(PN_WAIT)
+    check('pn layers: Colour to Alpha is greyed out in Mapart', await pg.locator('[data-pn-tool="colorToAlpha"]').get_attribute('aria-disabled') == 'true')
+    await pn_tool(pg, 'brush')
+    check('pn layers: no soft brush in Mapart', await pg.locator('#pnOptBody button', has_text='Soft').count() == 0)
+
+async def test_pn_phone(pg):
+    await pg.evaluate(PN_ON)
+    for w, h in [(390, 844), (320, 568), (844, 390)]:
+        await pg.set_viewport_size({'width': w, 'height': h}); await pg.wait_for_timeout(200)
+        r = await pg.evaluate("""() => { const v = [...document.querySelectorAll('#pnTop button, #pnToolGrid button, #pnToolChip, #pnMore')].filter(b => b.offsetParent).map(b => [b.id || b.dataset.pnTool, b.getBoundingClientRect()]);
+            const dbg = document.getElementById('debugFab').getBoundingClientRect();
+            return { off: v.filter(([n, q]) => q.left < 0 || q.right > innerWidth + .5 || q.bottom > innerHeight + .5).map(x => x[0]), under: v.filter(([n, q]) => q.right > dbg.left + 1 && q.top < dbg.bottom && q.bottom > dbg.top).map(x => x[0]), small: v.filter(([n, q]) => q.width < 43 || q.height < 43).map(x => x[0]), gap: document.getElementById('pnTools').getBoundingClientRect().top - document.getElementById('pnOpts').getBoundingClientRect().bottom, scroll: document.documentElement.scrollWidth - innerWidth }; }""")
+        check(f'pn phone {w}x{h}: everything on screen, clear of Debug, big enough', not r['off'] and not r['under'] and not r['small'] and abs(r['gap']) <= 1.5 and r['scroll'] <= 0, r)
+    await pg.set_viewport_size({'width': 390, 'height': 844}); await pg.wait_for_timeout(200)
+    await pg.locator('#pnToolChip').click()
+    check('pn phone: tapping the tool name folds the tools away', not await pg.locator('#pnTools').is_visible())
+    await pg.locator('#pnToolChip').click()
+    await pg.locator('#pnMenuBtn').click()
+    check('pn phone: one menu button holds every menu', await pg.locator('.pn-menu-h').count() == 6)
+
+async def test_pn_classic_switch(pg):
+    await pg.evaluate(PN_ON)
+    await pg.evaluate("() => openPanel('customisation')"); await pg.wait_for_timeout(400)
+    await pg.locator('#toolbarPrefClassic').click(); await pg.wait_for_timeout(300)
+    check('pn switch: classic toolbar is back', await pg.locator('#floatingBar').is_visible() and not await pg.locator('#pnRoot').is_visible())
+    check('pn switch: remembered', await pg.evaluate("() => JSON.parse((typeof appStore === 'undefined' ? localStorage : appStore).getItem('pixelart.paintnetToolbar')).on") is False)
+    await pg.keyboard.press('b')
+    check('pn switch: tool letters are off in classic', await pg.evaluate("() => currentTool") == 'pencil')
+    p2 = await pg.context.browser.new_page()
+    await p2.goto(BASE_URL + APP_FILE); await p2.wait_for_timeout(1200)
+    check('pn switch: a new visitor gets the Paint.NET style', await p2.evaluate("() => document.body.classList.contains('pn')"))
+    await p2.close()
 
 async def test_colour_triangle_layout(pg):
     await mapart_canvas(pg)
@@ -896,6 +1047,7 @@ async def ctx_cloud(pg, pid):
 
 async def second_device(pg, gh):
     ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    await ctx.add_init_script(CLASSIC_INIT)
     await ctx.route('https://api.github.com/**', gh.handle)
     p2 = await ctx.new_page()
     errs = []
@@ -1777,6 +1929,7 @@ async def test_gallery_example_project(pg):
 async def test_beta_own_storage(pg):
     if APP_FILE != 'pixel_beta.html': return
     ctx = await pg.context.browser.new_context()
+    await ctx.add_init_script(CLASSIC_INIT)
     try:
         p = await ctx.new_page()
         count = "() => new Promise(r => { const q = indexedDB.open('pixelAppProjects'); q.onsuccess = () => { const a = q.result.transaction('meta').objectStore('meta').getAll(); a.onsuccess = () => { q.result.close(); r(a.result.map(m => m.name).sort()); }; }; })"
@@ -2953,6 +3106,7 @@ async def test_3d_import_and_render(pg):
 
 async def test_3d_offline_message(pg):
     ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    await ctx.add_init_script(CLASSIC_INIT)
     p2 = await ctx.new_page()
     errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
     await route_three(p2, offline=True)
@@ -3062,6 +3216,7 @@ async def test_3d_save_and_reopen(pg):
     r = await pg.evaluate("() => { const l = layers.find(l => l.is3D); return [l.gx, l.gy, l.rotation, l.m3.look, l.m3.lights.length, l.m3.camera.position.toArray().map(v => Math.round(v * 100) / 100), l.m3.clips.length]; }")
     check('3d: reopening loads the model with its place, look, lights, camera and animation', r == [3, 4, 30, 'pixel', 3, [2, 1, 3], 1], r)
     ctx = await pg.context.browser.new_context(viewport={'width': 1000, 'height': 800})
+    await ctx.add_init_script(CLASSIC_INIT)
     p2 = await ctx.new_page()
     errs = []; p2.on('pageerror', lambda e: errs.append(str(e)))
     await route_three(p2, offline=True)
@@ -3193,6 +3348,7 @@ async def browser_checks():
                 if current: print(f'== group {current} took {fmt(group_time[current])}')
                 current = grp; print(f'== group {grp}')
             ctx = await b.new_context(viewport={'width': 1000, 'height': 800})
+            await ctx.add_init_script(CLASSIC_INIT)
             pg = await ctx.new_page()
             errors = []
             pg.on('pageerror', lambda e: errors.append(str(e)))
