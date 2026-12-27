@@ -88,7 +88,7 @@ GROUPS = {
     'new-canvas': ('New Canvas sheet (openNewCanvasModal, #newCanvasSizeBox, #newCanvasCreateBtn), startNewProjectFromGallery, the resize screen in "new" mode.',
                    ['test_new_canvas_size_on_screen', 'test_new_canvas_pinch_resizes', 'test_new_canvas_grid_follows_pinch', 'test_new_canvas_button_morphs', 'test_new_canvas_card_shape', 'test_new_canvas_discard', 'test_new_canvas_portrait_keeps_fields']),
     'mapart': ('Mapart profile: MAPART_DATA, mapartSnapColor/mapartSnapRGB/mapartLab, syncMapartPalette, toggleMapartStaircase, resolveMapartStaircaseOff, mapartConvertToFlat (pixelsMulti history), mapart import snapping, New Canvas size in maps, mapart save/load, reference layer MAPART COLOURS (ReferenceLayer.mapartMatched, MAPART_REF_SCALINGS, lanczosResizeImage, refreshMapartReferenceLayers, #refMapartMatchBtn, #refMapartScalingRow, #refMapartMethodSelect, mapartSnapRGBWith, #mapartProgressToast).',
-               ['test_mapart_new_canvas_in_maps', 'test_resize_sheet_no_autoselect_outside_mapart', 'test_mapart_resize_sheet_in_maps', 'test_mapart_palette_locked', 'test_mapart_snap_matches_mapartcraft',
+               ['test_mapart_new_canvas_in_maps', 'test_mapart_reference_reopen', 'test_resize_sheet_no_autoselect_outside_mapart', 'test_mapart_resize_sheet_in_maps', 'test_mapart_palette_locked', 'test_mapart_snap_matches_mapartcraft',
                 'test_mapart_staircase_toggle', 'test_mapart_staircase_off_convert_undo', 'test_mapart_save_load_and_leave',
                 'test_mapart_import_snaps', 'test_mapart_resize_whole_maps', 'test_mapart_grid_lines', 'test_mapart_colour_methods', 'test_mapart_reference_match', 'test_mapart_pencil_after_empty_pick']),
     'background': ('Background fill (roadmap 9): backgroundColor, setBackgroundColor, updateBackgroundFill/UI, background pick mode (Colours + Layers), flattenTreeToCanvas bg argument, saveImage, save/load, mapart default and snapping.',
@@ -2490,6 +2490,26 @@ async def test_reference_layer(pg):
     data = await pg.evaluate("() => { layers.find(l => l.type === 'reference').sampling = 'pixel'; return JSON.parse(JSON.stringify(currentProjectSaveData('r'))); }")
     await pg.evaluate("(d) => new Promise(r => openProjectFromSaveData(d, {}, r))", data); await pg.wait_for_timeout(500)
     check('ref: display mode and 1:1 placement saved with the project', await pg.evaluate("() => { const l = layers.find(l => l.type === 'reference'); return l && l.sampling === 'pixel' && l.gw === 64 && l.gx === -16; }"))
+
+async def test_mapart_reference_reopen(pg):
+    await mapart_canvas(pg)
+    big = """() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 900; const x = c.getContext('2d');
+        for (let i = 0; i < 400; i++) { x.fillStyle = 'hsl(' + (i * 37 % 360) + ',80%,50%)'; x.fillRect((i * 97) % 1200, (i * 53) % 900, 90, 70); }
+        return c.toDataURL('image/png').split(',')[1]; }"""
+    import base64
+    png = base64.b64decode(await pg.evaluate(big))
+    await pg.locator('#refInput').set_input_files({'name': 'big.png', 'mimeType': 'image/png', 'buffer': png})
+    await pg.wait_for_timeout(1200)
+    await pg.evaluate("() => { const l = layers.find(l => l.type === 'reference'); l.setMapartMatch(true); }")
+    WAIT = "() => new Promise(r => { const t0 = performance.now(); (function w(){ if (!mapartMatchJobs.size || performance.now() - t0 > 15000) return r(); setTimeout(w, 50); })(); })"
+    await pg.evaluate(WAIT)
+    pid = await pg.evaluate("() => saveCurrentStateToStore(currentProjectId)")
+    await pg.wait_for_timeout(500)
+    await pg.reload(); await pg.wait_for_timeout(1500)
+    await pg.evaluate("(id) => new Promise(r => openProjectFromStore(id || projectStore[0].id, r))", pid)
+    await pg.evaluate(WAIT); await pg.wait_for_timeout(400)
+    r = await pg.evaluate("() => { const l = layers.find(l => l.type === 'reference'); return [selectedProfile, l.mapartMatch, l.el.width, l.el.style.imageRendering, l.el.style.transform]; }")
+    check('refmatch reopen: a big matched reference shows map colours on the canvas after reopening', r[1] and r[2] == gridW_js if False else (r[0] == 'mapart' and r[1] and r[2] == 128 and r[3] == 'pixelated' and r[4] == 'none'), r)
 
 async def test_mapart_reference_match(pg):
     import base64

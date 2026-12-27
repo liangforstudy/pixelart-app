@@ -1903,9 +1903,10 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_12';
+const BUILD_VERSION = 'V2_10_13';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
+window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
 const BUILD_LABEL = BUILD_VERSION + ' beta';
 const STORE_PREFIX = 'pixelBeta:';
 const appStore = {
@@ -9014,7 +9015,7 @@ function jumpToTreeNode(node){
     clearLayerTreeSelection(); if(layerSelectionMode) selectTreeNode(node,true);
     if(node.kind==='layer'){const idx=layers.indexOf(node.layer);if(idx>=0)setActiveLayer(idx);}else{activeGroupId=node.id;activeLayerId=null;activeLayerIndex=-1;}
     renderLayersPanel();
-    setTimeout(()=>{const safeId=nodeId(node).replace(/\\/g,'\\\\').replace(/"/g,'\\"'); const el=document.querySelector('[data-node-id="'+safeId+'"]');if(el)el.scrollIntoView({block:'nearest',behavior:'smooth'});},0);
+    setTimeout(()=>{const safeId=nodeId(node).replace(/\\/g,'\\\\').replace(/"/g,'\\"'); const el=document.querySelector('[data-node-id="'+safeId+'"]');if(el){let sc=el.parentElement;while(sc&&sc!==document.body&&!/(auto|scroll)/.test(getComputedStyle(sc).overflowY))sc=sc.parentElement;if(sc&&sc!==document.body){const er=el.getBoundingClientRect(),sr=sc.getBoundingClientRect();if(er.top<sr.top)sc.scrollTop-=sr.top-er.top;else if(er.bottom>sr.bottom)sc.scrollTop+=er.bottom-sr.bottom;}}},0);
 }
 function openGlobalCommandPalette(){
     let overlay=document.getElementById('globalCommandPalette');
