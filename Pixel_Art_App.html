@@ -137,6 +137,9 @@
             pointer-events: none; z-index: 180; display: none;
         }
 
+        #selBoxOverlay { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
+        body.sel-box-on #selectionBox, body.sel-box-on #selectionOverlay, body.sel-box-on #wandSelectionOverlay { visibility: hidden; }
+
         #canvas-safety-overlay {
             position: absolute; top: 0; left: 0; width: 100%; height: 100%;
             z-index: 100; cursor: pointer; display: none;
@@ -1324,6 +1327,7 @@
     <div id="pixel-canvas-screen">
         <div id="zoomIndicator">10x</div>
         <div id="viewport">
+            <canvas id="selBoxOverlay" style="z-index:2;"></canvas>
             <div id="canvasWrap">
                 <div class="canvas-container checkerboard-bg" id="container">
                     <div id="pixel-cursor"></div>
@@ -1865,7 +1869,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_8_29';
+const BUILD_VERSION = 'V2_8_30';
 
 /* Restored ImageLayer */
 const PHOTO_HISTORY_TILE_SIZE = 64;
@@ -8668,6 +8672,7 @@ function buildSelectionBoundary(mask) {
     return boundary;
 }
 function updateSelectionOverlay(){
+    selBoxSync();
     const ov=document.getElementById('selectionOverlay');
     const box=document.getElementById('selectionBox');
     const clearBtn=document.getElementById('wandClearBtn');
@@ -9094,8 +9099,86 @@ function normalizeSel(x0, y0, x1, y1) {
         x1: Math.min(gridW - 1, Math.max(x0, x1)), y1: Math.min(gridH - 1, Math.max(y0, y1))
     };
 }
+const SEL_BOX_HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]];
+let selBoxLive = false, selBoxRaf = null, selBoxKey = '';
+function selBoxShown() {
+    if (!selection || !container || selectionTransformMode) return false;
+    return selBoxLive || (hasWandSelection() && wandSelectionCount === (selection.x1 - selection.x0 + 1) * (selection.y1 - selection.y0 + 1));
+}
+function selBoxHasHandles() { return selBoxShown() && currentTool === 'select' && !movingSelection; }
+function selBoxView() {
+    const r = container.getBoundingClientRect(), k = scale * cameraScale, a = cameraRotation * Math.PI / 180;
+    const c = Math.cos(a) * k, s = Math.sin(a) * k, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    return { k, to: (x, y) => [cx + c * (x - gridW / 2) - s * (y - gridH / 2), cy + s * (x - gridW / 2) + c * (y - gridH / 2)],
+        from: (x, y) => [gridW / 2 + (c * (x - cx) + s * (y - cy)) / (k * k), gridH / 2 + (c * (y - cy) - s * (x - cx)) / (k * k)] };
+}
+function selBoxHandlePoints(v) {
+    const { x0, y0 } = selection, w = selection.x1 - x0 + 1, h = selection.y1 - y0 + 1;
+    const px = Math.max(0, (48 - w * v.k) / 2) / v.k, py = Math.max(0, (48 - h * v.k) / 2) / v.k;
+    return SEL_BOX_HANDLES.filter(([a, b]) => (a !== 0.5 || w * v.k >= 72) && (b !== 0.5 || h * v.k >= 72))
+        .map(([a, b]) => ({ a, b, at: v.to(x0 + w * a + px * (a * 2 - 1), y0 + h * b + py * (b * 2 - 1)) }));
+}
+function selBoxHit(clientX, clientY) {
+    if (!selBoxHasHandles()) return null;
+    const v = selBoxView(), [gx, gy] = v.from(clientX, clientY), w = selection.x1 - selection.x0 + 1, h = selection.y1 - selection.y0 + 1;
+    const inside = gx >= selection.x0 && gy >= selection.y0 && gx <= selection.x0 + w && gy <= selection.y0 + h;
+    let best = null, near = inside ? Math.max(10, Math.min(22, Math.min(w, h) * v.k / 4)) : 22;
+    selBoxHandlePoints(v).forEach(p => { const d = Math.hypot(p.at[0] - clientX, p.at[1] - clientY); if (d <= near) { near = d; best = p; } });
+    if (best) return { type: 'handle', a: best.a, b: best.b, gx, gy };
+    return inside && !(w === gridW && h === gridH) ? { type: 'move', gx, gy } : null;
+}
+function selBoxDragged(d, clientX, clientY) {
+    const [gx, gy] = selBoxView().from(clientX, clientY), s = d.rect, clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+    if (d.type === 'move') {
+        const dx = clamp(Math.round(gx - d.gx), -s.x0, gridW - 1 - s.x1), dy = clamp(Math.round(gy - d.gy), -s.y0, gridH - 1 - s.y1);
+        return { x0: s.x0 + dx, y0: s.y0 + dy, x1: s.x1 + dx, y1: s.y1 + dy };
+    }
+    const span = (lo, hi, side, by, max) => {
+        if (side === 0.5) return [lo, hi];
+        const fixed = side ? lo : hi + 1, moved = clamp(Math.round((side ? hi + 1 : lo) + by), 0, max);
+        if (moved === fixed) return side ? [lo, lo] : [hi, hi];
+        return [Math.min(fixed, moved), Math.max(fixed, moved) - 1];
+    };
+    const [x0, x1] = span(s.x0, s.x1, d.a, gx - d.gx, gridW), [y0, y1] = span(s.y0, s.y1, d.b, gy - d.gy, gridH);
+    return { x0, y0, x1, y1 };
+}
+function selBoxDraw(now) {
+    const ov = document.getElementById('selBoxOverlay'); if (!ov) return;
+    const shown = selBoxShown();
+    document.body.classList.toggle('sel-box-on', shown);
+    if (!shown) { if (selBoxKey) { selBoxKey = ''; ov.style.display = 'none'; } return; }
+    const dpr = window.devicePixelRatio || 1, W = Math.max(1, Math.round(window.innerWidth * dpr)), H = Math.max(1, Math.round(window.innerHeight * dpr));
+    const v = selBoxView(), { x0, y0 } = selection, x1 = selection.x1 + 1, y1 = selection.y1 + 1, handles = selBoxHasHandles();
+    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(p => v.to(p[0], p[1]));
+    const phase = uiReducedMotion() ? 0 : Math.floor(now / 70) % 8;
+    const key = [pts.join(), v.k, handles, phase, W, H].join('|');
+    if (key === selBoxKey) return;
+    selBoxKey = key;
+    if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
+    ov.style.display = 'block';
+    const ctx = ov.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W / dpr, H / dpr);
+    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath();
+    ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.strokeStyle = '#000'; ctx.stroke();
+    ctx.setLineDash([4, 4]); ctx.lineDashOffset = -phase; ctx.strokeStyle = '#fff'; ctx.stroke(); ctx.setLineDash([]);
+    if (!handles) return;
+    selBoxHandlePoints(v).forEach(({ at }) => {
+        ctx.beginPath(); ctx.arc(at[0], at[1], 11, 0, Math.PI * 2);
+        ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.stroke(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+    });
+}
+function selBoxTick(now) {
+    selBoxRaf = null;
+    selBoxDraw(now);
+    if (selection) selBoxRaf = requestAnimationFrame(selBoxTick);
+}
+function selBoxSync() {
+    selBoxDraw(performance.now());
+    if (selection && !selBoxRaf) selBoxRaf = requestAnimationFrame(selBoxTick);
+}
 // Repositions the dashed selection-outline overlay to match the current selection (or hides it if there isn't one).
 function updateSelectionBox() {
+    selBoxSync();
     const box = document.getElementById('selectionBox');
     if (!box) return;
     if (!selection) { box.style.display = 'none'; return; }
@@ -11175,6 +11258,7 @@ function setupDrawingEvents() {
     // -- Select tool: draw a new rectangle, or drag the existing one ---
     const setRectSelectionPreview = (sel) => {
         selection = sel;
+        selBoxSync();
         updateSelectionToolsVisibility();
         const box=document.getElementById('selectionBox');
         if(box){
@@ -11193,7 +11277,25 @@ function setupDrawingEvents() {
         if(sel) for(let yy=sel.y0;yy<=sel.y1;yy++) for(let xx=sel.x0;xx<=sel.x1;xx++){mask[yy*gridW+xx]=1;count++;}
         setSelectionRaw(mask,count,sel);
     };
+    const startSelBoxDrag = (hit) => { g.selBox = { ...hit, rect: { ...selection }, before: selectionSnapshot() }; selBoxLive = true; hideCursor(); };
+    const updateSelBoxDrag = (cx, cy) => setRectSelectionPreview(selBoxDragged(g.selBox, cx, cy));
+    const endSelBoxDrag = (cancel) => {
+        const d = g.selBox; if (!d) return;
+        g.selBox = null; selBoxLive = false;
+        const s = selection, same = ['x0', 'y0', 'x1', 'y1'].every(k => s[k] === d.rect[k]);
+        if (cancel || same) { setSelectionRaw(d.before.mask, d.before.count, d.before.rect); return; }
+        commitRectSelection(s);
+        recordSelectionUndo(d.before, selectionSnapshot());
+        if (openPanelName === 'layers') renderLayersPanel();
+    };
+    const cancelSelectionDraw = () => {
+        if (!g.selDragOrigin || !g.selDragOrigin.drawing) return;
+        const b = g.selectionBefore;
+        g.selDragOrigin = null; g.selectionBefore = null; selBoxLive = false;
+        if (b) setSelectionRaw(b.mask, b.count, b.rect);
+    };
     const startSelectionDrag = (x, y) => {
+        selBoxLive = true;
         g.selectionBefore = selectionSnapshot();
         if (movingSelection && withinSelection(x, y)) {
             const layer = activeLayer();
@@ -11235,6 +11337,7 @@ function setupDrawingEvents() {
         // The rectangle preview is cheap during dragging; commit its compact
         // pixel mask only once on release so a large canvas is never rebuilt
         // on every touchmove.
+        selBoxLive = false;
         if (selection) commitRectSelection(selection);
         g.selDragOrigin = null;
     };
@@ -12137,6 +12240,8 @@ function setupDrawingEvents() {
         g.manualPan = null;
         g.xform = null;
         endMirrorDrag(true);
+        endSelBoxDrag(true);
+        cancelSelectionDraw();
         if (g.bucket) {
             // Always commit: beginEdit() armed the layer's history capture,
             // and commitEdit() is what releases it (a no-change commit
@@ -12270,6 +12375,10 @@ function setupDrawingEvents() {
             if (touches) e.preventDefault();
             return;
         }
+        if (!transformActive() && !(touches && performance.now() - lastGestureEndAt < gestureDrawDelay * 1000)) {
+            const hit = selBoxHit(cx, cy);
+            if (hit) { startSelBoxDrag(hit); if (touches) e.preventDefault(); return; }
+        }
         if (!isInsideCanvas(cx, cy)) return;
 
         { const axis = mirrorKnobAt(cx, cy); if (axis) {
@@ -12314,6 +12423,12 @@ function setupDrawingEvents() {
 
     const onMove = (e) => {
         const touches = e.touches;
+
+        if (g.selBox) {
+            e.preventDefault();
+            if (!(touches && touches.length > 1)) updateSelBoxDrag(touches ? touches[0].clientX : e.clientX, touches ? touches[0].clientY : e.clientY);
+            return;
+        }
 
         if (g.mirrorDrag) {
             e.preventDefault();
@@ -12397,6 +12512,7 @@ function setupDrawingEvents() {
 
     const onEnd = (e) => {
         const touches = e.touches;
+        if (g.selBox) { if (!(touches && touches.length)) endSelBoxDrag(false); return; }
         if (g.mirrorDrag) { if (!(touches && touches.length)) endMirrorDrag(false); return; }
         if (g.cameraGesture || g.xform || (g.manualPan && g.manualPan.moved)) g.hadGesture = true;
         if (g.hadGesture && !(touches && touches.length)) { lastGestureEndAt = performance.now(); g.hadGesture = false; }
@@ -12521,7 +12637,7 @@ function setupDrawingEvents() {
     // hand-kept in sync every time a tool was added; it drifted at least
     // twice before being collapsed to this.
     // g.manualPan too: without it a mouse drag with the Pan tool (or Space) never moved.
-    window.addEventListener('mousemove', (e) => { if (isDrawing || g.xform || g.manualPan || g.mirrorDrag) onMove(e); });
+    window.addEventListener('mousemove', (e) => { if (isDrawing || g.xform || g.manualPan || g.mirrorDrag || g.selBox) onMove(e); });
     window.addEventListener('mouseup', onEnd);
     window.addEventListener('touchend', onEnd, {passive: false});
     window.addEventListener('touchcancel', onEnd, {passive: false});

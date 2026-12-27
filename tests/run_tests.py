@@ -97,6 +97,8 @@ GROUPS = {
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
+    'select': ('Select tool box: SEL_BOX_HANDLES, selBox* (selBoxShown, selBoxHit, selBoxDragged, selBoxDraw), #selBoxOverlay, startSelectionDrag/startSelBoxDrag/endSelBoxDrag, commitRectSelection, cancelSelectionDraw, MOVE SEL.',
+               ['test_select_box_draw', 'test_select_box_adjust', 'test_select_box_rotated_small', 'test_select_box_second_finger']),
     'gallery': ('Hub/gallery and saving: version label (BUILD_LABEL), pinch to zoom (GZ, galleryZoom*, galleryApplyZoom, setupGalleryZoom), projectStore, IndexedDB, goToMainMenu, saveCurrentStateToStore, openProjectFromStore, gallery long-press menu (#gallery-ctx-menu), example projects (EXAMPLE_PROJECTS, openExampleProject, isUntouchedExample), the beta\'s own storage (appStore, STORE_PREFIX, PROJECT_DB_NAME, copyMainSettingsOnce, copyMainProjectsOnce).',
                 ['test_version_label', 'test_gallery_columns', 'test_gallery_pinch_zoom', 'test_resize_from_gallery', 'test_gallery_thumbnail_privacy', 'test_gallery_canvas_flies_to_card', 'test_gallery_example_project', 'test_beta_own_storage', 'test_save_retries']),
     '3d': ('3D layers (engine move phase 5, from the tiled-engine beta): Model3DLayer (a ReferenceLayer), m3LoadThree (three.js from jsDelivr via the import map), m3Frame/m3Render/m3TargetSize (renders only when something changed), m3Attach/m3Setup/m3Restore/m3SaveState, look Sharp/Pixel, Minecraft map colours (m3GetLut/m3BuildLut/m3ApplyLut/m3ApplyExact), lights and orbs (m3MakeLight, m3AddLight, #orbitPad, #orbitBar, m3EnterEdit/m3ExitEdit, orb drag), animation (m3Play/m3Scrub/m3SelectClip), m3Bake, m3BuildUI (#m3Settings), m3CloneLayer (history share vs Duplicate copy), m3Serialize/m3FromSave, #model3dInput, #add3dLayerBtn, m3AddDemo (#m3DemoBtn). pixel_beta.html only.',
@@ -2100,6 +2102,89 @@ async def test_gallery_pinch_zoom(pg):
     check('gallery pinch: Ctrl + wheel and trackpad pinch work on a PC', w > saved and await pg.evaluate(CALM), (saved, w))
     await pg.locator('.new-canvas-card').click(); await pg.wait_for_timeout(300)
     check('gallery pinch: tapping still works afterwards', await pg.locator('#newCanvasCreateBtn').is_visible())
+
+SEL = "() => selection && [selection.x0, selection.y0, selection.x1, selection.y1]"
+
+async def sel_at(pg, x, y): return await pg.evaluate("([x, y]) => selBoxView().to(x, y)", [x, y])
+
+async def sel_drag(pg, a, b, lift=True):
+    await pg.mouse.move(*a); await pg.mouse.down()
+    await pg.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2); await pg.mouse.move(*b)
+    if lift: await pg.mouse.up(); await pg.wait_for_timeout(60)
+
+RINGS = "() => { const o = CanvasRenderingContext2D.prototype.arc; let n = 0; CanvasRenderingContext2D.prototype.arc = function(...a){ n++; return o.apply(this, a); }; selBoxKey = 'x'; selBoxDraw(0); CanvasRenderingContext2D.prototype.arc = o; return n; }"
+
+async def test_select_box_draw(pg):
+    await pg.evaluate("() => handleToolBtn('select')")
+    await sel_drag(pg, await sel_at(pg, 6.5, 6.5), await sel_at(pg, 19.5, 15.5), lift=False)
+    check('select: box and all 8 handles follow while you draw', await pg.evaluate(SEL) == [6, 6, 19, 15] and await pg.evaluate(RINGS) == 8)
+    await pg.mouse.up(); await pg.wait_for_timeout(60)
+    check('select: selects the pixels under the box', await pg.evaluate("() => wandSelectionCount") == 140 and await pg.evaluate(RINGS) == 8)
+    r = await pg.evaluate("""() => { const c = document.getElementById('selBoxOverlay'), d = window.devicePixelRatio || 1, v = selBoxView(), x = c.getContext('2d');
+      const row = t => { selBoxKey = 'x'; selBoxDraw(t); const [a, y] = v.to(8, 6); return [...x.getImageData(Math.round(a * d), Math.round(y * d), 24, 1).data].filter((_, i) => i % 4 === 0); };
+      const a = row(0), b = row(280); return { mixed: Math.max(...a) - Math.min(...a) > 100, moved: a.some((p, i) => Math.abs(p - b[i]) > 60), old: getComputedStyle(document.getElementById('selectionBox')).visibility }; }""")
+    check('select: marching ants, dashed and moving, replace the old blue box', r == {'mixed': True, 'moved': True, 'old': 'hidden'}, r)
+    await pg.evaluate("() => handleToolBtn('pencil')")
+    check('select: other tools keep the ants but hide the handles', await pg.evaluate(RINGS) == 0 and await pg.evaluate("() => selBoxShown()"))
+    await pg.evaluate("() => { handleToolBtn('select'); deselect(); }"); await pg.wait_for_timeout(80)
+    check('select: Deselect removes it all', await pg.evaluate("() => !selection && document.getElementById('selBoxOverlay').style.display === 'none' && !document.body.classList.contains('sel-box-on') && !selBoxRaf"))
+    await pg.evaluate("() => { const l = activeLayer(); l.pixelData[2][2] = l.pixelData[3][2] = l.pixelData[2][3] = '#FF0000'; l.redrawFromData(); wandGlobal = false; performWandSelection(2, 2); }")
+    check('select: an L-shaped wand selection keeps its own outline', await pg.evaluate("() => wandSelectionCount === 3 && !selBoxShown()"))
+
+async def test_select_box_adjust(pg):
+    await pg.evaluate("() => { const l = activeLayer(); l.pixelData[10][10] = '#FF0000'; l.redrawFromData(); handleToolBtn('select'); }")
+    await sel_drag(pg, await sel_at(pg, 6.5, 6.5), await sel_at(pg, 19.5, 15.5))
+    await sel_drag(pg, await sel_at(pg, 20, 16), await sel_at(pg, 24, 20))
+    check('select: corner handle resizes the selection', await pg.evaluate(SEL) == [6, 6, 23, 19] and await pg.evaluate("() => wandSelectionCount") == 18 * 14, await pg.evaluate(SEL))
+    await sel_drag(pg, await sel_at(pg, 6, 13), await sel_at(pg, 3, 25))
+    check('select: side handle moves only its side', await pg.evaluate(SEL) == [3, 6, 23, 19], await pg.evaluate(SEL))
+    await sel_drag(pg, await sel_at(pg, 13, 12), await sel_at(pg, 15, 10))
+    check('select: dragging inside moves the box, not the pixels', await pg.evaluate(SEL) == [5, 4, 25, 17] and await px(pg, 10, 10) == '#FF0000', await pg.evaluate(SEL))
+    n = await pg.evaluate("() => undoStack.length")
+    await pg.mouse.click(*(await sel_at(pg, 13, 10))); await pg.wait_for_timeout(60)
+    check('select: a tap inside changes nothing', await pg.evaluate(SEL) == [5, 4, 25, 17] and await pg.evaluate("() => undoStack.length") == n)
+    await pg.evaluate("() => undo()")
+    check('select: undo steps back one adjustment', await pg.evaluate(SEL) == [3, 6, 23, 19])
+    await pg.evaluate("() => redo()")
+    await sel_drag(pg, await sel_at(pg, 26, 18), await sel_at(pg, 1, 1))
+    check('select: dragging a corner past the other side flips cleanly', await pg.evaluate(SEL) == [1, 1, 4, 3], await pg.evaluate(SEL))
+    await sel_drag(pg, await sel_at(pg, 12.5, 12.5), await sel_at(pg, 31.5, 31.5))
+    check('select: dragging outside the box draws a new one', await pg.evaluate(SEL) == [12, 12, 31, 31], await pg.evaluate(SEL))
+    a = await sel_at(pg, 32, 32)
+    await sel_drag(pg, (a[0] + 8, a[1] + 8), await sel_at(pg, 28.8, 28.8))
+    check('select: handles work from just outside the canvas', await pg.evaluate(SEL) == [12, 12, 27, 27], await pg.evaluate(SEL))
+    await pg.evaluate("() => { handleToolBtn('select'); toggleMoveSelection(); }")
+    check('select: MOVE SEL hides the handles', await pg.evaluate(RINGS) == 0 and await pg.evaluate("() => movingSelection"))
+
+async def test_select_box_rotated_small(pg):
+    await pg.evaluate("() => { handleToolBtn('select'); cameraRotation = 30; layoutAll(); }")
+    await sel_drag(pg, await sel_at(pg, 8.5, 8.5), await sel_at(pg, 21.5, 19.5))
+    await sel_drag(pg, await sel_at(pg, 22, 20), await sel_at(pg, 25, 22))
+    check('select: handles line up on a rotated canvas', await pg.evaluate(SEL) == [8, 8, 24, 21], await pg.evaluate(SEL))
+    await pg.evaluate("() => { cameraRotation = 0; layoutAll(); deselect(); }")
+    await pg.mouse.click(*(await sel_at(pg, 15.5, 15.5))); await pg.wait_for_timeout(60)
+    r = await pg.evaluate("() => { const p = selBoxHandlePoints(selBoxView()).map(h => h.at); return [p.length, p[1][0] - p[0][0]]; }")
+    check('select: a one-pixel selection spreads its corner handles apart', await pg.evaluate(SEL) == [15, 15, 15, 15] and r[0] == 4 and r[1] >= 47, r)
+    c = await sel_at(pg, 15.5, 15.5); d = await sel_at(pg, 18.5, 17.5)
+    await sel_drag(pg, c, d)
+    check('select: and it can still be moved', await pg.evaluate(SEL) == [18, 17, 18, 17], await pg.evaluate(SEL))
+
+async def test_select_box_second_finger(pg):
+    await pg.evaluate("() => { handleToolBtn('select'); }")
+    await sel_drag(pg, await sel_at(pg, 6.5, 6.5), await sel_at(pg, 19.5, 15.5))
+    t = await touch_session(pg)
+    a, b = await sel_at(pg, 20, 16), await sel_at(pg, 26, 24)
+    await t('touchStart', [a]); await pg.wait_for_timeout(20); await t('touchMove', [b]); await pg.wait_for_timeout(20)
+    mid = await pg.evaluate(SEL)
+    check('select touch: handle follows the finger', mid == [6, 6, 25, 23], mid)
+    await t('touchStart', [b, (b[0] - 90, b[1] - 90)]); await pg.wait_for_timeout(30)
+    check('select touch: a second finger puts the box back', await pg.evaluate(SEL) == [6, 6, 19, 15] and await pg.evaluate("() => !selBoxLive"))
+    await t('touchEnd', []); await pg.wait_for_timeout(700)
+    a, b = await sel_at(pg, 26.5, 26.5), await sel_at(pg, 30.5, 30.5)
+    await t('touchStart', [a]); await pg.wait_for_timeout(100); await t('touchMove', [b]); await pg.wait_for_timeout(30)
+    drew = await pg.evaluate(SEL)
+    await t('touchStart', [b, (b[0] - 120, b[1] - 60)]); await pg.wait_for_timeout(30); await t('touchEnd', []); await pg.wait_for_timeout(500)
+    check('select touch: and drops a half-drawn new box', drew == [26, 26, 30, 30] and await pg.evaluate(SEL) == [6, 6, 19, 15] and await pg.evaluate("() => wandSelectionCount") == 140, drew)
 
 async def test_version_label(pg):
     await pg.evaluate("() => goToMainMenu()"); await pg.wait_for_timeout(700)
