@@ -852,6 +852,7 @@
         #layersEdgeSlider::before { content: ''; position: absolute; left: 4px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: rgba(255,255,255,0.35); transition: background .15s, height .15s, margin .15s; }
         #layersEdgeSlider.dragging::before { background: #4da3ff; height: 64px; margin-top: -32px; }
         #pixelToolsSection.ref-mode #toolRow-raster1, #pixelToolsSection.ref-mode #toolRow-raster2, #pixelToolsSection.ref-mode #toolRow-bucket,
+        #pixelToolControls.opacity-only label:not(#toolOpacityRow) { display: none !important; }
         #pixelToolsSection.ref-mode #pixelToolControls, #pixelToolsSection.ref-mode #bucketControls, #pixelToolsSection.ref-mode #colorToAlphaControls,
         #pixelToolsSection.ref-mode #wandDeleteBtn, #pixelToolsSection.ref-mode #moveSelBtn, #pixelToolsSection.ref-mode #deleteSelBtn,
         #pixelToolsSection.ref-mode #selectionTransformRow,
@@ -1545,7 +1546,7 @@
             <div id="pixelToolsSection">
 <div class="row" id="toolRow-raster1"></div>
 <div class="row" id="toolRow-raster2"></div>
-<div id="pixelToolControls" style="display:none;padding:6px 0"><label id="brushSizeRow">Brush size <input id="pixel-brush-size" type="range" min="1" max="100" value="8"><output id="pixel-brush-size-value">8 px</output></label><label id="brushSoftnessRow">Brush softness <input id="pixel-brush-softness" type="range" min="0" max="100" value="100"><output id="pixel-brush-softness-value">100%</output></label><label id="softEraserSizeRow">Soft eraser size <input id="pixel-soft-eraser-size" type="range" min="1" max="100" value="8"><output id="pixel-soft-eraser-size-value">8 px</output></label><label id="softEraserSoftnessRow">Soft eraser softness <input id="pixel-soft-eraser-softness" type="range" min="0" max="100" value="35"><output id="pixel-soft-eraser-softness-value">35%</output></label></div>
+<div id="pixelToolControls" style="display:none;padding:6px 0"><label id="toolOpacityRow">Opacity <input id="pixel-tool-opacity" type="range" min="1" max="100" value="100"><output id="pixel-tool-opacity-value">100%</output></label><label id="brushSizeRow">Brush size <input id="pixel-brush-size" type="range" min="1" max="100" value="8"><output id="pixel-brush-size-value">8 px</output></label><label id="brushSoftnessRow">Brush softness <input id="pixel-brush-softness" type="range" min="0" max="100" value="100"><output id="pixel-brush-softness-value">100%</output></label><label id="softEraserSizeRow">Soft eraser size <input id="pixel-soft-eraser-size" type="range" min="1" max="100" value="8"><output id="pixel-soft-eraser-size-value">8 px</output></label><label id="softEraserSoftnessRow">Soft eraser softness <input id="pixel-soft-eraser-softness" type="range" min="0" max="100" value="35"><output id="pixel-soft-eraser-softness-value">35%</output></label></div>
                 <div class="row" id="toolRow-bucket"></div>
                 <div class="row" id="toolRow-wandLasso"></div>
                 <div id="bucketControls" style="display:none;">
@@ -2105,7 +2106,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_11_0';
+const BUILD_VERSION = 'V2_11_1';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -2591,7 +2592,19 @@ let vertexDeleteMode = false, lineExtendMode = false;
 // the nearest point for a drag. Only meaningful when the active layer's
 // spline is a gradient (sp.stops != null) -- see toggleGradientAddStopMode.
 let gradientAddStopMode = false;
-window.pixelToolState={current:'pencil',brushSize:8,brushSoftness:100,softEraserSize:8,softEraserSoftness:35};
+window.pixelToolState={current:'pencil',brushSize:8,brushSoftness:100,softEraserSize:8,softEraserSoftness:35,opacity:{pencil:100,brush:100,softBrush:100,hardEraser:100,softEraser:100,shape:100,bucket:100}};
+// Tool opacity (V2_11_1, MediBang-style): each painting tool keeps its own
+// opacity (percent). Line/rect/ellipse share one slot ('shape'). Saved in
+// appStore as 'pixelart.toolOpacity' so it survives reloads; sizes and
+// softness are not saved. Portrait (palette-locked tiles) and Mapart (map
+// colours have no part-transparent pixels) always paint at 100%.
+const TOOL_OPACITY_SLOT={pencil:'pencil',brush:'brush',softBrush:'softBrush',hardEraser:'hardEraser',softEraser:'softEraser',line:'shape',rect:'shape',ellipse:'shape',bucket:'bucket'};
+(function loadToolOpacity(){try{const o=JSON.parse(appStore.getItem('pixelart.toolOpacity')||'null');if(o&&typeof o==='object')Object.keys(window.pixelToolState.opacity).forEach(k=>{const v=Number(o[k]);if(v>=1&&v<=100)window.pixelToolState.opacity[k]=Math.round(v);});}catch(e){}})();
+function toolOpacityAllowed(){return selectedProfile!=='portrait'&&selectedProfile!=='mapart';}
+function toolOpacitySlot(tool){return TOOL_OPACITY_SLOT[tool||currentTool]||null;}
+// The opacity (0..1) the given tool paints with right now.
+function toolOpacity(tool){const k=toolOpacitySlot(tool);if(!k||!toolOpacityAllowed())return 1;return window.pixelToolState.opacity[k]/100;}
+function setToolOpacity(tool,pct){const k=toolOpacitySlot(tool);if(!k)return;window.pixelToolState.opacity[k]=Math.max(1,Math.min(100,Math.round(Number(pct)||100)));try{appStore.setItem('pixelart.toolOpacity',JSON.stringify(window.pixelToolState.opacity));}catch(e){}updateUI();}
 // Session 7d: full native CSS mix-blend-mode set, shared by both the
 // group blend-mode dropdown and the new per-layer blend-mode dropdown --
 // a single list instead of two separately hardcoded arrays. Every value
@@ -2706,7 +2719,10 @@ const PORTRAIT_TOOL_FALLBACK = { brush:'pencil', softBrush:'pencil', softEraser:
 const MAPART_TOOL_FALLBACK = { softBrush:'brush', softEraser:'hardEraser' };
 function profileToolFallback(){ return selectedProfile==='portrait' ? PORTRAIT_TOOL_FALLBACK : selectedProfile==='mapart' ? MAPART_TOOL_FALLBACK : {}; }
 window.selectPixelTool=function(n){if(!window.pixelToolDefs[n])return;if(profileToolFallback()[n])n=profileToolFallback()[n];window.pixelToolState.current=n;currentTool=n;if(n==='hardEraser'){selectedColor=null;}else if(selectedColor===null&&APPLY_LAST_COLOUR_TOOLS.includes(n)){selectedColor=lastNonTransparentColor;}updateUI();updateToolVisibility();};
-window.getPixelToolStroke=function(){const s=window.pixelToolState,n=s.current;if(n==='pencil')return{size:1,alpha:1,erase:false,soft:false};if(n==='brush')return{size:s.brushSize,alpha:1,erase:false,soft:false};if(n==='softBrush')return{size:s.brushSize,alpha:s.brushSoftness/100,erase:false,soft:true};if(n==='hardEraser')return{size:1,alpha:1,erase:true,soft:false};return{size:s.softEraserSize,alpha:s.softEraserSoftness/100,erase:true,soft:true};};
+// edge: for soft tools, the fraction of the radius that fades out
+// (softness/100; 0 = hard round edge). opacity: the most alpha one stroke
+// can reach (see paintCovered).
+window.getPixelToolStroke=function(){const s=window.pixelToolState,n=s.current,o=toolOpacity(n);if(n==='pencil')return{size:1,opacity:o,erase:false,soft:false,edge:0};if(n==='brush')return{size:s.brushSize,opacity:o,erase:false,soft:false,edge:0};if(n==='softBrush')return{size:s.brushSize,opacity:o,erase:false,soft:true,edge:s.brushSoftness/100};if(n==='hardEraser')return{size:1,opacity:o,erase:true,soft:false,edge:0};return{size:s.softEraserSize,opacity:o,erase:true,soft:true,edge:s.softEraserSoftness/100};};
 let isConfirmingClear = false, selectedColor = "#000000";
 let holdTimer, dragTarget = null, cursorTimer;
 
@@ -10161,6 +10177,40 @@ function rgbaString(r,g,b,a){
     return `rgba(${Math.round(Math.max(0,Math.min(255,r)))},${Math.round(Math.max(0,Math.min(255,g)))},${Math.round(Math.max(0,Math.min(255,b)))},${Math.max(0,Math.min(1,a)).toFixed(4)})`;
 }
 
+// Paint cover (V2_11_1): one per stroke or one-shot operation (shape,
+// fill). Remembers each touched pixel's value from before the operation
+// and the strongest alpha it has been given so far. Every write is
+// recomposited from that original value, so overlapping brush stamps
+// within one stroke never go past the tool's opacity (MediBang/Procreate
+// behaviour); a new stroke starts a new cover and does build up.
+function newPaintCover(layer, colour, erase) {
+    const p = parseStoredColor(colour || '#000000') || { r: 0, g: 0, b: 0 };
+    return { layer, colour, erase: !!erase, r: p.r, g: p.g, b: p.b, base: new Map(), cov: new Map() };
+}
+// Gives pixel (x,y) coverage a (0..1, already multiplied by opacity).
+function paintCovered(cover, x, y, a) {
+    const l = cover.layer;
+    if (x < 0 || y < 0 || x >= l.gridW || y >= l.gridH || !(a > 0)) return;
+    const i = y * l.gridW + x, prev = cover.cov.get(i) || 0;
+    if (a <= prev) return;
+    cover.cov.set(i, a);
+    // Full strength: plain plot(), which keeps the Mapart snap and the
+    // Portrait isolation/palette rules exactly as before.
+    if (a >= 1) { l.plot(x, y, cover.erase ? null : cover.colour); return; }
+    if (isPointOutsidePortraitIsolation(x, y)) return;
+    let base = cover.base.get(i);
+    if (base === undefined) { base = l.getU32(x, y); cover.base.set(i, base); }
+    const dr = base & 255, dg = (base >>> 8) & 255, db = (base >>> 16) & 255, da = (base >>> 24) / 255;
+    let v;
+    if (cover.erase) {
+        v = packRGBA(dr, dg, db, Math.round(da * (1 - a) * 255));
+    } else {
+        const oa = a + da * (1 - a), k = da * (1 - a);
+        v = packRGBA(Math.round((cover.r * a + dr * k) / oa), Math.round((cover.g * a + dg * k) / oa), Math.round((cover.b * a + db * k) / oa), Math.round(oa * 255));
+    }
+    l.plot(x, y, unpackColor(v));
+}
+
 function updateColorToAlphaTargetLabel(){
     const l=document.getElementById('colorToAlphaTargetLabel'); if(!l)return;
     l.textContent=colorToAlphaTarget ? ('Target: '+colorToAlphaTarget) : 'Tap a pixel to sample the background colour';
@@ -10624,9 +10674,13 @@ function bucketToSel(res){
 
 // Writes the current colour into every masked pixel of the active
 // layer. Callers own beginEdit()/commitEdit().
+// Fill opacity (V2_11_1) applies here, so fill selection uses it too.
 function applyBucketMask(res){
     if(!res) return;
-    bulkPixelWrite(()=>bucketEach(res, (x,y)=>plot(x,y)));
+    const op=toolOpacity('bucket'), layer=activeLayer();
+    if(op>=1 || !isPixelLike(layer)){ bulkPixelWrite(()=>bucketEach(res, (x,y)=>plot(x,y))); return; }
+    const cover=newPaintCover(layer, selectedColor, selectedColor===null);
+    bulkPixelWrite(()=>bucketEach(res, (x,y)=>paintCovered(cover,x,y,op)));
 }
 
 // Live preview of a pending fill, drawn on the shape-preview canvas.
@@ -10643,7 +10697,8 @@ function showBucketPreview(res){
     const ctx=canvas.getContext('2d'), img=new ImageData(cw,chh), d=img.data;
     let r=255,g=255,b=255,a=150;
     const m=String(selectedColor||'').match(/^#([0-9a-f]{6})$/i);
-    if(m){ r=parseInt(m[1].slice(0,2),16); g=parseInt(m[1].slice(2,4),16); b=parseInt(m[1].slice(4,6),16); a=230; }
+    if(m){ r=parseInt(m[1].slice(0,2),16); g=parseInt(m[1].slice(2,4),16); b=parseInt(m[1].slice(4,6),16); a=Math.round(230*toolOpacity('bucket')); }
+    canvas.style.opacity='0.85';
     for(const p of parts){ const pm=p.mask;
         for(let y=0;y<p.h;y++){ const row=((p.y0-by0+y)/k|0)*cw; for(let x=0,i=y*p.w;x<p.w;x++,i++) if(pm[i]){ const j=(row+((p.x0-bx0+x)/k|0))*4; d[j]=r; d[j+1]=g; d[j+2]=b; d[j+3]=a; } }
     }
@@ -11071,6 +11126,7 @@ function showShapePreview(kind, start, end) {
     ctx.clearRect(0, 0, cw, chh);
     ctx.fillStyle = selectedColor || '#000000';
     pts.forEach(([x, y]) => ctx.fillRect(x - x0, y - y0, 1, 1));
+    canvas.style.opacity = String(0.85 * toolOpacity(kind));
     canvas.style.display = 'block';
 }
 // Hides the live shape-tool preview overlay once a shape is committed or cancelled.
@@ -11086,7 +11142,11 @@ function commitShape(kind, start, end) {
     const pts = mirrorPointList(kind === 'line' ? linePixels(start.x, start.y, end.x, end.y)
               : kind === 'rect' ? rectOutlinePixels(start.x, start.y, end.x, end.y)
               : ellipseOutlinePixels(start.x, start.y, end.x, end.y));
-    bulkPixelWrite(() => pts.forEach(([x, y]) => layer.plot(x, y, selectedColor)));
+    const op = toolOpacity(kind);
+    if (op >= 1) { bulkPixelWrite(() => pts.forEach(([x, y]) => layer.plot(x, y, selectedColor))); return; }
+    // Part opacity: one cover, so corners and mirrored overlaps aren't painted twice.
+    const cover = newPaintCover(layer, selectedColor, selectedColor === null);
+    bulkPixelWrite(() => pts.forEach(([x, y]) => paintCovered(cover, x, y, op)));
 }
 
 let mirrorDragAxis = null;
@@ -12409,7 +12469,8 @@ function updateUI() {
     const br = document.getElementById('bucketTolerance'); if (br) br.disabled = !bucketFuzzy;
     const bs = document.getElementById('bucketScopeBtn'); if (bs) { bs.textContent = bucketGlobal ? 'GLOBAL' : 'CONTIGUOUS'; bs.classList.toggle('active', !bucketGlobal); }
     syncBucketV2Buttons();
-    const pt=document.getElementById('pixelToolControls'); if(pt)pt.style.display=['brush','softBrush','softEraser'].includes(currentTool)?'block':'none';
+    const pt=document.getElementById('pixelToolControls'); if(pt){const sized=['brush','softBrush','softEraser'].includes(currentTool),opOnly=!sized&&!!toolOpacitySlot()&&toolOpacityAllowed();pt.classList.toggle('opacity-only',opOnly);pt.style.display=(sized||opOnly)?'block':'none';}
+    const opRow=document.getElementById('toolOpacityRow'); if(opRow){const k=toolOpacitySlot();opRow.style.display=(k&&toolOpacityAllowed())?'':'none';const e=document.getElementById('pixel-tool-opacity'),o=document.getElementById('pixel-tool-opacity-value');if(k&&e){e.value=window.pixelToolState.opacity[k];if(o)o.textContent=e.value+'%';}}
     [['pixel-brush-size','brushSize','px'],['pixel-brush-softness','brushSoftness','%'],['pixel-soft-eraser-size','softEraserSize','px'],['pixel-soft-eraser-softness','softEraserSoftness','%']].forEach(([id,k,s])=>{const e=document.getElementById(id),o=document.getElementById(id+'-value');if(e){e.value=window.pixelToolState[k];if(o)o.textContent=e.value+s;}});
 }
 
@@ -12525,7 +12586,7 @@ function setupDrawingEvents() {
     const g = {
         cameraGesture: null, xform: null, pendingTouch: null, shapeStart: null,
         selDragOrigin: null, moveBuffer: null, currentEditSnapshot: null,
-        suppressStroke: false, vecDragTarget: null, vecFreehand: null, vecExtend: null, lastBrushPos: null, manualPan: null,
+        suppressStroke: false, vecDragTarget: null, vecFreehand: null, vecExtend: null, lastBrushPos: null, manualPan: null, stroke: null,
         strokeTileKey: null // Portrait mode: tile the current stroke started in; see startStroke/onMove.
     };
 
@@ -12589,8 +12650,10 @@ function setupDrawingEvents() {
     // -- one-shot tool actions (brush dot / bucket fill / eyedropper) --
     const parseStoredRGBA=(v)=>{if(!v)return[0,0,0,0];let m=String(v).match(/^#([0-9a-f]{6})$/i);if(m)return[parseInt(m[1].slice(0,2),16),parseInt(m[1].slice(2,4),16),parseInt(m[1].slice(4,6),16),1];m=String(v).match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);return m?[+m[1],+m[2],+m[3],m[4]==null?1:+m[4]]:[0,0,0,0];};
     const rgbaString=(r,g,b,a)=>a<=.0005?null:(a>=.9995?'#'+[r,g,b].map(v=>Math.round(v).toString(16).padStart(2,'0')).join('').toUpperCase():`rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a.toFixed(4)})`);
-    const blendPixel=(l,x,y,sr,sg,sb,sa,erase)=>{if(x<0||y<0||x>=l.gridW||y>=l.gridH)return;const[dr,dg,db,da]=parseStoredRGBA(l.pixelData[x][y]);if(erase){l.plot(x,y,rgbaString(dr,dg,db,da*(1-sa)));return;}const oa=sa+da*(1-sa);l.plot(x,y,rgbaString((sr*sa+dr*da*(1-sa))/oa,(sg*sa+dg*da*(1-sa))/oa,(sb*sa+db*da*(1-sa))/oa,oa));};
-    const applyPixelToolAt=(cx,cy)=>{const l=activeLayer();if(!isPixelLike(l))return;const s=window.getPixelToolStroke();let c=portraitStrokeColor!==null?portraitStrokeColor:selectedColor;const erase=!!s.erase;if(erase)c='#000000';const[sr,sg,sb]=parseStoredRGBA(c||'#000000');if(s.size===1&&!s.soft){mirrorTargets(cx,cy,l).forEach(([mx,my])=>l.plot(mx,my,erase?null:c));return;}const r=s.size/2;const st=new Map();bulkPixelWrite(()=>{for(let y=Math.floor(cy-r);y<=Math.ceil(cy+r-1);y++)for(let x=Math.floor(cx-r);x<=Math.ceil(cx+r-1);x++){let a=s.alpha;if(s.soft){const d=Math.hypot(x+.5-(cx+.5),y+.5-(cy+.5))/Math.max(.5,r);if(d>1)continue;a*=Math.pow(Math.max(0,1-d),2);}mirrorTargets(x,y,l).forEach(([mx,my])=>{const k=mx+','+my,p=st.get(k);if(!p||p[2]<a)st.set(k,[mx,my,a]);});}st.forEach(([mx,my,a])=>blendPixel(l,mx,my,sr,sg,sb,a,erase));});};
+    // One cover per stroke (g.stroke, reset in startStroke and wherever the
+    // stroke ends), so stamps along a drag cap at the tool's opacity.
+    const strokeCover=(l,c,erase)=>{const st=g.stroke;if(st&&st.layer===l&&st.colour===c&&st.erase===erase)return st;return g.stroke=newPaintCover(l,c,erase);};
+    const applyPixelToolAt=(cx,cy)=>{const l=activeLayer();if(!isPixelLike(l))return;const s=window.getPixelToolStroke();let c=portraitStrokeColor!==null?portraitStrokeColor:selectedColor;if(s.erase)c=null;if(s.size===1&&!s.soft&&s.opacity>=1){mirrorTargets(cx,cy,l).forEach(([mx,my])=>l.plot(mx,my,c));return;}const one=s.size===1&&!s.soft;const erase=!!s.erase||(one&&c===null);if(!erase&&c===null)c='#000000';const cover=strokeCover(l,erase?null:c,erase);if(s.size===1&&!s.soft){mirrorTargets(cx,cy,l).forEach(([mx,my])=>paintCovered(cover,mx,my,s.opacity));return;}const r=s.size/2,edge=s.edge;bulkPixelWrite(()=>{for(let y=Math.floor(cy-r);y<=Math.ceil(cy+r-1);y++)for(let x=Math.floor(cx-r);x<=Math.ceil(cx+r-1);x++){let a=s.opacity;if(s.soft){const d=Math.hypot(x+.5-(cx+.5),y+.5-(cy+.5))/Math.max(.5,r);if(d>1)continue;if(edge>0){const t=Math.min(1,(1-d)/edge);a*=t*t;}}mirrorTargets(x,y,l).forEach(([mx,my])=>paintCovered(cover,mx,my,a));}});};
     const doToolAt = (x, y) => {
         if (currentTool === 'eyedrop') {
             const activeL = activeLayer();
@@ -13165,6 +13228,7 @@ function setupDrawingEvents() {
         }
         g.currentEditSnapshot = beginEdit();
         if (currentTool === 'bucket') { startBucketGesture(x, y); return; }
+        g.stroke = null;
         doToolAt(x, y);
         g.lastBrushPos = ['pencil','brush','softBrush','hardEraser','softEraser'].includes(currentTool) ? {x,y} : null;
         // Portrait mode: pin the stroke to the tile it started in, so a
@@ -13207,7 +13271,7 @@ function setupDrawingEvents() {
             g.currentEditSnapshot = null;
             if (openPanelName === 'layers') renderLayersPanel();
         }
-        g.lastBrushPos = null;
+        g.lastBrushPos = null; g.stroke = null;
         portraitStrokeColor = null;
         isDrawing = false;
         hideCursor();
@@ -13484,7 +13548,7 @@ function setupDrawingEvents() {
         if (g.bucket) endBucketGesture(false);
         isDrawing = false;
         portraitStrokeColor = null;
-        g.lastBrushPos = null;
+        g.lastBrushPos = null; g.stroke = null;
         updatePortraitTileOverlay();
         pixelCursor.classList.remove('active');
         // After any drawing/selection gesture ends, restart the normal cursor
@@ -17282,6 +17346,7 @@ requestAnimationFrame(() => {
     selectedColor = "#000000";
     updateUI();
     handleToolBtn('brush');
+    { const e = document.getElementById('pixel-tool-opacity'); if (e) e.addEventListener('input', () => setToolOpacity(currentTool, e.value)); }
     [['pixel-brush-size','brushSize'],['pixel-brush-softness','brushSoftness'],['pixel-soft-eraser-size','softEraserSize'],['pixel-soft-eraser-softness','softEraserSoftness']].forEach(([id,k])=>{const e=document.getElementById(id);if(e)e.addEventListener('input',()=>{window.pixelToolState[k]=Number(e.value);updateUI();});});
     handleToolBtn('pencil');
     // Populate the Debug drawer's version label immediately at boot, rather
@@ -18683,8 +18748,9 @@ function pnEraseSelection() {
 function pnFillSelection() {
     const layer = activeLayer(); if (!isPixelLike(layer) || !pnHasSelection()) return;
     if (hasWandSelection()) { fillWholeSelection(); return; }
-    const c = pnPrimaryColour(), s = selection, snap = beginEdit();
-    bulkPixelWrite(() => { for (let x = s.x0; x <= s.x1; x++) for (let y = s.y0; y <= s.y1; y++) layer.plot(x, y, c); });
+    const c = pnPrimaryColour(), s = selection, snap = beginEdit(), op = toolOpacity('bucket');
+    const cover = op < 1 ? newPaintCover(layer, c, c === null) : null;
+    bulkPixelWrite(() => { for (let x = s.x0; x <= s.x1; x++) for (let y = s.y0; y <= s.y1; y++) { if (cover) paintCovered(cover, x, y, op); else layer.plot(x, y, c); } });
     commitEdit(snap);
 }
 function pnToggleTools() {
@@ -18823,7 +18889,7 @@ function pnOptionDefs() {
         if (id === 'softBrush') range('Softness', 0, 100, '%', () => S.brushSoftness, put('brushSoftness', 'pixel-brush-softness'), true);
     } else if (id === 'hardEraser' || id === 'softEraser') {
         if (!fallback.softEraser) seg('Edge', [['hardEraser', '1 pixel'], ['softEraser', 'Soft']], () => currentTool, handleToolBtn);
-        if (id === 'softEraser') { range('Width', 1, 100, ' px', () => S.softEraserSize, put('softEraserSize', 'pixel-soft-eraser-size'), true); range('Strength', 0, 100, '%', () => S.softEraserSoftness, put('softEraserSoftness', 'pixel-soft-eraser-softness'), true); }
+        if (id === 'softEraser') { range('Width', 1, 100, ' px', () => S.softEraserSize, put('softEraserSize', 'pixel-soft-eraser-size'), true); range('Softness', 0, 100, '%', () => S.softEraserSoftness, put('softEraserSoftness', 'pixel-soft-eraser-softness'), true); }
     } else if (id === 'bucket') {
         seg('Flood mode', [[false, 'Contiguous'], [true, 'Global']], () => bucketGlobal, v => { if (v !== bucketGlobal) toggleBucketScope(); });
         if (selectedProfile !== 'portrait') range('Tolerance', 0, 100, '%', () => bucketFuzzy ? bucketTolerance : 0, v => { if ((v > 0) !== bucketFuzzy) toggleBucketMatch(); if (v > 0) { setBucketTolerance(v); const e = pnEl('bucketTolerance'); if (e) e.value = v; } }, true);
@@ -18840,7 +18906,8 @@ function pnOptionDefs() {
     else if (id === 'eyedrop') seg('Sampling', EYEDROP_SAMPLE_SIZES.map(n => [n, n === 1 ? '1 pixel' : n + ' × ' + n]), () => eyedropSampleSize, setEyedropSampleSize);
     else if (id === 'vpen' || id === 'vshape') range('Width', 1, 10, ' px', () => currentPenWidth, v => { setPenWidth(v); const e = pnEl('penWidthSlider'); if (e) e.value = v; }, true);
     else if (id === 'vedit') { act('Delete points', toggleVertexDeleteMode, false, vertexDeleteMode); act('Extend line', toggleLineExtendMode, false, lineExtendMode); act('Add gradient stop', toggleGradientAddStopMode, false, gradientAddStopMode); }
-    else if (pnIsPhone()) out.push({ type: 'hint', label: pnHintText() });
+    else if (!toolOpacitySlot(id) && pnIsPhone()) out.push({ type: 'hint', label: pnHintText() });
+    if (toolOpacitySlot(id) && toolOpacityAllowed()) range('Opacity', 1, 100, '%', () => S.opacity[toolOpacitySlot(id)], v => setToolOpacity(id, v), true);
     return out;
 }
 function pnRenderOptions() {

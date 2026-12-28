@@ -102,6 +102,8 @@ GROUPS = {
                    ['test_background_fill', 'test_background_mapart']),
     'cloud': ('Cloud Sync and share links (V2_8): opt-in per project (#ctx-cloud, cloudLinkProject/cloudUnlinkProject, relink choice sheet cloudResolveChoice), pixel-app/ folder, cloud, cloudState, cloudSync/cloudSyncOnce, cloudConnect, cloudMarkDirty/cloudMarkDeleted (hooked into persistProject/deleteProjectRecord), #galleryCloudBar, #cloud-modal sheets, openShareSheet, shareCompress, checkIncomingShare, saveDataLooksValid, #ctx-share.',
               ['test_cloud_sync_two_devices', 'test_cloud_share_links']),
+    'opacity': ('Tool opacity (V2_11_1): pixelToolState.opacity, TOOL_OPACITY_SLOT, toolOpacity/toolOpacitySlot/toolOpacityAllowed/setToolOpacity, appStore pixelart.toolOpacity, newPaintCover/paintCovered (per-stroke cap), applyPixelToolAt (softness = edge fade), commitShape, applyBucketMask, pnFillSelection, #toolOpacityRow / #pixel-tool-opacity, pn Opacity option, shape/fill preview opacity.',
+                ['test_opacity_stroke_cap', 'test_opacity_tools', 'test_opacity_ui_and_profiles']),
     'mirror': ('Mirror mode (roadmap 23, V2_8_14): layer.mirror (per layer), mirrorSnap, mirrorTargets, mirrorPointList, computeBucketMaskMirrored, setMirrorAxis/setMirrorOnPixel/centreMirror, refreshMirrorUI, renderMirrorOverlay, mirrorKnobAt, #mirrorControls, #mirrorOverlay, applyPixelToolAt, commitShape/showShapePreview, onStart/onMove/onEnd mirrorDrag, endMirrorDrag, layer save/load.',
                 ['test_mirror_between_and_undo', 'test_mirror_on_pixel', 'test_mirror_four_way_and_brush', 'test_mirror_shapes_and_fill', 'test_mirror_per_layer_and_save', 'test_mirror_knob_drag', 'test_mirror_second_finger']),
     'select': ('Select tool box: SEL_BOX_HANDLES, selBox* (selBoxShown, selBoxHit, selBoxDragged, selBoxDraw), #selBoxOverlay, startSelectionDrag/startSelBoxDrag/endSelBoxDrag, commitRectSelection, cancelSelectionDraw, MOVE SEL.',
@@ -1182,6 +1184,71 @@ async def test_pencil_and_undo(pg):
     check('pencil: tap draws a pixel', await px(pg, 5, 5) == '#112233', await px(pg, 5, 5))
     await pg.evaluate("() => undo()")
     check('pencil: undo removes it', await px(pg, 5, 5) is None)
+
+ALPHA = "([x, y]) => activeLayer().getU32(x, y) >>> 24"
+OP_RESET = "() => { Object.keys(pixelToolState.opacity).forEach(k => pixelToolState.opacity[k] = 100); }"
+
+async def op_drag(pg, pts):
+    a = await grid_point(pg, *pts[0]); await pg.mouse.move(*a); await pg.mouse.down()
+    for p in pts[1:]: await pg.mouse.move(*(await grid_point(pg, *p)), steps=6)
+    await pg.mouse.up(); await pg.wait_for_timeout(80)
+
+async def test_opacity_stroke_cap(pg):
+    await pg.evaluate(OP_RESET)
+    await pg.evaluate("() => { selectedColor = '#FF0000'; handleToolBtn('brush'); const s=document.getElementById('pixel-brush-size'); s.value=4; s.dispatchEvent(new Event('input')); setToolOpacity('brush', 50); }")
+    await op_drag(pg, [(4, 10), (20, 10), (4, 10), (12, 4), (12, 20)])
+    al = await pg.evaluate("() => { const out=new Set(); for(let x=0;x<32;x++) for(let y=0;y<32;y++){ const a=activeLayer().getU32(x,y)>>>24; if(a) out.add(a); } return [...out]; }")
+    check('opacity: a self-crossing brush stroke stays at 50% everywhere', al == [128], al)
+    check('opacity: colour is kept', await pg.evaluate("() => activeLayer().getU32(10,10) & 0xFFFFFF") == 0x0000FF)
+    await op_drag(pg, [(4, 10), (20, 10)])
+    a2 = await pg.evaluate(ALPHA, [10, 10])
+    check('opacity: a second stroke builds up (~75%)', abs(a2 - 191) <= 2, a2)
+    await pg.evaluate("() => undo()")
+    check('opacity: one undo removes the whole second stroke', await pg.evaluate(ALPHA, [10, 10]) == 128)
+    await pg.evaluate("() => { handleToolBtn('pencil'); setToolOpacity('pencil', 25); setMirrorAxis('v'); }")
+    await op_drag(pg, [(2, 28), (8, 28), (2, 28)])
+    check('opacity: pencil back-and-forth stays at 25%, mirrored', await pg.evaluate(ALPHA, [5, 28]) == 64 and await pg.evaluate(ALPHA, [26, 28]) == 64)
+    await pg.evaluate("() => { setMirrorAxis('off'); handleToolBtn('hardEraser'); setToolOpacity('hardEraser', 50); }")
+    await op_drag(pg, [(4, 10), (6, 10), (4, 10)])
+    a3 = await pg.evaluate(ALPHA, [5, 10])
+    check('opacity: hard eraser at 50% halves alpha once per stroke', abs(a3 - 64) <= 1, a3)
+
+async def test_opacity_tools(pg):
+    await pg.evaluate(OP_RESET)
+    await pg.evaluate("() => { selectedColor = '#0000FF'; handleToolBtn('softBrush'); const s=document.getElementById('pixel-brush-size'); s.value=9; s.dispatchEvent(new Event('input')); const f=document.getElementById('pixel-brush-softness'); f.value=0; f.dispatchEvent(new Event('input')); setToolOpacity('softBrush', 100); }")
+    await tap(pg, 10, 10)
+    check('softness 0: hard round edge at full strength', await pg.evaluate(ALPHA, [10, 10]) == 255 and await pg.evaluate(ALPHA, [13, 10]) == 255 and await pg.evaluate(ALPHA, [14, 14]) == 0)
+    await pg.evaluate("() => { undo(); const f=document.getElementById('pixel-brush-softness'); f.value=100; f.dispatchEvent(new Event('input')); setToolOpacity('softBrush', 60); }")
+    await tap(pg, 10, 10)
+    c, e = await pg.evaluate(ALPHA, [10, 10]), await pg.evaluate(ALPHA, [13, 10])
+    check('soft brush: centre capped at 60%, edge fades', c <= 154 and c > 120 and 0 < e < c, (c, e))
+    await pg.evaluate("() => { undo(); handleToolBtn('line'); setToolOpacity('line', 40); }")
+    await op_drag(pg, [(2, 3), (20, 3)])
+    check('opacity: line tool paints at its opacity', await pg.evaluate(ALPHA, [10, 3]) == 102)
+    check('opacity: rect and ellipse share the line slot', await pg.evaluate("() => [toolOpacity('rect'), toolOpacity('ellipse')]") == [0.4, 0.4])
+    await pg.evaluate("() => { undo(); handleToolBtn('bucket'); setToolOpacity('bucket', 50); }")
+    await tap(pg, 5, 5)
+    check('opacity: fill at 50%', await pg.evaluate(ALPHA, [5, 5]) == 128 and await pg.evaluate(ALPHA, [31, 31]) == 128)
+    await pg.evaluate("() => undo()")
+    check('opacity: fill undo', await pg.evaluate(ALPHA, [5, 5]) == 0)
+    check('opacity: saved between sessions', await pg.evaluate("() => JSON.parse(appStore.getItem('pixelart.toolOpacity')).bucket") == 50)
+    await pg.reload(); await pg.wait_for_timeout(1200)
+    check('opacity: loaded again after reload', await pg.evaluate("() => [pixelToolState.opacity.bucket, pixelToolState.opacity.shape, pixelToolState.opacity.brush]") == [50, 40, 100])
+    await pg.evaluate("() => appStore.removeItem('pixelart.toolOpacity')")
+
+async def test_opacity_ui_and_profiles(pg):
+    await pg.evaluate(OP_RESET)
+    await pg.evaluate("() => handleToolBtn('pencil')")
+    check('opacity UI: pencil shows only the Opacity row', await pg.evaluate("() => { const p=document.getElementById('pixelToolControls'); return p.style.display==='block' && p.classList.contains('opacity-only') && getComputedStyle(document.getElementById('brushSizeRow')).display==='none'; }"))
+    await pg.evaluate("() => { const e=document.getElementById('pixel-tool-opacity'); e.value=30; e.dispatchEvent(new Event('input')); }")
+    check('opacity UI: slider sets the current tool only', await pg.evaluate("() => [pixelToolState.opacity.pencil, pixelToolState.opacity.brush, document.getElementById('pixel-tool-opacity-value').textContent]") == [30, 100, '30%'])
+    await pg.evaluate("() => handleToolBtn('brush')")
+    check('opacity UI: each tool keeps its own value', await pg.evaluate("() => document.getElementById('pixel-tool-opacity').value") == '100')
+    await pg.evaluate("() => { selectedProfile = 'mapart'; updateUI(); }")
+    check('opacity: Mapart paints at 100% and hides the row', await pg.evaluate("() => [toolOpacity('pencil'), document.getElementById('toolOpacityRow').style.display]") == [1, 'none'])
+    await pg.evaluate("() => { selectedProfile = 'portrait'; updateUI(); }")
+    check('opacity: Portrait paints at 100%', await pg.evaluate("() => toolOpacity('pencil')") == 1)
+    await pg.evaluate("() => { selectedProfile = 'pixelArt'; updateUI(); appStore.removeItem('pixelart.toolOpacity'); }")
 
 async def test_mirror_between_and_undo(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; setMirrorAxis('v'); }")

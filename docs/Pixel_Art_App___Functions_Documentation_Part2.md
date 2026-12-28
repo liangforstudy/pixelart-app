@@ -214,7 +214,9 @@
 - `collectSelectedRootsSorted()` Gets the root-selected nodes (via `getRootSelectedNodes`).
 - `commitEdit(pending)` The counterpart to `beginEdit()`, finalizing a tracked pixel edit into an actual undo entry.
 - `commitFreehandSpline(layer, points, isShape)` Finalizes a freehand vector-pen stroke into a permanent spline on the layer.
-- `commitShape(kind, start, end)` Draws line/rect/ellipse pixels onto the active layer (bulkPixelWrite).
+- `commitShape(kind, start, end)` Draws line/rect/ellipse pixels onto the active layer (bulkPixelWrite); below 100% shape opacity through one paint cover.
+- `newPaintCover(layer, colour, erase)` / `paintCovered(cover, x, y, a)` (pixel_beta) Per-stroke opacity cap: recomposite each pixel from its pre-stroke value at max coverage so far; `a >= 1` falls back to `plot()`.
+- `toolOpacity(tool)` / `toolOpacitySlot(tool)` / `toolOpacityAllowed()` / `setToolOpacity(tool, pct)` (pixel_beta) Per-tool opacity lookup (1 in Portrait/Mapart) and setter (saves `pixelart.toolOpacity`, calls `updateUI`).
 - `continueEditing()` Resumes an already-open project without touching its size: reveals the pixel-canvas screen.
 - `copyImageTile(imageData, tileX, tileY, tileSize = PHOTO_HISTORY_TILE_SIZE)` Extracts one tile's worth of pixel bytes out of a full `ImageData` buffer at the given tile.
 - `copySafeColours(colours)` Filters an array down to only valid, well-formed 6-digit hex colour strings.
