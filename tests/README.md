@@ -30,8 +30,9 @@ Each test prints how long it took, each group (static, browser) prints its total
 
 | Group | Covers |
 |---|---|
-| `paintnet` | the Paint.NET style toolbar (the default): tool order, options, shortcuts, colours, right mouse button, menus, windows, phone sizes, switching to classic. All other groups set the classic toolbar first (`CLASSIC_INIT`) |
+| `paintnet` | the Paint.NET style toolbar (the default): tool order (Line is in the Shapes slot since V2_12_0), options, shortcuts, colours, right mouse button, menus, windows, phone sizes, switching to classic. All other groups set the classic toolbar first (`CLASSIC_INIT`) |
 | `toolbars` | the SketchBook and MediBang style toolbars: switching, brush strip, tool cards, library, puck and strip drags, quick menu, MediBang popups, docked panels and selection commands, vector / Mapart layers, four screen sizes (`pixel_beta.html` only) |
+| `text` | text layers and the Text tool: pixel font, Sans/Serif/Mono/Round, outline, bold, smooth vs hard pixels, live preview, cancel, edit, drag to move, undo/redo, painting turns it into pixels (undo brings the text back), Turn into pixels, save and reopen, canvas resize, Mapart, Portrait, both toolbars (`pixel_beta.html` only) |
 | `clipboard` | copy, cut, paste: floating paste, undo, wand shapes, new layer, pictures from other apps, blocked clipboard, Mapart colours, 600 px canvas, top bar widths |
 | `camera` | the V2_11_0 camera: what must not move the view (frames, window size, layouts, canvas resize), Pan tool, Space, pinch, wheel, +/-, reset rotation, limits, saved views old and new, overlays and grid lines at in-between zooms (`pixel_beta.html` only) |
 | `core` | boot, New Canvas, pencil, `plot()`, undo/redo |

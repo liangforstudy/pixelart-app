@@ -49,6 +49,8 @@ GROUPS = {
                  ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
     'toolbars': ('SketchBook and MediBang style toolbars (body.sk / body.mb, pixel_beta.html only): setToolbarStyle, tbLayout, tbOpen, tbDrag, tbBrushDrag, tbColourDrag, tbPutColour, tbSync, #skBar, #skPal, #skLib, #skMark, #mbTools, #mbPop (TB_POPS), #mbSide, #mbBar, tbDock, selection helpers tbBuildMask / tbInvertSelection / tbSelectOpaque / tbGrowSelection.',
                  ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes']),
+    'text': ('Text layers and the Text tool (pixel_beta V2_12_0): textSpec on PixelLayer, txRaster (pixel font, system fonts, outline), txRender, txStart/txMove/txEnd, the Text sheet (txOpenNew/txOpenEditor/txDone/txCancel), textEdit and textDrop undo, txNoteRasterized, save/load, canvas resize. pixel_beta.html only.',
+        ['test_text_add_pixel_font', 'test_text_cancel', 'test_text_edit_move', 'test_text_turns_into_pixels', 'test_text_styles', 'test_text_save_and_canvas', 'test_text_profiles_and_toolbar']),
     'clipboard': ('Copy, cut and paste: pnClip, pnCopy, pnCut, pnPaste, pnPasteEvent, pnPasteFloating + xfSetupPaste (XF.paste in xfOpen), pnPasteNewLayer, pnClipFromBlob, pnPlacePaste.',
                   ['test_clip_copy_paste', 'test_clip_shapes_and_cut', 'test_clip_new_layer', 'test_clip_outside_pictures', 'test_clip_profiles_and_layers', 'test_clip_photo_canvas', 'test_clip_toolbar_widths']),
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
@@ -224,8 +226,11 @@ async def test_pn_layout_and_tools(pg):
     await pg.evaluate(PN_ON)
     check('pn: tools window shown, old bottom bar hidden', await pg.locator('#pnTools').is_visible() and not await pg.locator('#floatingBar').is_visible())
     order = await pg.evaluate("() => [...document.querySelectorAll('#pnToolGrid button')].map(b => b.dataset.pnTool)")
-    check('pn: 14 tools in order', order == ['select','move','lasso','pan','wand','bucket','vgradient','brush','eraser','pencil','eyedrop','line','shapes','colorToAlpha'], order)
-    want = {'select':'select','lasso':'lasso','pan':'pan','wand':'wand','bucket':'bucket','vgradient':'vgradient','brush':'brush','eraser':'hardEraser','pencil':'pencil','eyedrop':'eyedrop','line':'line','shapes':'rect','colorToAlpha':'colorToAlpha'}
+    has_text = await pg.evaluate("() => typeof txRender === 'function'")  # V2_12_0 beta: Text took Line's slot, Line is in Shapes
+    mid = ['shapes','text'] if has_text else ['line','shapes']
+    check('pn: 14 tools in order', order == ['select','move','lasso','pan','wand','bucket','vgradient','brush','eraser','pencil','eyedrop'] + mid + ['colorToAlpha'], order)
+    want = {'select':'select','lasso':'lasso','pan':'pan','wand':'wand','bucket':'bucket','vgradient':'vgradient','brush':'brush','eraser':'hardEraser','pencil':'pencil','eyedrop':'eyedrop','shapes':'rect','colorToAlpha':'colorToAlpha'}
+    want.update({'text': 'text'} if has_text else {'line': 'line'})
     bad = []
     for b, tool in want.items():
         await pn_tool(pg, b); got = await pg.evaluate(PN_TOOL)
@@ -519,6 +524,146 @@ async def clip_done(pg):
 async def clip_event(pg, w, h, colour):
     await pg.evaluate("""([w, h, col]) => new Promise(r => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, h);
         c.toBlob(b => { const d = new DataTransfer(); d.items.add(new File([b], 'x.png', { type: 'image/png' })); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); setTimeout(r, 500); }); })""", [w, h, colour])
+
+# ---------------------------------------------------------------- text layers (pixel_beta V2_12_0)
+TX_OPEN = "() => document.getElementById('txModal').classList.contains('open')"
+async def tx_type_done(pg, text):
+    await pg.locator('#txInput').fill(text); await pg.evaluate(PN_WAIT)
+    await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+
+async def test_text_add_pixel_font(pg):
+    await pg.evaluate("() => { selectedColor = '#FF0000'; handleToolBtn('text'); localStorage.removeItem('pixelart.textStyle'); }")
+    n_layers, n_undo = await pg.evaluate("() => [layers.length, undoStack.length]")
+    await tap(pg, 2, 2)
+    check('text: a tap opens the Text sheet with the keyboard field focused', await pg.evaluate(TX_OPEN) and await pg.evaluate("() => document.activeElement.id") == 'txInput')
+    check('text: nothing is added before typing', await pg.evaluate("() => [layers.length, undoStack.length]") == [n_layers, n_undo])
+    await tx_type_done(pg, 'Hi')
+    r = await pg.evaluate("() => { const l = activeLayer(); return [layers.length, l.textSpec && l.textSpec.text, l.name, l.textSpec && l.textSpec.font, undoStack.length, historyEntryLabel(undoStack[undoStack.length - 1], 0)]; }")
+    check('text: Done adds one text layer named after the text, one undo step', r == [n_layers + 1, 'Hi', 'Hi', 'pixel', n_undo + 1, 'Add text'], r)
+    got = [await px(pg, x, y) for x, y in [(2, 2), (6, 2), (3, 2), (4, 5), (8, 2), (8, 3), (8, 4), (8, 8)]]
+    check('text: pixel font draws H and i at the tap, in the colour', got == ['#FF0000', '#FF0000', None, '#FF0000', '#FF0000', None, '#FF0000', '#FF0000'], got)
+    check('text: layers panel calls it a text layer', await pg.evaluate("() => { openPanel('layers'); const t = document.querySelector('.layer-settings-title small'); return t && t.textContent; }") == 'text')
+    await pg.evaluate("() => { closePanel(); undo(); }")
+    check('text: undo removes the text layer', await pg.evaluate("() => [layers.length, layers.some(l => l.textSpec)]") == [n_layers, False])
+    await pg.evaluate("() => redo()")
+    check('text: redo brings it back, still editable', await pg.evaluate("() => { const l = layers.find(l => l.textSpec); return l ? [l.textSpec.text, l.getU32(2, 2) !== 0] : null; }") == ['Hi', True])
+
+async def test_text_cancel(pg):
+    await pg.evaluate("() => handleToolBtn('text')")
+    n = await pg.evaluate("() => [layers.length, undoStack.length]")
+    await tap(pg, 3, 3); await pg.locator('#txInput').fill('abc'); await pg.evaluate(PN_WAIT)
+    check('text: typing previews live on a new layer', await pg.evaluate("() => [layers.length, !!activeLayer().textSpec]") == [n[0] + 1, True])
+    await pg.locator('#txCancel').click()
+    check('text: Cancel removes it and leaves no undo step', await pg.evaluate("() => [layers.length, undoStack.length]") == n and not await pg.evaluate(TX_OPEN))
+    await tap(pg, 3, 3); await pg.locator('#txInput').fill('abc'); await pg.keyboard.press('Escape')
+    check('text: Escape cancels too', await pg.evaluate("() => [layers.length, undoStack.length]") == n and not await pg.evaluate(TX_OPEN))
+    await tap(pg, 3, 3); await pg.locator('#txDone').click()
+    check('text: Done with nothing typed adds nothing', await pg.evaluate("() => [layers.length, undoStack.length]") == n)
+
+async def test_text_edit_move(pg):
+    await pg.evaluate("() => { selectedColor = '#0000FF'; handleToolBtn('text'); }")
+    await tap(pg, 2, 2); await tx_type_done(pg, 'Hi')
+    n = await pg.evaluate("() => undoStack.length")
+    await tap(pg, 4, 4)
+    check('text: tapping the text opens it for editing', await pg.evaluate(TX_OPEN) and await pg.locator('#txTitle').text_content() == 'Edit Text' and await pg.locator('#txInput').input_value() == 'Hi')
+    await tx_type_done(pg, 'HI')
+    r = await pg.evaluate("() => [activeLayer().textSpec.text, activeLayer().name, undoStack.length, historyEntryLabel(undoStack[undoStack.length - 1], 0)]")
+    check('text: editing is one undo step and renames an auto-named layer', r == ['HI', 'HI', n + 1, 'Edit text'], r)
+    check('text: the new text is drawn (I has a top bar)', [await px(pg, 8, 2), await px(pg, 9, 2), await px(pg, 9, 5)] == ['#0000FF'] * 3)
+    await pg.evaluate("() => undo()")
+    check('text: undo puts the old text back', await pg.evaluate("() => activeLayer().textSpec.text") == 'Hi' and await px(pg, 9, 2) is None)
+    a = await grid_point(pg, 4, 5); b = await grid_point(pg, 7, 7)
+    await pg.mouse.move(*a); await pg.mouse.down(); await pg.mouse.move(*b, steps=6); await pg.mouse.up(); await pg.evaluate(PN_WAIT)
+    r = await pg.evaluate("() => [activeLayer().textSpec.x, activeLayer().textSpec.y, historyEntryLabel(undoStack[undoStack.length - 1], 0)]")
+    check('text: dragging the text moves it, one undo step', r == [5, 4, 'Move text'] and not await pg.evaluate(TX_OPEN), r)
+    check('text: pixels moved with it', [await px(pg, 5, 4), await px(pg, 2, 2)] == ['#0000FF', None])
+    await pg.evaluate("() => undo()")
+    check('text: undo moves it back', await pg.evaluate("() => [activeLayer().textSpec.x, activeLayer().textSpec.y]") == [2, 2] and await px(pg, 2, 2) == '#0000FF')
+    await pg.evaluate("() => setActiveLayer(0)")
+    await tap(pg, 4, 4)
+    check('text: tapping text on another layer selects that text layer', await pg.evaluate("() => [activeLayer().textSpec && activeLayer().textSpec.text, document.getElementById('txModal').classList.contains('open')]") == ['Hi', True])
+    await pg.locator('#txInput').fill(''); await pg.locator('#txDone').click()
+    check('text: emptying the text deletes the layer (undoable)', await pg.evaluate("() => [layers.some(l => l.textSpec), historyEntryLabel(undoStack[undoStack.length - 1], 0)]") == [False, 'Delete text'])
+    await pg.evaluate("() => undo()")
+    check('text: undo brings the deleted text layer back', await pg.evaluate("() => layers.some(l => l.textSpec && l.textSpec.text === 'Hi')"))
+
+async def test_text_turns_into_pixels(pg):
+    await pg.evaluate("() => { selectedColor = '#00AA00'; handleToolBtn('text'); }")
+    await tap(pg, 2, 2); await tx_type_done(pg, 'Hi')
+    await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#FF00FF'; }"); await pg.wait_for_timeout(400); await tap(pg, 20, 20)
+    check('text: painting on a text layer turns it into plain pixels', await pg.evaluate("() => activeLayer().textSpec") is None and await px(pg, 20, 20) == '#FF00FF' and await px(pg, 2, 2) == '#00AA00')
+    await pg.evaluate("() => undo()")
+    check('text: undo removes the paint and makes it text again', await pg.evaluate("() => activeLayer().textSpec && activeLayer().textSpec.text") == 'Hi' and await px(pg, 20, 20) is None)
+    await pg.evaluate("() => redo()")
+    check('text: redo turns it back into pixels', await pg.evaluate("() => activeLayer().textSpec") is None and await px(pg, 20, 20) == '#FF00FF')
+    await pg.evaluate("() => { undo(); flipActiveLayerH(); }")
+    check('text: flipping a text layer turns it into pixels too', await pg.evaluate("() => activeLayer().textSpec") is None and await px(pg, 29, 2) == '#00AA00')
+    await pg.evaluate("() => undo()")
+    await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); }"); await pg.wait_for_timeout(300); await pg.locator('.layer-text-btn', has_text='Turn into pixels').click()
+    check('text: Turn into pixels keeps the picture, one undo step', await pg.evaluate("() => [activeLayer().textSpec, historyEntryLabel(undoStack[undoStack.length - 1], 0)]") == [None, 'Turn text into pixels'] and await px(pg, 2, 2) == '#00AA00')
+    await pg.evaluate("() => undo()")
+    check('text: undo makes it text again', await pg.evaluate("() => !!activeLayer().textSpec"))
+
+async def test_text_styles(pg):
+    await pg.evaluate("() => { selectedColor = '#000000'; handleToolBtn('text'); }")
+    await tap(pg, 4, 4); await pg.locator('#txInput').fill('I')
+    await pg.locator('#txOutline button[data-outline="1"]').click(); await pg.evaluate(PN_WAIT)
+    await pg.locator('#txOutlineChip').click(); await pg.locator('#txSwatches .tx-sw[title="#FFFFFF"]').click()
+    await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+    got = [await px(pg, x, y) for x, y in [(4, 4), (5, 5), (3, 3), (3, 4), (4, 5), (4, 11), (4, 12)]]
+    check('text: a 1 px outline goes round the letters in the outline colour', got == ['#000000', '#000000', '#FFFFFF', '#FFFFFF', '#FFFFFF', '#FFFFFF', None], got)
+    b1 = await pg.evaluate("() => { const b = txBounds(activeLayer()); return b.x1 - b.x0; }")
+    await tap(pg, 5, 5); await pg.locator('#txBold').click(); await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+    b2 = await pg.evaluate("() => { const b = txBounds(activeLayer()); return b.x1 - b.x0; }")
+    check('text: bold makes it wider', b2 == b1 + 1, [b1, b2])
+    await tap(pg, 5, 5); await pg.locator('#txFonts button[data-font="sans"]').click()
+    await pg.locator('#txSmooth').click(); await pg.locator('#txInput').fill('Ag'); await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+    alphas = await pg.evaluate("() => { const s = new Set(); activeLayer().eachCell(v => s.add(v >>> 24)); return [...s]; }")
+    check('text: Sans with Smooth on has soft edges', any(0 < a < 255 for a in alphas), alphas)
+    await tap(pg, 5, 6)
+    smooth_off_state = await pg.evaluate(TX_OPEN)
+    await pg.locator('#txSmooth').click(); await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+    alphas = await pg.evaluate("() => { const s = new Set(); activeLayer().eachCell(v => s.add(v >>> 24)); return [...s]; }")
+    check('text: Smooth off gives hard pixels only', smooth_off_state and alphas == [255], alphas)
+    st = await pg.evaluate("() => JSON.parse(localStorage.getItem('pixelart.textStyle') || localStorage.getItem('pixelBeta:pixelart.textStyle') || 'null') || (typeof appStore !== 'undefined' && JSON.parse(appStore.getItem('pixelart.textStyle')))")
+    check('text: the last style is remembered for new text', bool(st) and st['font'] == 'sans' and st['outline'] == 1 and st['bold'], st)
+
+async def test_text_save_and_canvas(pg):
+    await pg.evaluate("() => { selectedColor = '#FF0000'; handleToolBtn('text'); }")
+    await tap(pg, 2, 2); await tx_type_done(pg, 'Hi')
+    r = await pg.evaluate("""() => new Promise(ok => {
+        const data = JSON.parse(JSON.stringify(currentProjectSaveData('t')));
+        const saved = data.frames[0].layers.find(l => l.text);
+        buildFramesFromSaveData(data, fr => { const l = fr[0].layers.find(l => l.textSpec); ok([!!saved, saved && !!(saved.dataURL || saved.tiles), l && l.textSpec.text, l && l.getU32(2, 2) !== 0]); });
+    })""")
+    check('text: saved with its text and its pixels, and reopens as a text layer', r == [True, True, 'Hi', True], r)
+    r = await pg.evaluate("() => { const c = cloneLayer(activeLayer()); return [c.textSpec && c.textSpec.text, c.textSpec !== activeLayer().textSpec]; }")
+    check('text: copies of the layer (duplicate, frames, history) keep the text', r == ['Hi', True], r)
+    await pg.evaluate("() => applyCanvasResizeOffset(40, 40, 3, 1)")
+    check('text: canvas resize moves the text with the picture', await pg.evaluate("() => { const l = layers.find(l => l.textSpec); return [l.textSpec.x, l.textSpec.y, l.getU32(5, 3) !== 0]; }") == [5, 3, True])
+    await pg.evaluate("() => undo()")
+    check('text: undoing the resize puts it back', await pg.evaluate("() => { const l = layers.find(l => l.textSpec); return [l.textSpec.x, l.textSpec.y, gridW]; }") == [2, 2, 32])
+
+async def test_text_profiles_and_toolbar(pg):
+    await pg.evaluate(PN_ON)
+    ids = await pg.evaluate("() => [...document.querySelectorAll('#pnToolGrid button')].map(b => b.dataset.pnTool)")
+    check('text: Paint.NET toolbar has a Text tool', 'text' in ids, ids)
+    await pg.keyboard.press('t'); await pg.evaluate(PN_WAIT)
+    check('text: T picks the Text tool', await pg.evaluate(PN_TOOL) == ['text', 'text'])
+    check('text: the options bar offers New text', await pg.locator('#pnOptBody button', has_text='New text').count() == 1)
+    await pg.keyboard.press('o'); await pg.evaluate(PN_WAIT); a = await pg.evaluate("() => currentTool")
+    await pg.keyboard.press('o'); await pg.evaluate(PN_WAIT); b = await pg.evaluate("() => currentTool")
+    check('text: Line now lives in the Shapes slot (O cycles line, rectangle, ellipse)', a in ('line', 'rect', 'ellipse') and b != a and await pg.evaluate(PN_TOOL) in ([a, 'shapes'], [b, 'shapes']), [a, b])
+    await pg.evaluate("() => { selectedProfile = 'mapart'; handleToolBtn('text'); selectedColor = '#7FB238'; }")
+    await tap(pg, 2, 2); await pg.locator('#txFonts button[data-font="sans"]').click(); await pg.locator('#txInput').fill('Ag')
+    check('text: Smooth is locked off in Mapart', await pg.locator('#txSmooth').is_disabled())
+    await pg.locator('#txDone').click(); await pg.evaluate(PN_WAIT)
+    alphas = await pg.evaluate("() => { const s = new Set(); activeLayer().eachCell(v => s.add(v >>> 24)); return [...s]; }")
+    check('text: Mapart text is hard pixels', alphas == [255], alphas)
+    await pg.evaluate("() => { selectedProfile = 'portrait'; updateToolVisibility(); }"); await pg.evaluate(PN_WAIT)
+    check('text: greyed out in Portrait', await pg.locator('[data-pn-tool="text"]').get_attribute('aria-disabled') == 'true' and await pg.evaluate("() => currentTool") != 'text')
+    await pg.evaluate("() => { selectedProfile = 'pixelArt'; setPaintnetToolbar(false); updateToolVisibility(); openDrawer('tools'); }"); await pg.wait_for_timeout(500)
+    check('text: classic Tools drawer has a TEXT button', await pg.locator('#textToolBtn').is_visible())
 
 async def test_clip_copy_paste(pg):
     await pg.evaluate(PN_ON)
@@ -3864,7 +4009,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('toolbars', 'stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles')) for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('toolbars', 'stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles', 'text')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:

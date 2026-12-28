@@ -621,6 +621,42 @@
         #thumb-privacy-done-btn { background: #0078d4; color: #fff; }
 
         /* Canvas resize sheet */
+        /* Text tool sheet (V2_12_0): no dimming, so the live text stays visible above it. */
+        #txModal { position: fixed; inset: 0; z-index: 1850; display: none; align-items: flex-end; justify-content: center; background: transparent; }
+        #txModal.open { display: flex; }
+        #txSheet { width: 100%; max-width: 520px; background: #161616; border-radius: 20px 20px 0 0; box-shadow: 0 -6px 24px rgba(0,0,0,.5);
+            padding: 10px 14px max(14px, env(safe-area-inset-bottom)); box-sizing: border-box; display: flex; flex-direction: column; gap: 9px;
+            max-height: 62vh; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+        .tx-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .tx-headbtn { min-width: 76px; height: 44px; border-radius: 22px; border: 1px solid #3a3a3a; background: #2a2a2a; color: #ddd; font-weight: 700; font-size: 14px; }
+        .tx-headbtn.tx-primary { background: #0078d4; border-color: #0078d4; color: #fff; }
+        #txInput { width: 100%; box-sizing: border-box; min-height: 60px; max-height: 120px; resize: vertical; font-size: 16px; line-height: 1.35;
+            background: #222; color: #fff; border: 2px solid #444; border-radius: 10px; padding: 8px 10px; }
+        #txInput:focus { outline: none; border-color: #0078d4; }
+        .tx-hint { font-size: 11px; color: #e8b04a; line-height: 1.4; }
+        .tx-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+        .tx-lab { font-size: 12px; color: #999; font-weight: 700; min-width: 40px; }
+        .tx-lab2 { margin-left: 8px; }
+        .tx-val { font-size: 12px; color: #fff; font-weight: 700; min-width: 76px; }
+        .tx-num { font-size: 13px; color: #fff; font-weight: 700; min-width: 26px; text-align: center; }
+        .tx-range { flex: 1; min-width: 90px; height: 44px; accent-color: #0a84ff; }
+        .tx-step, .tx-tog { min-width: 44px; height: 44px; border-radius: 10px; border: 1px solid #3a3a3a; background: #2a2a2a; color: #eee; font-size: 18px; font-weight: 700; }
+        .tx-tog.tx-wide { font-size: 13px; padding: 0 12px; }
+        .tx-tog.on { background: #0a84ff; border-color: #0a84ff; color: #fff; }
+        .tx-tog:disabled { opacity: .4; }
+        .tx-seg { display: flex; background: #222; border: 1px solid #3a3a3a; border-radius: 10px; overflow: hidden; }
+        .tx-seg button { flex: 1; min-width: 44px; height: 44px; background: transparent; border: none; border-left: 1px solid #333; color: #ddd; font-size: 14px; font-weight: 700; }
+        .tx-seg button:first-child { border-left: none; }
+        .tx-seg button.on { background: #0a84ff; color: #fff; }
+        .tx-seg-sm button { min-width: 40px; padding: 0 6px; }
+        .tx-chip { height: 44px; padding: 0 12px 0 6px; border-radius: 22px; border: 2px solid #3a3a3a; background: #222; color: #ddd; font-weight: 700; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+        .tx-chip i { width: 28px; height: 28px; border-radius: 50%; border: 1px solid rgba(255,255,255,.35); display: block; }
+        .tx-chip.on { border-color: #0a84ff; color: #fff; }
+        #txSwatches { display: flex; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 2px 4px; min-height: 48px; }
+        .tx-sw { flex: none; width: 44px; height: 44px; border-radius: 10px; border: 2px solid rgba(255,255,255,.18); }
+        .tx-sw.on { border-color: #0a84ff; box-shadow: 0 0 0 2px #0a84ff inset; }
+        .layer-text-row { display: flex; gap: 8px; margin-top: 8px; }
+        .layer-text-btn { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid #3a3a3a; background: #2a2a2a; color: #eee; font-weight: 700; font-size: 13px; }
         #resize-canvas-modal {
             position: fixed; inset: 0; z-index: 1850; display: none; align-items: flex-end; justify-content: center;
             background: rgba(0,0,0,.72);
@@ -1620,6 +1656,47 @@
     </div>
 
     <!-- Canvas resize sheet. Size fields use the native numeric keyboard (inputmode=numeric). -->
+    <div id="txModal" role="dialog" aria-modal="true" aria-labelledby="txTitle">
+        <div id="txSheet">
+            <div class="tx-head">
+                <button id="txCancel" class="tx-headbtn">Cancel</button>
+                <div class="sheet-title" id="txTitle">Add Text</div>
+                <button id="txDone" class="tx-headbtn tx-primary">Done</button>
+            </div>
+            <textarea id="txInput" rows="2" placeholder="Type your text" autocomplete="off" autocapitalize="sentences" spellcheck="false"></textarea>
+            <div class="tx-hint" id="txHint" style="display:none"></div>
+            <div class="tx-seg" id="txFonts" role="group" aria-label="Font"></div>
+            <div class="tx-row">
+                <span class="tx-lab">Size</span><span class="tx-val" id="txSizeVal"></span>
+                <button class="tx-step" id="txSizeDown" aria-label="Smaller">−</button>
+                <input type="range" id="txSize" class="tx-range" min="1" max="16" step="1" aria-label="Size">
+                <button class="tx-step" id="txSizeUp" aria-label="Bigger">+</button>
+            </div>
+            <div class="tx-row">
+                <button class="tx-tog" id="txBold" aria-label="Bold"><b>B</b></button>
+                <button class="tx-tog" id="txItalic" aria-label="Italic"><i style="font-family:serif">I</i></button>
+                <div class="tx-seg tx-seg-sm" id="txAlign" role="group" aria-label="Align">
+                    <button data-align="left" aria-label="Align left">⇤</button><button data-align="center" aria-label="Centre">≡</button><button data-align="right" aria-label="Align right">⇥</button>
+                </div>
+                <button class="tx-tog tx-wide" id="txSmooth">Smooth</button>
+            </div>
+            <div class="tx-row">
+                <span class="tx-lab">Letters</span>
+                <button class="tx-step" id="txLetterDown" aria-label="Letters closer">−</button><span class="tx-num" id="txLetterVal">0</span><button class="tx-step" id="txLetterUp" aria-label="Letters further apart">+</button>
+                <span class="tx-lab tx-lab2">Lines</span>
+                <button class="tx-step" id="txLineDown" aria-label="Lines closer">−</button><span class="tx-num" id="txLineVal">0</span><button class="tx-step" id="txLineUp" aria-label="Lines further apart">+</button>
+            </div>
+            <div class="tx-row">
+                <button class="tx-chip" id="txColourChip"><i></i>Text</button>
+                <button class="tx-chip" id="txOutlineChip"><i></i>Outline</button>
+                <div class="tx-seg tx-seg-sm" id="txOutline" role="group" aria-label="Outline width">
+                    <button data-outline="0">Off</button><button data-outline="1">1</button><button data-outline="2">2</button><button data-outline="3">3</button><button data-outline="4">4</button>
+                </div>
+            </div>
+            <div id="txSwatches" aria-label="Colours"></div>
+        </div>
+    </div>
+
     <div id="resize-canvas-modal">
         <div id="resize-canvas-sheet">
             <div class="sheet-title">Resize Canvas</div>
@@ -2312,7 +2389,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_11_2';
+const BUILD_VERSION = 'V2_12_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -2855,6 +2932,7 @@ const TOOL_REGISTRY = [
     { id:'hardEraser',   label:'🧹 HARD ERASER',      category:'raster', elId:'hardEraserToolBtn', section:'toolRow-raster2' },
     { id:'softEraser',   label:'🧹 SOFT ERASER',      category:'raster', elId:'softEraserToolBtn', section:'toolRow-raster2' },
     { id:'bucket',       label:'🪣 FILL',             category:'fill', section:'toolRow-bucket' },
+    { id:'text',         label:'🔤 TEXT',             category:'text', elId:'textToolBtn', section:'toolRow-bucket' },
     { id:'wand',         label:'🪄 WAND',             category:'selection', section:'toolRow-wandLasso' },
     { id:'lasso',        label:'〰️ LASSO',            category:'selection', section:'toolRow-wandLasso' },
     { id:'select',       label:'🔲 SELECT',           category:'selection', section:'toolRow-shapes' },
@@ -2883,7 +2961,7 @@ const VECTOR_ONLY_TOOL_IDS = TOOL_REGISTRY.filter(t => t.category === 'vector' &
 // added to TOOL_REGISTRY under 'raster'/'fill'/'selection'/'effects' is
 // now automatically included here with no second list to remember.
 const REF_SELECTION_TOOL_IDS = ['select','wand','lasso'];
-const PIXEL_ONLY_TOOL_IDS = TOOL_REGISTRY.filter(t => ['raster','fill','selection','effects'].includes(t.category)).map(t => t.id).concat(['line','rect','ellipse']);
+const PIXEL_ONLY_TOOL_IDS = TOOL_REGISTRY.filter(t => ['raster','fill','selection','effects','text'].includes(t.category)).map(t => t.id).concat(['line','rect','ellipse']);
 
 // Generates every Tools-drawer tool-btn element from TOOL_REGISTRY and
 // mounts each into its `section` container (see registry comment above).
@@ -7437,6 +7515,7 @@ function cloneLayer(l, fresh) {
         nl.restoreTiles(l.gridW, l.gridH, l.snapshotTiles());
         nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null;
         if (l.type === 'pixel') nl.blendMode = l.blendMode || 'source-over';
+        if (l.type === 'pixel' && l.textSpec) nl.textSpec = txCloneSpec(l.textSpec);
         if (l.hookedTo != null) nl.hookedTo = l.hookedTo;
         nl.redrawFromData();
         return nl;
@@ -7621,6 +7700,7 @@ function snapshotCanvasResizeState(){
     return {gridW,gridH,layers:frames.map(f=>({name:f.name,layers:f.layers.map(l=>{
         const o={id:l.id};
         if(l instanceof PixelLayer) o.tiles=l.snapshotTiles();
+        if(l.textSpec) o.text={x:l.textSpec.x,y:l.textSpec.y};
         if(l.mirror) o.mirror={...l.mirror};
         if(l.type==='reference') o.ref={gx:l.gx,gy:l.gy};
         if(l.type==='vector') o.splines=l.splines.map(sp=>({sp,points:sp.points.map(p=>({...p}))}));
@@ -7634,6 +7714,7 @@ function restoreCanvasResizeState(state){
         fs.layers.forEach(ls=>{
             const l=f.layers.find(x=>x.id===ls.id); if(!l)return;
             if(ls.tiles && l instanceof PixelLayer) l.restoreTiles(gridW,gridH,ls.tiles);
+            if(ls.text && l.textSpec){ l.textSpec.x=ls.text.x; l.textSpec.y=ls.text.y; }
             if(ls.mirror) l.mirror={...ls.mirror};
             if(ls.ref) Object.assign(l,ls.ref);
             if(ls.splines) l.splines=ls.splines.map(o=>{ o.sp.points=o.points.map(p=>({...p})); return o.sp; });
@@ -7646,6 +7727,7 @@ function restoreCanvasResizeState(state){
 // Call with gridW/gridH already set to that size.
 function shiftLayerForCanvas(l,dx,dy){
     if(l instanceof PixelLayer) l.resizeAnchored(gridW,gridH,dx,dy);
+    if(l.textSpec){ l.textSpec.x+=dx; l.textSpec.y+=dy; txRender(l); }
     if(l.mirror){
         const e=l.mirror.onPixel?.5:0;   // the line stays on the canvas, where it can still be grabbed
         l.mirror.vx=Math.max(e,Math.min(gridW-e,l.mirror.vx+dx)); l.mirror.hy=Math.max(e,Math.min(gridH-e,l.mirror.hy+dy));
@@ -9059,6 +9141,8 @@ function updateToolVisibility() {
     show('softEraserSizeRow', !inPortrait && !inMapart);
     show('softEraserSoftnessRow', !inPortrait && !inMapart);
     show('colorToAlphaToolBtn', !inPortrait && !inMapart);
+    show('textToolBtn', !inPortrait);
+    if (inPortrait && currentTool === 'text') handleToolBtn('pencil');
     // Portrait's per-tile curated palettes make fuzzy colour matching
     // meaningless -- a tile's palette is a short, deliberately-chosen list,
     // so "close enough" matching has no natural tolerance scale the way it
@@ -9443,6 +9527,7 @@ function renderGlobalCommandResults(query){const box=document.getElementById('gl
 function registerBuiltInCommands(){
     if(commandRegistry.length)return;
     registerCommand('tool.pencil','Pencil Tool',['pencil','draw'],()=>handleToolBtn('pencil'),'Tools');
+    registerCommand('tool.text','Text Tool',['text','type','font','letters','words'],()=>handleToolBtn('text'),'Tools',()=>selectedProfile==='portrait');
     registerCommand('tool.brush','Brush Tool',['brush','paint'],()=>handleToolBtn('brush'),'Tools',()=>selectedProfile==='portrait');
     registerCommand('tool.softBrush','Soft Brush Tool',['soft brush'],()=>handleToolBtn('softBrush'),'Tools',()=>selectedProfile==='portrait');
     // Label mirrors the visible button (see the V1_8 handoff section on
@@ -9631,7 +9716,7 @@ function renderLayersPanel() {
         const sel=document.createElement('input'); sel.type='checkbox'; sel.checked=isNodeSelected(node); sel.style.display=layerSelectionMode?'block':'none'; sel.disabled=layerSelectionMode&&selectionContainsDescendantOfSelected(node); sel.onclick=e=>{e.stopPropagation();selectTreeNode(node,sel.checked);renderLayersPanel();};
         const name=document.createElement('div'); name.className='layer-name'; name.innerText=layer.name;
         name.onclick=e=>{e.stopPropagation(); if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();return;} if(i!==activeLayerIndex){setActiveLayer(i);return;} const commit=v=>{v=(v||'').trim();if(v)layer.name=v;renderLayersPanel();}; {const input=document.createElement('input');input.type='text';input.className='layer-name-input';input.value=layer.name;input.onclick=ev=>ev.stopPropagation();input.onkeydown=ev=>{if(ev.key==='Enter')input.blur();if(ev.key==='Escape'){input.value=layer.name;input.blur();}};input.onblur=()=>commit(input.value);name.replaceWith(input);input.focus();input.select();}};
-        const badge=document.createElement('div'); badge.className='layer-type-badge'; badge.innerText=layer.is3D?'3d':layer.type;
+        const badge=document.createElement('div'); badge.className='layer-type-badge'; badge.innerText=layer.is3D?'3d':layer.textSpec?'text':layer.type;
         const foundNode=findNode(f.layerTree,nodeId(node));
         const parent=foundNode?foundNode.parent:null;
         const arr=parent?parent.children:f.layerTree;
@@ -9656,7 +9741,7 @@ function renderLayersPanel() {
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
         row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(name,badge); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -9665,7 +9750,8 @@ function renderLayersPanel() {
             // (flattenLayersToCanvas, flattenGroupSubtreeToCanvas), so a
             // blend mode on either wouldn't have a coherent meaning.
             if(layer.type==='pixel'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
-            settings.append(opRow,acts);if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
+            settings.append(opRow,acts);
+            if(layer.textSpec)settings.appendChild(txBuildLayerRow(layer));if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
     };
     const renderGroupRow=(node,depth)=>{
         const row=document.createElement('div'); row.className='layer-row group-row'+(activeGroupId===node.id?' active-layer':'')+(layerSelectionMode&&isNodeSelected(node)?' selected-layer':''); row.dataset.nodeId=nodeId(node); row.style.paddingLeft=(depth*18)+'px';
@@ -10152,6 +10238,7 @@ function exportSpritesheet() {
 function pushUndo(entry) {
     if (!historyRoot) resetHistory();
     discardRedoHistory();
+    txNoteRasterized(entry);
     const node={id:Date.now()+Math.random(),entry,parent:historyCurrent,children:[],lastVisitedChild:null};
     historyCurrent.children.push(node);
     entry.__historyNode=node;
@@ -10202,7 +10289,9 @@ function refreshHistoryBytes(entry) {
 function applyHistoryEntry(entry, forward) {
     if(!entry) return;
     if(entry.frameIndex!=null && entry.frameIndex!==activeFrameIndex) switchFrame(entry.frameIndex,true);
+    if(entry.textDrop) txApplyDrop(entry.textDrop, forward);
     if(entry.type==='pixels') applyPixelDelta(entry);
+    else if(entry.type==='textEdit') txApplyEdit(entry, forward);
     else if(entry.type==='canvasResize') restoreCanvasResizeState(forward?entry.after:entry.before);
     else if(entry.type==='layerTransform') {
         const layer=findLayerById(entry.frameIndex,entry.layerId);
@@ -12253,6 +12342,8 @@ function handleToolBtn(t) {
     // tools inside selectPixelTool; colorToAlpha isn't one of those (it's
     // not size/softness-based), so it needs its own check here.
     if ((selectedProfile === 'portrait' || selectedProfile === 'mapart') && t === 'colorToAlpha') t = 'pencil';
+    // Text doesn't fit Portrait's per-tile curated palettes.
+    if (selectedProfile === 'portrait' && t === 'text') { showAppToast('Text isn\'t available in Portrait mode.', 2500); return; }
     if (t !== 'eyedrop') eyedropReturnToColours = false;
     if (t !== 'eyedrop') eyedropSource = null;
     if (t === 'eyedrop' && currentTool !== 'eyedrop') toolBeforeEyedrop = currentTool;
@@ -13423,6 +13514,8 @@ function setupDrawingEvents() {
             startSelectionDrag(x, y); return;
         }
         if (currentTool === 'lasso') { g.lasso=[{x:x+.5,y:y+.5}]; g.suppressStroke=true; return; }
+        // Text tool: a tap adds or edits text, a drag on a text layer's text moves it (txStart/txMove/txEnd).
+        if (currentTool === 'text') { g.text = txStart(x, y); g.suppressStroke = true; return; }
         if (currentTool === 'vedit') { startVectorEditDrag(x, y); return; }
         if (currentTool === 'vmove') { startVectorMoveDrag(x, y); return; }
         if (currentTool === 'vgradient') { startVectorGradientDrag(x, y); return; }
@@ -13461,6 +13554,7 @@ function setupDrawingEvents() {
         g.pendingTouch = null;
         g.manualPan = null;
         g.xform = null;
+        if (g.text) { txEnd(g.text, true); g.text = null; }
         endMirrorDrag(true);
         endSelBoxDrag(true);
         cancelSelectionDraw();
@@ -13655,6 +13749,7 @@ function setupDrawingEvents() {
         updateCursor(e);
         if (touches ? touches.length === 1 : true) g.lastClient = { x: touches ? touches[0].clientX : e.clientX, y: touches ? touches[0].clientY : e.clientY };
         if (g.pendingTouch && touches && touches.length === 1) commitPendingTouch();
+        if (isDrawing && g.text) { const [x, y] = getEventPos(e); txMove(g.text, x, y); return; }
         if (isDrawing && (!g.suppressStroke || currentTool === 'lasso')) {
             const [x, y] = getEventPos(e);
             if (currentTool === 'bucket' && g.bucket) { moveBucketGesture(x, y); return; }
@@ -13731,6 +13826,9 @@ function setupDrawingEvents() {
                 if (openPanelName === 'layers') renderLayersPanel();
             } else if (currentTool === 'lasso') {
                 if(g.lasso){ performLassoSelection(g.lasso); g.lasso=null; }
+            } else if (g.text) {
+                const t = g.text; g.text = null;
+                txEnd(t, e.type === 'touchcancel');
             } else if (currentTool === 'vedit') {
                 endVectorEditDrag();
             } else if (currentTool === 'vmove') {
@@ -14284,7 +14382,7 @@ function serializeLayer(l) {
 }
 function serializeLayerCore(l) {
     const px = l => needsBigPath(l.gridW, l.gridH) ? { tiles: serializePixelTiles(l) } : { dataURL: l.toCanvas().toDataURL() };
-    if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...px(l) };
+    if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...(l.textSpec ? { text: txCloneSpec(l.textSpec) } : {}), ...px(l) };
     if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), hookedTo: l.hookedTo };
     if (l.type === 'vector') return { type: 'vector', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', splines: l.splines, gradientHostFor: l.gradientHostFor || null };
     const ref = { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
@@ -14397,6 +14495,7 @@ function buildFramesFromSaveData(data, onDone) {
     const common = (l, ld) => {
         l.color = ld.color || null;
         if (ld.type === 'pixel' || ld.type === 'image' || ld.type === 'vector') l.blendMode = ld.blendMode || 'source-over';
+        if (ld.type === 'pixel' && ld.text && typeof ld.text === 'object' && l instanceof PixelLayer) l.textSpec = txSanitizeSpec(ld.text);
         l.visible = ld.visible; l.opacity = ld.opacity;
         if (typeof ld.thumbOpacity === 'number') l.thumbOpacity = ld.thumbOpacity;
         if (ld.mirror && typeof ld.mirror === 'object') l.mirror = { axis: ['v','h','both'].includes(ld.mirror.axis) ? ld.mirror.axis : 'off', onPixel: !!ld.mirror.onPixel, vx: +ld.mirror.vx || 0, hy: +ld.mirror.hy || 0 };
@@ -18866,6 +18965,7 @@ const PN_ICONS = {
     colours: '<circle cx="12" cy="12" r="8.500"/><path d="M12 12V3.500A8.500 8.500 0 0 1 19.400 16.300z" fill="#ff6b6b" stroke="none"/><path d="M12 12l7.400 4.300a8.500 8.500 0 0 1-14.800 0z" fill="#4ab1ff" stroke="none"/><path d="M12 12L4.600 16.300A8.500 8.500 0 0 1 12 3.500z" fill="#ffd257" stroke="none"/>',
     settings: '<circle cx="12" cy="12" r="3.200"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.200 2.200M16.200 16.200l2.200 2.200M18.400 5.600l-2.200 2.200M7.800 16.200l-2.200 2.200" stroke-width="2.600"/>',
     menu: '<path d="M4 6.500h16M4 12h16M4 17.500h16" stroke-width="2"/>',
+    text: '<path d="M5 6.500V4.500h14v2M12 4.500V19.500M9 19.500h6" stroke-width="2"/>',
     swap: '<path d="M7 17V7.500A2.500 2.500 0 0 1 9.500 5H18M18 5l-3-3M18 5l-3 3M7 17l-3-3M7 17l3-3" stroke-width="2"/>'
 };
 let pnIconSeq = 0;
@@ -18883,8 +18983,8 @@ const PN_PIXEL_TOOLS = [
     { id: 'eraser', ids: ['hardEraser', 'softEraser'], name: 'Eraser', key: 'E', hint: 'Drag to erase to transparent.' },
     { id: 'pencil', ids: ['pencil'], name: 'Pencil', key: 'P', touch: 'Draws single pixels.', hint: 'Draws single pixels. Left button uses the primary colour, right button the secondary.' },
     { id: 'eyedrop', ids: ['eyedrop'], name: 'Color Picker', key: 'K', hint: 'Click the picture to pick up a colour.' },
-    { id: 'line', ids: ['line'], name: 'Line', key: 'O', hint: 'Drag to draw a straight line.' },
-    { id: 'shapes', ids: ['rect', 'ellipse'], name: 'Shapes', key: 'O', hint: 'Drag to draw the shape\'s outline.' },
+    { id: 'shapes', ids: ['line', 'rect', 'ellipse'], name: 'Shapes', key: 'O', hint: 'Drag to draw a straight line or a shape\'s outline.' },
+    { id: 'text', ids: ['text'], name: 'Text', key: 'T', hint: 'Click to add text on a new text layer. Click text to edit it, drag it to move it.', touch: 'Tap to add text. Tap text to edit it, drag it to move it.' },
     { id: 'colorToAlpha', ids: ['colorToAlpha'], name: 'Colour to Alpha', key: '', hint: 'Click a background colour to make it transparent.' }
 ];
 const PN_VECTOR_TOOLS = [
@@ -18914,6 +19014,7 @@ function pnToolEnabled(t) {
         return !(grad && (t.id === 'vpen' || t.id === 'vshape'));
     }
     if (t.id === 'colorToAlpha' && (selectedProfile === 'portrait' || selectedProfile === 'mapart')) return false;
+    if (t.id === 'text' && selectedProfile === 'portrait') return false;
     if (type === 'reference') return ['select', 'move', 'lasso', 'wand', 'eyedrop', 'pan'].includes(t.id);
     return isPixelLike(l) || t.id === 'pan' || t.id === 'eyedrop';
 }
@@ -19108,7 +19209,8 @@ function pnOptionDefs() {
         selActs();
     } else if (id === 'lasso') { mode(); selActs(); }
     else if (id === 'select') selActs();
-    else if (id === 'rect' || id === 'ellipse') seg('Shape', [['rect', 'Rectangle'], ['ellipse', 'Ellipse']], () => currentTool, handleToolBtn);
+    else if (id === 'line' || id === 'rect' || id === 'ellipse') seg('Shape', [['line', 'Line'], ['rect', 'Rectangle'], ['ellipse', 'Ellipse']], () => currentTool, handleToolBtn);
+    else if (id === 'text') { const tl = txActiveTextLayer(); act(tl ? 'Edit text' : 'New text', () => tl ? txOpenEditor(tl) : txOpenNew(null)); if (tl) act('Turn into pixels', () => txRasterize(tl)); if (pnIsPhone()) out.push({ type: 'hint', label: pnHintText() }); }
     else if (id === 'eyedrop') seg('Sampling', EYEDROP_SAMPLE_SIZES.map(n => [n, n === 1 ? '1 pixel' : n + ' × ' + n]), () => eyedropSampleSize, setEyedropSampleSize);
     else if (id === 'vpen' || id === 'vshape') range('Width', 1, 10, ' px', () => currentPenWidth, v => { setPenWidth(v); const e = pnEl('penWidthSlider'); if (e) e.value = v; }, true);
     else if (id === 'vedit') { act('Delete points', toggleVertexDeleteMode, false, vertexDeleteMode); act('Extend line', toggleLineExtendMode, false, lineExtendMode); act('Add gradient stop', toggleGradientAddStopMode, false, gradientAddStopMode); }
@@ -19512,7 +19614,10 @@ function tbPick(id) {
     if (!pnToolEnabled(t)) { showAppToast(t.name + ' doesn\'t work on this kind of layer.', 2500); return; }
     if (t.act) { pnPickTool(t); return; }
     if (openPanelName && openPanelName !== 'layers') closePanel();
-    handleToolBtn(t.ids.includes(id) ? id : pnLast[t.id] || t.ids[0]); pnSync();
+    // These toolbars have their own Line button, so their Shapes card means rectangle/ellipse (Line shares the pn Shapes slot since V2_12_0).
+    let pick = t.ids.includes(id) ? id : pnLast[t.id] || t.ids[0];
+    if (id === 'shapes' && pick === 'line') pick = 'rect';
+    handleToolBtn(pick); pnSync();
 }
 function tbLastTool() {
     if (tbPrevTool && tbToolOf(tbPrevTool)) tbPick(tbPrevTool); else showAppToast('No earlier tool to go back to on this layer.', 2000);
@@ -19854,6 +19959,487 @@ function tbApply() {
     window.addEventListener('resize', () => { if (tbOwn()) { tbClose(); tbLayout(); } });
     window.addEventListener('keydown', e => { if (e.key === 'Escape' && tbPop) { e.preventDefault(); tbClose(); pnSync(); } });
 })();
+/* ============================================================
+   TEXT LAYERS (pixel_beta V2_12_0)
+   A text layer is an ordinary PixelLayer that also has a `textSpec`
+   (text, position, font, size, style, colours). Its pixels are always
+   re-made from the spec by txRender(), so drawing, saving, exporting,
+   masks, clips and blend modes all treat it like any pixel layer, and an
+   older build opens it as plain pixels.
+   - Undo for a text change stores only the spec ('textEdit' entries).
+   - Any other pixel edit on a text layer (brush, fill, transform, flip,
+     clear...) turns it into plain pixels: txNoteRasterized(), called from
+     pushUndo, drops the spec and keeps it on the entry so undo brings the
+     text back (entry.textDrop).
+   - Text tool: tap empty canvas = new text layer, tap text = edit it,
+     drag text = move it (txStart/txMove/txEnd from the canvas gestures).
+   - TX_FONT_DATA: built-in 5x7 pixel font, ASCII 32-126. Per glyph 10
+     chars: width, then 9 rows in base 32 (bit 16 = leftmost column);
+     rows 0-6 sit on the baseline, rows 7-8 are descenders.
+   ============================================================ */
+const TX_FONT_DATA = '30000000001ggggg0g003kk00000005aavavaa0054fke5u4005op248j3005cik8lid001gg000000028ggggg8002g88888g00504lel40005044v4400020000088g04000u000001000000g00511248gg005ehjlphe0038o8888s005eh1248v005u11e11u00526aiv22005vgu11he005egguhhe005v124888005ehhehhe005ehhf11e00100g000g0020080088g04248g84200400u0u00004g84248g005eh12404005ehnlngf005ehhvhhh005uhhuhhu005ehggghe005uhhhhhu005vgguggv005vgguggg005ehgnhhf005hhhvhhh003s88888s00572222ic005hikokih005ggggggv005hrllhhh005hhpljhh005ehhhhhe005uhhuggg005ehhhlid005uhhukih005fgge11u005v444444005hhhhhhe005hhhhha4005hhhllla005hha4ahh005hha4444005v1248gv002ogggggo005gg84211002o88888o0054ah0000005000000v002g80000000400e2eie004ggsiiis00400eggge00422eiiie00400ciuge00468u888800400eiiie2c4ggsiiii001g0ggggg0034044444k84ggikoki002gggggg800500qllll00400siiii00400ciiic00400siiisgg400eiiie22300koggg00400egc2s00488u888600400iiiie00500hhha400500hhlla00400iicii00400iiiie2c400u48gu003488g884001ggggggg003g88488g005008l20000';
+const TX_FONTS = {
+    pixel: { label: 'Pixel' },
+    sans: { label: 'Sans', css: '-apple-system, system-ui, "Helvetica Neue", Arial, sans-serif' },
+    serif: { label: 'Serif', css: '"New York", ui-serif, Georgia, "Times New Roman", serif' },
+    mono: { label: 'Mono', css: 'ui-monospace, Menlo, Consolas, "Courier New", monospace' },
+    rounded: { label: 'Round', css: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif' }
+};
+const TX_STYLE_KEY = 'pixelart.textStyle';
+const TX_MAX_TEXT = 4000, TX_MAX_PIXELS = 16000000;
+const TX_BOX_GLYPH = { w: 4, rows: [30, 18, 18, 18, 18, 18, 30, 0, 0] };
+let txGlyphTable = null, txRendering = false;
+const TX = { camBefore: null, open: false, mode: null, layer: null, spec: null, before: null, treeBefore: null, prevActiveId: null, target: 'color', raf: 0, openedAt: 0, downOnShade: false };
+
+function txGlyph(ch) {
+    if (!txGlyphTable) {
+        txGlyphTable = new Map();
+        for (let i = 0; i * 10 < TX_FONT_DATA.length; i++) {
+            const s = TX_FONT_DATA.substr(i * 10, 10);
+            txGlyphTable.set(32 + i, { w: +s[0], rows: [...s.slice(1)].map(c => parseInt(c, 32)) });
+        }
+    }
+    return txGlyphTable.get(ch.codePointAt(0)) || null;
+}
+function txHex(c, fallback) {
+    if (typeof c !== 'string') return fallback;
+    if (/^#[0-9a-f]{6}$/i.test(c)) return c.toUpperCase();
+    const p = parseStoredColor(c);
+    return p && p.a > 0 ? rgbToHexBytes(Math.round(p.r), Math.round(p.g), Math.round(p.b)).toUpperCase() : fallback;
+}
+function txSanitizeSpec(o) {
+    o = o || {};
+    const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : d; };
+    return {
+        text: String(o.text == null ? '' : o.text).replace(/\r\n?/g, '\n').slice(0, TX_MAX_TEXT),
+        x: num(o.x, -1e6, 1e6, 0), y: num(o.y, -1e6, 1e6, 0),
+        font: TX_FONTS[o.font] ? o.font : 'pixel',
+        scale: num(o.scale, 1, 32, 1), size: num(o.size, 4, 512, 16),
+        bold: !!o.bold, italic: !!o.italic,
+        align: ['left', 'center', 'right'].includes(o.align) ? o.align : 'left',
+        letterSpacing: num(o.letterSpacing, -20, 100, 0), lineSpacing: num(o.lineSpacing, -20, 200, 0),
+        smooth: !!o.smooth,
+        color: txHex(o.color, '#000000'),
+        outline: num(o.outline, 0, 4, 0), outlineColor: txHex(o.outlineColor, '#FFFFFF')
+    };
+}
+function txCloneSpec(s) { return s ? { ...s } : null; }
+function txSameSpec(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+function txHard(spec) { return spec.font === 'pixel' || !spec.smooth || pnHardAlpha(); }
+
+// ---- rasterising ---------------------------------------------------
+// Returns { ox, oy, w, h, px } -- px is a Uint32Array of packed pixels
+// (the layer's own format), placed at (spec.x + ox, spec.y + oy) -- or
+// null when there is nothing to draw (or it would be too big).
+function txAlphaPixelFont(spec) {
+    const s = spec.scale, gap = s + spec.letterSpacing, lineH = Math.max(s, 10 * s + spec.lineSpacing);
+    const bold = spec.bold ? 1 : 0, lines = spec.text.split('\n').map(l => Array.from(l.replace(/\t/g, '    ')));
+    const glyphOf = ch => txGlyph(ch) || TX_BOX_GLYPH;
+    const widths = lines.map(l => l.reduce((n, ch, i) => n + (glyphOf(ch).w + bold) * s + (i ? gap : 0), 0));
+    const maxW = Math.max(1, ...widths), padL = spec.italic ? s : 0, padR = spec.italic ? 2 * s : 0;
+    const bw = maxW + padL + padR + Math.max(0, -Math.min(0, gap)), bh = (lines.length - 1) * lineH + 9 * s;
+    if (bw * bh > TX_MAX_PIXELS || bw < 1 || bh < 1) return null;
+    const a = new Uint8Array(bw * bh), k = spec.align === 'center' ? 0.5 : spec.align === 'right' ? 1 : 0;
+    const slant = r => spec.italic ? Math.floor((7 - r) / 3) : 0;
+    lines.forEach((l, li) => {
+        let x = padL + Math.round((maxW - widths[li]) * k);
+        const top = li * lineH;
+        l.forEach(ch => {
+            const gl = glyphOf(ch);
+            for (let r = 0; r < 9; r++) {
+                const bits = gl.rows[r]; if (!bits) continue;
+                for (let c = 0; c < gl.w + bold; c++) {
+                    const on = (c < gl.w && bits & (1 << (4 - c))) || (bold && c > 0 && bits & (1 << (5 - c)));
+                    if (!on) continue;
+                    const px0 = x + (c + slant(r)) * s, py0 = top + r * s;
+                    for (let yy = py0; yy < py0 + s; yy++) { if (yy < 0 || yy >= bh) continue; for (let xx = px0; xx < px0 + s; xx++) if (xx >= 0 && xx < bw) a[yy * bw + xx] = 255; }
+                }
+            }
+            x += (gl.w + bold) * s + gap;
+        });
+    });
+    return { a, bw, bh, ox: -padL, oy: 0 };
+}
+function txAlphaSystemFont(spec, hard) {
+    const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    const font = (spec.italic ? 'italic ' : '') + (spec.bold ? '700 ' : '400 ') + spec.size + 'px ' + TX_FONTS[spec.font].css;
+    g.font = font;
+    const lines = spec.text.split('\n').map(l => l.replace(/\t/g, '    ')), ls = spec.letterSpacing;
+    const m = g.measureText('Mg\u00C9y');
+    const asc = Math.ceil(m.fontBoundingBoxAscent || spec.size * 0.8), desc = Math.ceil(m.fontBoundingBoxDescent || spec.size * 0.25);
+    const lineH = Math.max(1, asc + desc + spec.lineSpacing);
+    const widthOf = l => !ls ? g.measureText(l).width : Array.from(l).reduce((n, ch, i) => n + g.measureText(ch).width + (i ? ls : 0), 0);
+    const widths = lines.map(widthOf), maxW = Math.max(1, ...widths), pad = Math.ceil(spec.size * 0.3) + 2;
+    const bw = Math.ceil(maxW) + 2 * pad, bh = (lines.length - 1) * lineH + asc + desc + 2 * pad;
+    if (bw * bh > TX_MAX_PIXELS) return null;
+    c.width = bw; c.height = bh;
+    g.font = font; g.textBaseline = 'alphabetic'; g.fillStyle = '#fff';
+    const k = spec.align === 'center' ? 0.5 : spec.align === 'right' ? 1 : 0;
+    lines.forEach((l, li) => {
+        let x = pad + (maxW - widths[li]) * k; const y = pad + li * lineH + asc;
+        if (hard) x = Math.round(x);
+        if (!ls) { g.fillText(l, x, y); return; }
+        Array.from(l).forEach(ch => { g.fillText(ch, hard ? Math.round(x) : x, y); x += g.measureText(ch).width + ls; });
+    });
+    const d = g.getImageData(0, 0, bw, bh).data, a = new Uint8Array(bw * bh);
+    for (let i = 0; i < a.length; i++) { const v = d[i * 4 + 3]; a[i] = hard ? (v >= 128 ? 255 : 0) : v; }
+    return { a, bw, bh, ox: -pad, oy: -pad };
+}
+// Square dilation by n pixels (separable max filter), canvas grown by n on every side.
+function txDilate(a, bw, bh, n) {
+    const W2 = bw + 2 * n, H2 = bh + 2 * n, src = new Uint8Array(W2 * H2), tmp = new Uint8Array(W2 * H2), out = new Uint8Array(W2 * H2);
+    for (let y = 0; y < bh; y++) src.set(a.subarray(y * bw, y * bw + bw), (y + n) * W2 + n);
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) { let v = 0; for (let d = -n; d <= n; d++) { const xx = x + d; if (xx >= 0 && xx < W2) { const s = src[y * W2 + xx]; if (s > v) v = s; } } tmp[y * W2 + x] = v; }
+    for (let y = 0; y < H2; y++) for (let x = 0; x < W2; x++) { let v = 0; for (let d = -n; d <= n; d++) { const yy = y + d; if (yy >= 0 && yy < H2) { const s = tmp[yy * W2 + x]; if (s > v) v = s; } } out[y * W2 + x] = v; }
+    return { src, out, bw: W2, bh: H2 };
+}
+function txRaster(spec) {
+    if (!spec || !spec.text.replace(/\s/g, '')) return null;
+    const hard = txHard(spec);
+    const m = spec.font === 'pixel' ? txAlphaPixelFont(spec) : txAlphaSystemFont(spec, hard);
+    if (!m) return null;
+    let { a, bw, bh, ox, oy } = m, o = null;
+    const n = spec.outline;
+    if (n > 0) { const d = txDilate(a, bw, bh, n); a = d.src; o = d.out; bw = d.bw; bh = d.bh; ox -= n; oy -= n; }
+    const snap = c => selectedProfile === 'mapart' ? (mapartSnapColor(c) || c) : c;
+    const tc = packColor(snap(spec.color)) & 0xFFFFFF, oc = packColor(snap(spec.outlineColor)) & 0xFFFFFF;
+    const tr = tc & 255, tg = tc >>> 8 & 255, tb = tc >>> 16 & 255, orr = oc & 255, og = oc >>> 8 & 255, ob = oc >>> 16 & 255;
+    let x0 = bw, y0 = bh, x1 = -1, y1 = -1;
+    const full = new Uint32Array(bw * bh);
+    for (let y = 0, i = 0; y < bh; y++) for (let x = 0; x < bw; x++, i++) {
+        const A = a[i], O = o ? o[i] : 0;
+        let v = 0;
+        if (hard) v = A >= 128 ? (0xFF000000 | tc) >>> 0 : O >= 128 ? (0xFF000000 | oc) >>> 0 : 0;
+        else if (!O || A === 255) v = A ? ((A << 24) | tc) >>> 0 : 0;
+        else {
+            const fa = A / 255, fo = O / 255, oa = fa + fo * (1 - fa);
+            const mix = (t, b) => Math.round((t * fa + b * fo * (1 - fa)) / oa);
+            v = ((Math.round(oa * 255) << 24) | (mix(tb, ob) << 16) | (mix(tg, og) << 8) | mix(tr, orr)) >>> 0;
+        }
+        if (!v) continue;
+        full[i] = v;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (x1 < 0) return null;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, px = new Uint32Array(w * h);
+    for (let y = 0; y < h; y++) px.set(full.subarray((y0 + y) * bw + x0, (y0 + y) * bw + x0 + w), y * w);
+    return { ox: ox + x0, oy: oy + y0, w, h, px };
+}
+function txRasterFor(layer) {
+    const sp = layer.textSpec; if (!sp) return null;
+    const key = JSON.stringify([{ ...sp, x: 0, y: 0 }, selectedProfile]);
+    if (!layer._txRaster || layer._txRaster.key !== key) layer._txRaster = { key, r: txRaster(sp) };
+    return layer._txRaster.r;
+}
+// Re-makes a text layer's pixels from its spec. No undo capture (callers record spec changes).
+function txRender(layer) {
+    if (!layer || !layer.textSpec || !(layer instanceof PixelLayer)) return;
+    const sp = layer.textSpec, r = txRasterFor(layer);
+    txRendering = true;
+    try {
+        for (const k of [...layer.tiles.keys()]) layer.dropTile(k);
+        if (r) {
+            const X = sp.x + r.ox, Y = sp.y + r.oy;
+            for (let y = 0, i = 0; y < r.h; y++) for (let x = 0; x < r.w; x++, i++) if (r.px[i]) layer.setU32(X + x, Y + y, r.px[i]);
+        }
+        layer.redrawFromData();
+    } finally { txRendering = false; }
+    refreshHookedComposites();
+}
+function txBounds(layer) {
+    const sp = layer && layer.textSpec, r = sp && txRasterFor(layer);
+    return r ? { x0: sp.x + r.ox, y0: sp.y + r.oy, x1: sp.x + r.ox + r.w - 1, y1: sp.y + r.oy + r.h - 1 } : null;
+}
+
+// ---- layer helpers -------------------------------------------------
+function txActiveTextLayer() { const l = activeLayer(); return l && l.textSpec ? l : null; }
+function txAutoName(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 24) || 'Text'; }
+function txHitLayer(x, y) {
+    const pad = Math.max(2, Math.ceil(10 / Math.max(scale || 1, 0.01)));
+    const inside = l => { const b = l.visible !== false && l._groupVisible !== false && txBounds(l); return !!b && x >= b.x0 - pad && x <= b.x1 + pad && y >= b.y0 - pad && y <= b.y1 + pad; };
+    const act = txActiveTextLayer();
+    if (act && inside(act)) return act;
+    for (let i = layers.length - 1; i >= 0; i--) if (layers[i].textSpec && inside(layers[i])) return layers[i];
+    return null;
+}
+function txApplyDrop(drops, forward) {
+    (drops || []).forEach(d => {
+        const l = findLayerById(d.frameIndex, d.layerId); if (!l) return;
+        l.textSpec = forward ? null : txCloneSpec(d.spec); l._txRaster = null;
+    });
+    pnSync();
+}
+function txApplyEdit(entry, forward) {
+    const l = findLayerById(entry.frameIndex, entry.layerId); if (!l) return;
+    l.textSpec = txCloneSpec(forward ? entry.after : entry.before);
+    if (entry.nameBefore != null) l.name = forward ? entry.nameAfter : entry.nameBefore;
+    txRender(l); pnSync();
+}
+// Called from pushUndo: a pixel edit landing on a text layer turns it into plain pixels.
+function txNoteRasterized(entry) {
+    if (!entry || entry.textDrop || txRendering) return;
+    const refs = entry.type === 'pixelsMulti' ? (entry.entries || []).map(e => [e.frameIndex, e.layerId])
+        : (entry.type === 'pixels' || (entry.type === 'layerTransform' && entry.kind === 'pixel')) ? [[entry.frameIndex, entry.layerId]] : [];
+    const drops = [];
+    refs.forEach(([fi, id]) => {
+        const f = fi == null ? activeFrameIndex : fi, l = findLayerById(f, id);
+        if (l && l.textSpec) { drops.push({ frameIndex: f, layerId: id, spec: txCloneSpec(l.textSpec) }); l.textSpec = null; l._txRaster = null; }
+    });
+    if (!drops.length) return;
+    entry.textDrop = drops;
+    showAppToast('That text layer is plain pixels now. Undo to keep editing the text.', 3500);
+    if (openPanelName === 'layers') renderLayersPanel();
+    pnSync();
+}
+function txRasterize(layer) {
+    if (!layer || !layer.textSpec) return;
+    const drops = [{ frameIndex: activeFrameIndex, layerId: layer.id, spec: txCloneSpec(layer.textSpec) }];
+    layer.textSpec = null; layer._txRaster = null;
+    pushUndo({ type: 'textRasterize', label: 'Turn text into pixels', frameIndex: activeFrameIndex, textDrop: drops });
+    showAppToast('Turned into a pixel layer. You can paint on it now.', 2500);
+    if (openPanelName === 'layers') renderLayersPanel();
+    pnSync();
+}
+function txBuildLayerRow(layer) {
+    const row = document.createElement('div'); row.className = 'layer-text-row';
+    const mk = (label, fn) => { const b = document.createElement('button'); b.className = 'layer-text-btn'; b.textContent = label; b.onclick = e => { e.stopPropagation(); uiAction(fn); }; return b; };
+    row.append(mk('\u270F\uFE0F Edit text', () => txOpenEditor(layer)), mk('Turn into pixels', () => txRasterize(layer)));
+    return row;
+}
+
+// ---- Text tool gestures (called from setupDrawingEvents) -----------
+function txStart(x, y) {
+    if (selectedProfile === 'portrait') return null;
+    const hit = txHitLayer(x, y);
+    if (hit) {
+        const i = layers.indexOf(hit);
+        if (i !== -1 && i !== activeLayerIndex) setActiveLayer(i);
+        return { mode: 'hit', layer: hit, x0: x, y0: y, sx: hit.textSpec.x, sy: hit.textSpec.y, moved: false };
+    }
+    return { mode: 'new', x, y };
+}
+function txMove(t, x, y) {
+    if (!t || t.mode !== 'hit' || !t.layer.textSpec) return;
+    const nx = t.sx + x - t.x0, ny = t.sy + y - t.y0, sp = t.layer.textSpec;
+    if (nx === sp.x && ny === sp.y) return;
+    t.moved = true; sp.x = nx; sp.y = ny;
+    if (!t.raf) t.raf = requestAnimationFrame(() => { t.raf = 0; txRender(t.layer); });
+}
+function txEnd(t, cancel) {
+    if (!t) return;
+    if (t.raf) { cancelAnimationFrame(t.raf); t.raf = 0; }
+    if (t.mode === 'hit') {
+        const l = t.layer; if (!l.textSpec) return;
+        if (t.moved) {
+            if (cancel) { l.textSpec.x = t.sx; l.textSpec.y = t.sy; txRender(l); return; }
+            txRender(l);
+            const before = { ...l.textSpec, x: t.sx, y: t.sy };
+            pushUndo({ type: 'textEdit', label: 'Move text', frameIndex: activeFrameIndex, layerId: l.id, before, after: txCloneSpec(l.textSpec) });
+        } else if (!cancel) txOpenEditor(l);
+        return;
+    }
+    if (!cancel) txOpenNew({ x: t.x, y: t.y });
+}
+
+// ---- style memory --------------------------------------------------
+function txLoadStyle() {
+    let o = null; try { o = JSON.parse(appStore.getItem(TX_STYLE_KEY) || 'null'); } catch (_) {}
+    const side = Math.min(gridW || 64, gridH || 64);
+    const base = { font: 'pixel', scale: Math.max(1, Math.min(8, Math.round(side / 256))), size: Math.max(8, Math.min(200, Math.round(side / 12))) };
+    return txSanitizeSpec({ ...base, ...(o && typeof o === 'object' ? o : {}) });
+}
+function txSaveStyle(sp) {
+    const keep = ['font', 'scale', 'size', 'bold', 'italic', 'align', 'letterSpacing', 'lineSpacing', 'smooth', 'outline', 'outlineColor'];
+    try { appStore.setItem(TX_STYLE_KEY, JSON.stringify(Object.fromEntries(keep.map(k => [k, sp[k]])))); } catch (_) {}
+}
+
+// ---- the Text sheet ------------------------------------------------
+const txEl = id => document.getElementById(id);
+function txOpenNew(at) {
+    if (TX.open || !pnEditorShown() || XF.open || RS.open) return;
+    if (selectedProfile === 'portrait') { showAppToast('Text isn\'t available in Portrait mode.', 2500); return; }
+    if (!at) { const [cx, cy] = screenToCanvas(window.innerWidth / 2, window.innerHeight / 3).map(Math.floor); at = { x: Math.max(0, Math.min(gridW - 1, cx)), y: Math.max(0, Math.min(gridH - 1, cy)) }; }
+    const sp = txLoadStyle();
+    sp.text = ''; sp.x = at.x; sp.y = at.y; sp.color = txHex(pnPrimaryColour() || lastNonTransparentColor, '#000000');
+    Object.assign(TX, { mode: 'new', layer: null, spec: sp, before: null, treeBefore: captureTreeState(), prevActiveId: activeLayerId, target: 'color' });
+    txShowSheet();
+}
+function txOpenEditor(layer) {
+    if (TX.open || !layer || !layer.textSpec || XF.open || RS.open) return;
+    const i = layers.indexOf(layer); if (i !== -1 && i !== activeLayerIndex) setActiveLayer(i);
+    Object.assign(TX, { mode: 'edit', layer, spec: txCloneSpec(layer.textSpec), before: txCloneSpec(layer.textSpec), treeBefore: null, prevActiveId: null, target: 'color' });
+    txShowSheet();
+}
+function txShowSheet() {
+    closePanel(); closeDrawer(); if (typeof pnCloseMenu === 'function') pnCloseMenu();
+    TX.open = true; TX.openedAt = performance.now(); TX.downOnShade = false;
+    txEl('txTitle').textContent = TX.mode === 'new' ? 'Add Text' : 'Edit Text';
+    const ta = txEl('txInput'); ta.value = TX.spec.text;
+    txEl('txModal').classList.add('open');
+    document.body.classList.add('tx-open');
+    txSyncSheet();
+    TX.camBefore = null; txFitViewport();
+    try { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+    requestAnimationFrame(txKeepTextVisible);
+}
+// iOS: the keyboard covers the bottom of the page without resizing it, so
+// the sheet follows the visible part (visualViewport) and leaves room above.
+function txFitViewport() {
+    if (!TX.open) return;
+    const vv = window.visualViewport, m = txEl('txModal'), sh = txEl('txSheet');
+    const visH = vv ? vv.height : window.innerHeight, below = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    m.style.bottom = below + 'px'; m.style.top = 'auto'; m.style.height = visH + 'px';
+    sh.style.maxHeight = Math.max(200, Math.round(Math.min(visH * 0.62, visH - 150))) + 'px';
+}
+// Moves the view (smoothly) so the text sits above the sheet; txHideSheet moves it back.
+function txKeepTextVisible() {
+    if (!TX.open || !TX.spec) return;
+    const vp = document.getElementById('viewport'), top = vp ? vp.getBoundingClientRect().top : 0;
+    const room = txEl('txSheet').getBoundingClientRect().top - top - 12, k = camGeom().k, sp = TX.spec;
+    const b = TX.layer && txBounds(TX.layer), lines = sp.text.split('\n').length;
+    const h = (b ? b.y1 - b.y0 + 1 : lines * (sp.font === 'pixel' ? 10 * sp.scale : Math.round(sp.size * 1.25))) * k;
+    const [sx, sy] = canvasToScreen(sp.x, sp.y);
+    if (sy >= 50 && sy + Math.min(h, room * 0.6) <= room) return;
+    if (!TX.camBefore) TX.camBefore = { ...viewCam };
+    const ty = Math.max(56, Math.min(room - Math.min(h, room * 0.6), room * 0.35));
+    glideCamera({ ...viewCam }, camAnchored(viewCam, sp.x, sp.y, sx, ty), 260, 0);
+}
+function txHideSheet() {
+    TX.open = false;
+    if (TX.camBefore) { glideCamera({ ...viewCam }, TX.camBefore, 260, 0); TX.camBefore = null; }
+    if (TX.raf) { cancelAnimationFrame(TX.raf); TX.raf = 0; }
+    txEl('txModal').classList.remove('open');
+    document.body.classList.remove('tx-open');
+    const ta = txEl('txInput'); if (document.activeElement === ta) ta.blur();
+    TX.layer = TX.spec = TX.before = TX.treeBefore = null;
+    if (openPanelName === 'layers') renderLayersPanel();
+    pnSync();
+}
+// Live preview: puts the spec on the layer, making the layer the first time there is text.
+function txLive() {
+    if (!TX.open) return;
+    if (!TX.layer) {
+        if (!TX.spec.text.replace(/\s/g, '')) return;
+        const l = new PixelLayer(txAutoName(TX.spec.text), gridW, gridH);
+        l.textSpec = txCloneSpec(TX.spec);
+        addLayer(l); reindexDom(); setActiveLayer(layers.indexOf(l));
+        TX.layer = l;
+    }
+    TX.layer.textSpec = txCloneSpec(TX.spec);
+    if (TX.mode === 'new') TX.layer.name = txAutoName(TX.spec.text);
+    if (!TX.raf) TX.raf = requestAnimationFrame(() => { TX.raf = 0; if (TX.layer) txRender(TX.layer); });
+}
+function txRemoveLayer(l) {
+    const f = frames[activeFrameIndex], found = f && findLayerNode(f.layerTree, l.id);
+    if (found) removeNodeFromTree(found.node);
+    l.el.remove();
+    if (activeLayerId === l.id) activeLayerId = TX.prevActiveId;
+    syncActiveLayersFromTree(); reindexDom();
+    const i = layers.findIndex(x => x.id === activeLayerId);
+    setActiveLayer(i !== -1 ? i : Math.max(0, Math.min(activeLayerIndex, layers.length - 1)));
+    refreshHookedComposites();
+}
+function txCancel() {
+    if (!TX.open) return;
+    if (TX.raf) { cancelAnimationFrame(TX.raf); TX.raf = 0; }
+    if (TX.mode === 'new') { if (TX.layer) txRemoveLayer(TX.layer); }
+    else if (TX.layer) { TX.layer.textSpec = txCloneSpec(TX.before); txRender(TX.layer); }
+    txHideSheet();
+}
+function txDone() {
+    if (!TX.open) return;
+    if (TX.raf) { cancelAnimationFrame(TX.raf); TX.raf = 0; }
+    const sp = txSanitizeSpec(TX.spec), empty = !sp.text.replace(/\s/g, ''), l = TX.layer;
+    if (TX.mode === 'new') {
+        if (empty || !l) { txCancel(); return; }
+        l.textSpec = sp; l.name = txAutoName(sp.text); txRender(l);
+        pushTreeOperation('Add text', TX.treeBefore);
+        txSaveStyle(sp);
+    } else if (l) {
+        if (empty) {
+            l.textSpec = txCloneSpec(TX.before); txRender(l);
+            const before = captureTreeState();
+            TX.prevActiveId = null; txRemoveLayer(l);
+            pushTreeOperation('Delete text', before);
+        } else if (!txSameSpec(sp, TX.before)) {
+            const nameBefore = l.name, nameAfter = l.name === txAutoName(TX.before.text) ? txAutoName(sp.text) : l.name;
+            l.textSpec = sp; l.name = nameAfter; txRender(l);
+            pushUndo({ type: 'textEdit', label: 'Edit text', frameIndex: activeFrameIndex, layerId: l.id, before: TX.before, after: txCloneSpec(sp), nameBefore, nameAfter });
+            txSaveStyle(sp);
+        } else txRender(l);
+    }
+    txHideSheet();
+}
+function txSet(patch) { Object.assign(TX.spec, patch); TX.spec = txSanitizeSpec(TX.spec); txSyncSheet(); txLive(); }
+function txSwatchColours() {
+    const out = [], seen = new Set(), add = c => { const h = txHex(c, null); if (h && !seen.has(h)) { seen.add(h); out.push(h); } };
+    add(pnPrimaryColour() || lastNonTransparentColor);
+    if (typeof pnSecondaryColour === 'string') add(pnSecondaryColour);
+    document.querySelectorAll('#palette .swatch').forEach(el => { if (!el.classList.contains('transparent-swatch') && el.style.backgroundColor) add(rgbToHex(el.style.backgroundColor)); });
+    ['#000000', '#FFFFFF'].forEach(add);
+    return out;
+}
+function txSyncSheet() {
+    const sp = TX.spec, pixel = sp.font === 'pixel', hardLock = pnHardAlpha();
+    document.querySelectorAll('#txFonts button').forEach(b => { const on = b.dataset.font === sp.font; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    const sz = txEl('txSize');
+    sz.min = pixel ? 1 : 4; sz.max = pixel ? 16 : 200; sz.value = pixel ? sp.scale : sp.size;
+    txEl('txSizeVal').textContent = pixel ? '\u00D7' + sp.scale + ' (' + (7 * sp.scale) + ' px)' : sp.size + ' px';
+    const tog = (id, on) => { const b = txEl(id); b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); };
+    tog('txBold', sp.bold); tog('txItalic', sp.italic);
+    const sm = txEl('txSmooth'); sm.style.display = pixel ? 'none' : ''; tog('txSmooth', sp.smooth && !hardLock); sm.disabled = hardLock;
+    sm.title = hardLock ? 'This kind of project uses hard pixels only' : 'Smooth (anti-aliased) edges';
+    document.querySelectorAll('#txAlign button').forEach(b => { const on = b.dataset.align === sp.align; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    document.querySelectorAll('#txOutline button').forEach(b => { const on = +b.dataset.outline === sp.outline; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    txEl('txLetterVal').textContent = sp.letterSpacing; txEl('txLineVal').textContent = sp.lineSpacing;
+    const chip = (id, c, on) => { const b = txEl(id); b.querySelector('i').style.background = c; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+    chip('txColourChip', sp.color, TX.target === 'color'); chip('txOutlineChip', sp.outlineColor, TX.target === 'outlineColor');
+    txEl('txOutlineChip').style.opacity = sp.outline ? '' : '0.5';
+    const strip = txEl('txSwatches'), cols = txSwatchColours(), cur = sp[TX.target], key = cols.join(',') + '|' + cur;
+    if (strip.dataset.key !== key) {
+        strip.dataset.key = key; strip.innerHTML = '';
+        cols.forEach(c => { const b = document.createElement('button'); b.className = 'tx-sw' + (c === cur ? ' on' : ''); b.style.background = c; b.title = c; b.setAttribute('aria-label', 'Colour ' + c); b.onclick = () => { const p = {}; p[TX.target] = c; if (TX.target === 'outlineColor' && !TX.spec.outline) p.outline = 1; txSet(p); }; strip.appendChild(b); });
+    }
+    const odd = pixel && Array.from(sp.text).some(ch => ch !== '\n' && ch !== '\t' && !txGlyph(ch));
+    txEl('txHint').textContent = odd ? 'The pixel font has English letters, numbers and symbols. Other characters show as boxes: pick Sans, Serif, Mono or Round for them.' : '';
+    txEl('txHint').style.display = odd ? '' : 'none';
+}
+(function setupTextSheet() {
+    const ta = txEl('txInput');
+    ta.addEventListener('input', () => { TX.spec.text = ta.value.slice(0, TX_MAX_TEXT); txSyncSheet(); txLive(); clearTimeout(TX.keepTimer); TX.keepTimer = setTimeout(txKeepTextVisible, 200); });
+    ta.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); txCancel(); }
+        else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); txDone(); }
+        e.stopPropagation();
+    });
+    txEl('txDone').onclick = () => txDone();
+    txEl('txCancel').onclick = () => txCancel();
+    const shade = txEl('txModal');
+    shade.addEventListener('pointerdown', e => { TX.downOnShade = e.target === shade && performance.now() - TX.openedAt > 350; });
+    shade.addEventListener('click', e => { if (e.target === shade && TX.downOnShade) txDone(); TX.downOnShade = false; });
+    const fonts = txEl('txFonts');
+    Object.keys(TX_FONTS).forEach(k => { const b = document.createElement('button'); b.dataset.font = k; b.textContent = TX_FONTS[k].label; if (TX_FONTS[k].css) b.style.fontFamily = TX_FONTS[k].css; b.onclick = () => txSet({ font: k }); fonts.appendChild(b); });
+    const sz = txEl('txSize');
+    sz.addEventListener('input', () => txSet(TX.spec.font === 'pixel' ? { scale: +sz.value } : { size: +sz.value }));
+    const bump = n => txSet(TX.spec.font === 'pixel' ? { scale: TX.spec.scale + n } : { size: TX.spec.size + n * (TX.spec.size >= 64 ? 4 : 1) });
+    txEl('txSizeDown').onclick = () => bump(-1); txEl('txSizeUp').onclick = () => bump(1);
+    txEl('txBold').onclick = () => txSet({ bold: !TX.spec.bold });
+    txEl('txItalic').onclick = () => txSet({ italic: !TX.spec.italic });
+    txEl('txSmooth').onclick = () => txSet({ smooth: !TX.spec.smooth });
+    document.querySelectorAll('#txAlign button').forEach(b => { b.onclick = () => txSet({ align: b.dataset.align }); });
+    document.querySelectorAll('#txOutline button').forEach(b => { b.onclick = () => txSet({ outline: +b.dataset.outline }); });
+    txEl('txLetterDown').onclick = () => txSet({ letterSpacing: TX.spec.letterSpacing - 1 });
+    txEl('txLetterUp').onclick = () => txSet({ letterSpacing: TX.spec.letterSpacing + 1 });
+    txEl('txLineDown').onclick = () => txSet({ lineSpacing: TX.spec.lineSpacing - 1 });
+    txEl('txLineUp').onclick = () => txSet({ lineSpacing: TX.spec.lineSpacing + 1 });
+    txEl('txColourChip').onclick = () => { TX.target = 'color'; txSyncSheet(); };
+    txEl('txOutlineChip').onclick = () => { TX.target = 'outlineColor'; txSyncSheet(); };
+    if (window.visualViewport) { const fit = () => { if (TX.open) { txFitViewport(); txKeepTextVisible(); } }; visualViewport.addEventListener('resize', fit); visualViewport.addEventListener('scroll', fit); }
+    window.addEventListener('resize', () => { if (TX.open) txFitViewport(); });
+    // Leaving the editor (gallery, project switch) while the sheet is up closes it like Cancel.
+    const rev = window.goToMainMenu; if (typeof rev === 'function') window.goToMainMenu = function () { if (TX.open) txCancel(); return rev.apply(this, arguments); };
+})();
+
 (function setupPaintnetToolbar() {
     pnBuildTop();
     pnEl('pnSwap').innerHTML = pnIcon('swap'); pnEl('pnSwap').title = 'Swap colours (X)';
