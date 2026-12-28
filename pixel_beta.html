@@ -47,10 +47,10 @@
         #pixel-canvas-screen { display: none; }
 
         #viewport {
-            position: fixed; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch;
-            display: flex; background: #121212; touch-action: none;
+            position: fixed; inset: 0; overflow: hidden; overflow: clip;
+            background: #121212; touch-action: none;
         }
-        #canvasWrap { margin: auto; box-sizing: border-box; }
+        #canvasWrap { position: absolute; left: 0; top: 0; width: 0; height: 0; }
         #zoomIndicator {
             position: fixed; left: 50%; top: calc(env(safe-area-inset-top, 0px) + 8px); transform: translateX(-50%);
             z-index: 50; pointer-events: none; padding: 4px 10px; border-radius: 12px;
@@ -2105,7 +2105,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_10_15';
+const BUILD_VERSION = 'V2_11_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -2544,7 +2544,7 @@ function refreshDebugStats() {
         'Canvas: ' + (gridW && gridH ? (gridW + '&times;' + gridH) : 'none open') + '<br>' +
         'Layers: tiled (' + TILE_SIZE + ' px)<br>' +
         'Renderer: ' + (stage ? stage.name + (stage.on ? ' (on, L' + stage.level + ', ' + stage.ms.toFixed(1) + ' ms)' : ' (DOM layers' + (stage.why ? ': ' + stage.why : '') + ')') : 'not started') + '<br>' +
-        'Zoom: ' + scale + 'x<br>' +
+        'Zoom: ' + formatZoom(viewCam.zoom) + '<br>' +
         'Frames: ' + frames.length + ' (active #' + (activeFrameIndex + 1) + ')<br>' +
         'Layers this frame: ' + layers.length + ' (all frames: ' + totalLayers + ')<br>' +
         'Undo stack: ' + undoStack.length + ' / Redo: ' + redoStack.length + '<br>' +
@@ -2567,12 +2567,14 @@ function refreshDebugStats() {
    STATE
    ============================================================ */
 let gridW, gridH;
+// The zoom #container and the overlays are laid out at. Only layoutAll() sets it, from
+// viewCam.zoom; during a pinch the CSS transform makes up the difference (applyCameraTransform).
 let scale = 10;
 // Below 1x, multiple grid pixels share one screen pixel -- no longer
 // perfectly crisp, but needed to see a large canvas (e.g. 500px+) as a
 // whole. 1x and above stay integer-only so those remain pixel-perfect.
+// Presets for +/-, the wheel and fit. A pinch can stop at any zoom between the first and last.
 const ZOOM_STEPS = [0.1,0.16,0.25,0.35,0.5,0.75,1,2,3,4,5,6,8,10,12,16,20,24,32,40,50,64];
-let zoomIndex = ZOOM_STEPS.indexOf(10);
 
 let viewport, container, pixelCursor;
 let currentTool = 'pencil', isDrawing = false, isEditing = false;
@@ -5114,12 +5116,7 @@ function stageSetOn(st, on) {
     all.forEach(l => { l.el.width = l.gridW; l.el.height = l.gridH; l.paintAll(); });
     refreshHookedComposites();
 }
-function stageMatrix(st) {
-    const r = container.getBoundingClientRect(), k = scale * cameraScale, rad = cameraRotation * Math.PI / 180;
-    const c = Math.cos(rad) * k * st.dpr, s = Math.sin(rad) * k * st.dpr;
-    const cx = (r.left + r.width / 2) * st.dpr, cy = (r.top + r.height / 2) * st.dpr, gw2 = gridW / 2, gh2 = gridH / 2;
-    return [c, -s, cx - (c * gw2 - s * gh2), s, c, cy - (s * gw2 + c * gh2)];
-}
+function stageMatrix(st) { return camMatrix().map(v => v * st.dpr); }
 function stageToGrid(m, sx, sy) {
     const det = m[0] * m[4] - m[1] * m[3], x = sx - m[2], y = sy - m[5];
     return [(m[4] * x - m[1] * y) / det, (-m[3] * x + m[0] * y) / det];
@@ -6085,7 +6082,7 @@ function m3TargetSize(l) {
     let tw, th, cap;
     if (s3.look === 'pixel' || s3.map !== 'off') { tw = gw; th = gh; cap = 2048; }
     else {
-        const k = scale * (cameraScale || 1) * (window.devicePixelRatio || 1), zq = Math.pow(2, Math.ceil(Math.log2(Math.max(1e-3, k)) * 2) / 2);
+        const k = viewCam.zoom * (window.devicePixelRatio || 1), zq = Math.pow(2, Math.ceil(Math.log2(Math.max(1e-3, k)) * 2) / 2);
         tw = gw * zq; th = gh * zq; cap = 1536;
     }
     const f = Math.min(1, cap / Math.max(tw, th));
@@ -7301,7 +7298,7 @@ function revealPixelCanvas() {
         registerBuiltInCommands();
         eventsInitialized = true;
     }
-    updateCanvasWrapPadding();
+    applyCameraTransform();
 }
 
 // Resumes work left over from Main Menu exactly as it was, ignoring
@@ -7378,10 +7375,8 @@ function newCanvasCreation() {
     setGridLines(false);
     resetBackgroundForNewProject();
     currentThumbHidden = false;
-    zoomIndex = computeFitToScreenZoomIndex(gridW, gridH);
-    scale = ZOOM_STEPS[zoomIndex];
-    cameraScale = 1; cameraPanX = 0; cameraPanY = 0; cameraRotation = 0; // clean camera for a new canvas
-    layoutAll(); applyCameraTransform();
+    fitCamera(0); // clean camera for a new canvas
+    layoutAll();
 }
 
 function syncLayersAfterCanvasSize() {
@@ -7790,7 +7785,7 @@ function openResizeFromEditor(){ openResizeFor(resizePrefs.both ? 'screen' : 'au
 function enterResizeScreen(returnTo, morphFrom){
     if(!frames.length) return;
     if(RS.closing) rsFinishClose();
-    const cr=container.getBoundingClientRect(), main={s:scale*cameraScale, cx:cr.left+cr.width/2, cy:cr.top+cr.height/2};
+    const cg=camGeom(), main={s:cg.k, cx:cg.cx, cy:cg.cy};
     closePanel(); closeDrawer();
     RS.returnTo = returnTo; RS.open = true; RS.gridAt = {x:0,y:0}; RS.settle = false; RS.morphed = false;
     RS.rect = {x:0,y:0,w:gridW,h:gridH}; RS.lock=false; RS.snap=false; RS.cssW=0; boxReset(RS);
@@ -7907,39 +7902,20 @@ function rsViewOnScreen(){
     const b=document.getElementById('rsCanvas').getBoundingClientRect();
     return { s:RS.view.s, x:b.left+RS.view.ox, y:b.top+RS.view.oy };
 }
+// v: { s: zoom, x, y: where the canvas's top-left corner is on screen } (unrotated).
 function keepCanvasView(v){
     if(!v || !(v.s>0) || !container || !viewport) return;
-    const s=Math.max(ZOOM_STEPS[0]*0.7, Math.min(ZOOM_STEPS[ZOOM_STEPS.length-1]*1.4, v.s));
-    const vp=viewport.getBoundingClientRect(), mx=vp.left+vp.width/2, my=vp.top+vp.height/2;
-    const cx=mx+(v.x+gridW*v.s/2-mx)*s/v.s, cy=my+(v.y+gridH*v.s/2-my)*s/v.s;
-    const hw=gridW*s/2, hh=gridH*s/2, m=40;
-    if(cx+hw<vp.left+m || cx-hw>vp.right-m || cy+hh<vp.top+m || cy-hh>vp.bottom-m) return;
-    let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/s))<Math.abs(Math.log(ZOOM_STEPS[best]/s))) best=i; });
-    zoomIndex=best; scale=ZOOM_STEPS[best]; cameraScale=s/scale; cameraPanX=0; cameraPanY=0;
-    layoutAll();
-    const b=container.getBoundingClientRect();
-    cameraPanX=cx-(b.left+b.width/2); cameraPanY=cy-(b.top+b.height/2);
-    applyCameraTransform();
-    updateRotationFab();
-    if(typeof updatePortraitTileOverlay==='function') updatePortraitTileOverlay();
+    const { w, h }=camViewSize();
+    setCamera({ zoom:v.s, x:(w/2-v.x)/v.s, y:(h/2-v.y)/v.s });
 }
+// A new canvas opens at the preset nearest the resize screen's zoom, gliding there from it.
 function rsKeepViewAfterNew(keep){
     if(!keep) return;
     let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/keep.s))<Math.abs(Math.log(ZOOM_STEPS[best]/keep.s))) best=i; });
-    zoomIndex=best; scale=ZOOM_STEPS[best];
-    resetCameraPanZoom(); layoutAll();
-    const b=container.getBoundingClientRect();
-    cameraPanX=keep.cx-(b.left+b.width/2);
-    cameraPanY=keep.cy-(b.top+b.height/2);
-    applyCameraTransform();
-    const a=container.getBoundingClientRect(), k=keep.s/scale;
-    if(Math.abs(k-1)<0.01 || !container.animate) return;
-    try { if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch(_){}
-    const rot=' rotate('+cameraRotation+'deg)';
-    container.animate([
-        { transform:'translate('+(cameraPanX+keep.cx-(a.left+a.width/2))+'px,'+(cameraPanY+keep.cy-(a.top+a.height/2))+'px)'+rot+' scale('+k+')' },
-        { transform:'translate('+cameraPanX+'px,'+cameraPanY+'px)'+rot+' scale(1)' }
-    ], { duration:320, delay:RS.closing?340:0, fill:'backwards', easing:'cubic-bezier(.32,.72,0,1)' });
+    const from={ ...viewCam, zoom:keep.s }, to={ ...viewCam, zoom:ZOOM_STEPS[best] };
+    [from,to].forEach(c=>Object.assign(c, camAnchored(c, gridW/2, gridH/2, keep.cx, keep.cy)));
+    if(Math.abs(keep.s/to.zoom-1)<0.01 || uiReducedMotion()) setCamera(to);
+    else glideCamera(from, to, 320, RS.closing?340:0);
 }
 function rsReset(){ RS.rect={x:0,y:0,w:gridW,h:gridH}; rsAfterRectChange(); boxHistPush(RS); }
 function rsUndo(){ if(boxHistStep(RS,-1)) rsAfterRectChange(); }
@@ -8074,82 +8050,119 @@ function setupResizeScreen(){
 /* ============================================================
    LAYOUT
    ============================================================ */
-// Canvas view rotation lives in cameraRotation (below), which is what
-// applyCameraTransform() renders and what getPosFromClient() un-rotates
-// by. V1_44_3 removed the separate `canvasRotation`: the gesture-end
-// commit used to park the finished rotation there, but nothing ever
-// rendered it, so every twist snapped visually back to zero while the
-// degree label and the reset FAB went on reporting the parked value.
-// Rotation is purely a view transform either way -- grid data is unaffected.
-// Pinch camera: presentation-only transform. Document scale/layers are not resized while fingers move.
-let cameraScale = 1;
-let cameraPanX = 0;
-let cameraPanY = 0;
-let cameraRotation = 0;
-// After a pinch gesture ends, `scale` changes (the fluid cameraScale is
-// folded into the nearest ZOOM_STEP) while cameraPanX/Y still hold values
-// that were solved against the OLD scale, in rotated screen space. The
-// container's untransformed size changes with `scale`, so the anchor's
-// offset from the container centre changes too -- leaving the pan stale.
-// Unrotated that error happened to cancel, but on a rotated canvas it
-// threw the canvas ~250px sideways on every release (V1_45).
-// This re-solves the pan from the gesture's own anchor, expressed in grid
-// units so it is independent of scale, so the grid point that was under
-// the fingers stays under them across the snap. Must be called AFTER
-// layoutAll() (which resizes the container and re-centres the viewport)
-// and BEFORE the final applyCameraTransform().
-function reanchorCameraPanAfterZoomSnap(gesture) {
-    if (!gesture || gesture.lastMidX == null || !gesture.startCanvasScale) return;
-    // localOffX/Y are in untransformed container CSS px at the scale in
-    // effect when the gesture began; /startCanvasScale converts to grid
-    // units, *scale re-expresses them at the new scale.
-    const offX = (gesture.localOffX / gesture.startCanvasScale) * scale;
-    const offY = (gesture.localOffY / gesture.startCanvasScale) * scale;
-    const r = container.getBoundingClientRect();
-    // The rect still carries the previous transform, so back the old pan
-    // out to recover the untransformed centre (rotation preserves the
-    // centroid, so the AABB centre is the true centre even when rotated).
-    const centerX = r.left + r.width / 2 - cameraPanX;
-    const centerY = r.top + r.height / 2 - cameraPanY;
-    const rad = cameraRotation * Math.PI / 180;
-    cameraPanX = gesture.lastMidX - centerX - (offX * Math.cos(rad) - offY * Math.sin(rad));
-    cameraPanY = gesture.lastMidY - centerY - (offX * Math.sin(rad) + offY * Math.cos(rad));
-}
-
-const LIVE_PINCH_REBASE_MIN = 0.7, LIVE_PINCH_REBASE_MAX = 1.45;
-function rebaseLivePinchScale(gesture, effectiveScale) {
-    let idx = 0, best = Infinity;
-    ZOOM_STEPS.forEach((z, i) => { const d = Math.abs(z - effectiveScale); if (d < best) { best = d; idx = i; } });
-    const next = ZOOM_STEPS[idx];
-    if (next === scale) return;
-    const k = next / scale;
-    gesture.localOffX *= k;
-    gesture.localOffY *= k;
-    gesture.startCanvasScale = next;
-    zoomIndex = idx;
-    scale = next;
-    cameraScale = effectiveScale / scale;
-    layoutAll();
-    if (typeof updatePortraitTileOverlay === 'function') updatePortraitTileOverlay();
-}
-
+/* ============================================================
+   CAMERA (V2_11_0)
+   viewCam is the only place the view lives: the canvas point in the
+   middle of the viewport (in canvas pixels), the zoom and the rotation.
+   Everything that moves the view goes through setCamera(), and
+   everything that converts between screen and canvas uses
+   canvasToScreen() / screenToCanvas() / camMatrix(). Presentation only:
+   never saved in undo, never touches the drawing.
+   ============================================================ */
+let viewCam = { x: 0, y: 0, zoom: 10, rot: 0 }; // rot: degrees, 0..360
+const CAMERA_PEEK = 40; // screen px of canvas that always stay in view
 // How close to a multiple of 90 degrees a two-finger twist has to get
 // before it snaps square, in degrees. Applied live during the gesture.
 const ROTATION_SNAP_DEGREES = 3;
-function applyCameraTransform() {
-    if (!container) return;
-    container.style.transformOrigin = 'center center';
-    container.style.transform = 'translate(' + cameraPanX + 'px,' + cameraPanY + 'px) rotate(' + cameraRotation + 'deg) scale(' + cameraScale + ')';
-    updateZoomIndicator(scale * cameraScale);
-    stageKick();
+function clampZoom(z) { return Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], z)); }
+function camViewSize() { return { w: (viewport && viewport.clientWidth) || window.innerWidth, h: (viewport && viewport.clientHeight) || window.innerHeight }; }
+function camTrig(rot) {
+    if (rot % 90 === 0) { const q = ((rot / 90) % 4 + 4) % 4; return [[1, 0, -1, 0][q], [0, 1, 0, -1][q]]; }
+    return [Math.cos(rot * Math.PI / 180), Math.sin(rot * Math.PI / 180)];
 }
-// Resets pan and zoom but deliberately NOT rotation. cameraRotation is
-// now the persistent home of the canvas's rotation (see its declaration
-// above), so clearing it here would mean the zoom buttons silently
-// straightened a rotated canvas. Use resetCanvasRotation() for that.
-function resetCameraPanZoom() {
-    cameraScale = 1; cameraPanX = 0; cameraPanY = 0;
-    applyCameraTransform();
+// Where the canvas is on screen: its centre (cx, cy), zoom k and rotation. A square-on
+// canvas starts on a whole device pixel, so whole-number zooms stay perfectly even.
+function camGeom() {
+    const { w, h } = camViewSize(), { x, y, zoom: k, rot } = viewCam, [c, s] = camTrig(rot);
+    const dx = (gridW / 2 - x) * k, dy = (gridH / 2 - y) * k;
+    let cx = w / 2 + dx * c - dy * s, cy = h / 2 + dx * s + dy * c;
+    if (rot % 90 === 0) {
+        const dpr = window.devicePixelRatio || 1, side = rot % 180 !== 0;
+        const hw = (side ? gridH : gridW) * k / 2, hh = (side ? gridW : gridH) * k / 2;
+        cx = Math.round((cx - hw) * dpr) / dpr + hw; cy = Math.round((cy - hh) * dpr) / dpr + hh;
+    }
+    return { cx, cy, k, c, s };
+}
+function canvasToScreen(x, y) {
+    const { cx, cy, k, c, s } = camGeom(), dx = (x - gridW / 2) * k, dy = (y - gridH / 2) * k;
+    return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}
+function screenToCanvas(sx, sy) {
+    const { cx, cy, k, c, s } = camGeom(), dx = (sx - cx) / k, dy = (sy - cy) / k;
+    return [gridW / 2 + dx * c + dy * s, gridH / 2 - dx * s + dy * c];
+}
+// Canvas to screen (CSS px) as [a, b, tx, c, d, ty].
+function camMatrix() {
+    const { cx, cy, k, c, s } = camGeom(), a = c * k, b = s * k;
+    return [a, -b, cx - (a * gridW - b * gridH) / 2, b, a, cy - (b * gridW + a * gridH) / 2];
+}
+// cam moved so that canvas point (gx, gy) sits at screen point (sx, sy), at cam's zoom and rotation.
+function camAnchored(cam, gx, gy, sx, sy) {
+    const { w, h } = camViewSize(), [c, s] = camTrig(cam.rot), dx = (sx - w / 2) / cam.zoom, dy = (sy - h / 2) / cam.zoom;
+    return { ...cam, x: gx - (dx * c + dy * s), y: gy - (dy * c - dx * s) };
+}
+// Moves cam as little as needed for the canvas to reach CAMERA_PEEK px inside the viewport.
+// Two rectangles overlap when they overlap along each one's own axes, so check both pairs.
+function clampedCamera(cam) {
+    const { w, h } = camViewSize(), [c, s] = camTrig(cam.rot), k = cam.zoom, ac = Math.abs(c), as = Math.abs(s);
+    const vw = Math.max(0, w / 2 - CAMERA_PEEK), vh = Math.max(0, h / 2 - CAMERA_PEEK), gw = gridW * k / 2, gh = gridH * k / 2;
+    const lim = (v, m) => Math.max(-m, Math.min(m, v));
+    let u = (gridW / 2 - cam.x) * k, v = (gridH / 2 - cam.y) * k; // canvas centre from view centre, along the canvas's axes
+    for (let i = 0; i < 8; i++) {
+        const X = lim(u * c - v * s, vw + gw * ac + gh * as), Y = lim(u * s + v * c, vh + gw * as + gh * ac);
+        u = lim(X * c + Y * s, gw + vw * ac + vh * as); v = lim(Y * c - X * s, gh + vw * as + vh * ac);
+    }
+    return { ...cam, x: gridW / 2 - u / k, y: gridH / 2 - v / k };
+}
+// When the canvas changes size, its middle stays where it was on screen.
+let camGridW = 0, camGridH = 0;
+function syncCameraToCanvasSize() {
+    if (camGridW === gridW && camGridH === gridH) return;
+    viewCam.x += (gridW - camGridW) / 2; viewCam.y += (gridH - camGridH) / 2;
+    camGridW = gridW; camGridH = gridH;
+}
+// The one way to move the view. to: any of { x, y, zoom, rot }. live = mid-gesture: the
+// layout is left alone and only the transform follows, until the zoom has drifted far
+// enough from it that the scaled-up container would get too big (or too blurry).
+const LIVE_LAYOUT_MIN = 0.7, LIVE_LAYOUT_MAX = 1.45;
+let camGlide = 0;
+function setCamera(to, live) {
+    if (camGlide) { cancelAnimationFrame(camGlide); camGlide = 0; }
+    syncCameraToCanvasSize();
+    const c = { x: viewCam.x, y: viewCam.y, zoom: viewCam.zoom, rot: viewCam.rot };
+    for (const n in c) if (Number.isFinite(to[n])) c[n] = to[n];
+    c.zoom = clampZoom(c.zoom); c.rot = ((c.rot % 360) + 360) % 360;
+    viewCam = clampedCamera(c);
+    const r = viewCam.zoom / scale;
+    if (!live || r < LIVE_LAYOUT_MIN || r > LIVE_LAYOUT_MAX) layoutAll();
+    else { applyCameraTransform(); updateZoomLabel(); }
+}
+// Whole canvas in view, centred, at the best preset. Call layoutAll() after.
+function fitCamera(rot) {
+    if (camGlide) { cancelAnimationFrame(camGlide); camGlide = 0; }
+    camGridW = gridW; camGridH = gridH;
+    viewCam = { x: gridW / 2, y: gridH / 2, zoom: ZOOM_STEPS[computeFitToScreenZoomIndex(gridW, gridH)], rot };
+}
+// Moves smoothly between two cameras. Any other camera move takes over.
+function glideCamera(from, to, ms, delay) {
+    setCamera(from);
+    const t0 = performance.now() + delay;
+    const step = now => {
+        const t = Math.max(0, Math.min(1, (now - t0) / ms)), e = 1 - Math.pow(1 - t, 3), mix = n => from[n] + (to[n] - from[n]) * e;
+        // The zoom eases by ratio, and the point that stays still on screen keeps still.
+        const zoom = from.zoom * Math.pow(to.zoom / from.zoom, e), f = to.zoom === from.zoom ? e : (1 / zoom - 1 / from.zoom) / (1 / to.zoom - 1 / from.zoom);
+        setCamera(t === 1 ? to : { x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f, zoom, rot: mix('rot') }, t < 1);
+        if (t < 1) camGlide = requestAnimationFrame(step);
+    };
+    camGlide = requestAnimationFrame(step);
+}
+function applyCameraTransform() {
+    if (!container || !gridW) return;
+    const { cx, cy, k } = camGeom();
+    container.style.transformOrigin = 'center center';
+    container.style.transform = 'translate(' + cx + 'px,' + cy + 'px) translate(-50%,-50%) rotate(' + viewCam.rot + 'deg) scale(' + (k / scale) + ')';
+    updateZoomIndicator(k);
+    stageKick();
 }
 let showGridLines = false;
 let largeLayerThumbs = false;
@@ -8172,8 +8185,11 @@ const CHECKER_SQUARE_MIN_SCREEN_PX = 4;
 function checkerSquareScreenPx() {
     return Math.max(CHECKER_SQUARE_MIN_SCREEN_PX, CHECKER_SQUARE_CANVAS_PX * scale);
 }
-// Re-applies every size-and-position-dependent style: canvas container size, checkerboard alignment, canvas rotation, and every layer's own layoutCSS(). Call this after anything that changes gridW/gridH/scale/cameraRotation.
+// Re-applies every size-and-position-dependent style: canvas container size, checkerboard alignment, canvas rotation, and every layer's own layoutCSS(). Call this after anything that changes gridW/gridH.
+// Never moves the view (V2_11_0): the camera decides what is on screen, this only follows it.
 function layoutAll() {
+    syncCameraToCanvasSize();
+    scale = viewCam.zoom;
     container.style.width = (gridW * scale) + 'px';
     container.style.height = (gridH * scale) + 'px';
     // background-size is two squares across: the 45deg gradient pair draws
@@ -8196,32 +8212,7 @@ function layoutAll() {
     renderMirrorOverlay();
     updateBackgroundFill();
     updateVectorHandles();
-    // canvasWrap has generous padding (set in JS, see updateCanvasWrapPadding)
-    // so the canvas can be panned to a corner even when zoomed out small --
-    // that means the canvas is no longer reliably centered by the browser
-    // on its own, so we re-center explicitly here. The one caller that pans
-    // deliberately (the two-finger gesture) sets scrollLeft/scrollTop of
-    // its own right after calling layoutAll(), in the same synchronous
-    // block, so this never visibly overrides an active pan.
-    centerCanvasInViewport();
-}
-
-// Minimum canvas visible on-screen when panned all the way to an edge --
-// enough to still see and grab it, not so much it can't tuck into a corner.
-const MIN_CANVAS_PEEK = 15;
-// Keeps a scroll value within [0, maxScroll] but pulled in by
-// MIN_CANVAS_PEEK on each end, so panning to an extreme leaves a sliver
-// of canvas visible instead of letting it scroll completely out of view.
-function clampPanScrollWithinEdgeMargin(value, maxScroll) {
-    const peek = Math.min(MIN_CANVAS_PEEK, maxScroll / 2);
-    return Math.max(peek, Math.min(maxScroll - peek, value));
-}
-
-// Scrolls the viewport so the canvas sits in the middle of the visible screen. Safe to call any time -- the canvas is always exactly centered within canvasWrap's total (padded) size, so this is just "scroll to the middle of the scrollable range" regardless of zoom level.
-function centerCanvasInViewport() {
-    if (!viewport) return;
-    viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
-    viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+    updatePortraitTileOverlay();
 }
 
 // The actual usable screen area, measured directly rather than trusting
@@ -8236,9 +8227,7 @@ function getViewportSize() {
 }
 
 // Picks the zoom level that best shows the whole canvas at once, snapped to
-// the nearest ZOOM_STEPS preset by absolute distance -- the same
-// nearest-preset approach the two-finger pinch-release handler already
-// uses (see updateCanvasPanZoomRotate). Overshoot is allowed: if the
+// the nearest ZOOM_STEPS preset by absolute distance. Overshoot is allowed: if the
 // nearest preset is slightly larger than the exact fit, the canvas can
 // crop a little rather than always rounding down to a smaller, blurrier
 // step. Leaves a fixed margin so the canvas doesn't touch the window
@@ -8247,23 +8236,22 @@ function getViewportSize() {
 // rather than an arbitrary saved zoom level; see newCanvasCreation() and
 // openProjectFromStore().
 const FIT_TO_SCREEN_MARGIN = 10;
-// V2_8_8: reopens a project at its saved zoom / pan / rotation. Falls back to the fit view already set up
+// V2_8_8: reopens a project at its saved zoom / pan / rotation. Keeps the fit view already set up
 // if the saved values are invalid or would leave the canvas off screen (the black-screen bug).
 function restoreSavedView(v) {
-    const fitIdx = zoomIndex;
-    const ok = n => typeof n === 'number' && isFinite(n);
-    if (v && ok(v.zoomIndex) && v.zoomIndex >= 0 && v.zoomIndex < ZOOM_STEPS.length && ok(v.cameraScale) && v.cameraScale > 0.01 && v.cameraScale < 100 && ok(v.panX) && ok(v.panY) && ok(v.rot)) {
-        zoomIndex = Math.round(v.zoomIndex); scale = ZOOM_STEPS[zoomIndex];
-        cameraScale = v.cameraScale; cameraPanX = v.panX; cameraPanY = v.panY; cameraRotation = v.rot;
-        layoutAll(); applyCameraTransform();
-        let visible = false;
-        try { const r = container.getBoundingClientRect(), m = 40; visible = r.width > 4 && r.height > 4 && r.right > m && r.bottom > m && r.left < window.innerWidth - m && r.top < window.innerHeight - m; } catch (_) {}
-        if (visible) { if (typeof updateRotationLabel === 'function') updateRotationLabel(); return; }
+    const ok = (...n) => n.every(a => typeof a === 'number' && isFinite(a));
+    if (!v || !ok(v.rot)) return;
+    let cam = null;
+    if (ok(v.x, v.y, v.zoom) && v.zoom > 0) cam = { x: v.x, y: v.y, zoom: v.zoom, rot: v.rot };
+    else if (ok(v.zoomIndex, v.cameraScale, v.panX, v.panY) && ZOOM_STEPS[Math.round(v.zoomIndex)] && v.cameraScale > 0) {
+        // Before V2_11_0: a preset times a pinch scale, and the canvas centre's distance from the middle of the screen.
+        const { w, h } = camViewSize();
+        cam = camAnchored({ x: 0, y: 0, zoom: ZOOM_STEPS[Math.round(v.zoomIndex)] * v.cameraScale, rot: v.rot }, gridW / 2, gridH / 2, w / 2 + v.panX, h / 2 + v.panY);
     }
-    zoomIndex = fitIdx; scale = ZOOM_STEPS[zoomIndex];
-    cameraScale = 1; cameraPanX = 0; cameraPanY = 0; cameraRotation = 0;
-    layoutAll(); applyCameraTransform();
-    if (typeof updateRotationLabel === 'function') updateRotationLabel();
+    if (!cam) return;
+    cam.zoom = clampZoom(cam.zoom); cam.rot = ((cam.rot % 360) + 360) % 360;
+    const seen = clampedCamera(cam);
+    if (Math.hypot(seen.x - cam.x, seen.y - cam.y) * cam.zoom < 1) setCamera(cam);
 }
 function computeFitToScreenZoomIndex(w, h) {
     const { w: vw, h: vh } = getViewportSize();
@@ -8280,32 +8268,13 @@ function computeFitToScreenZoomIndex(w, h) {
     return bestIdx;
 }
 
-// Sizes canvasWrap's padding to a full viewport dimension on each side
-// (see the comment inside for why half a viewport wasn't enough), giving
-// real room to pan the canvas to any corner -- including scrolling it
-// completely past an edge -- at any zoom level.
-function updateCanvasWrapPadding() {
-    const wrap = document.getElementById('canvasWrap');
-    if (!wrap) return;
-    const { w, h } = getViewportSize();
-    // A full viewport dimension of padding per side (not half) is what's
-    // actually needed here: the scrollable range works out to roughly
-    // (padding*2 + canvas size - viewport size), so half-viewport padding
-    // only yields a scroll range on the order of the canvas's own size --
-    // nowhere near enough to drag a small canvas out to an edge. A full
-    // viewport per side guarantees the canvas can be pushed completely
-    // past any edge, however small it is.
-    wrap.style.padding = Math.round(h) + 'px ' + Math.round(w) + 'px';
-    centerCanvasInViewport();
-}
-
 // Shows a small "reset rotation" button just below the canvas whenever
 // the canvas is rotated more than a few degrees off 0, so there's always
 // a quick way back to straight without hunting through the View panel.
 function updateRotationFab() {
     const fab = document.getElementById('rotationResetFab');
     if (!fab || !container) return;
-    const normalized = ((cameraRotation % 360) + 360) % 360;
+    const normalized = viewCam.rot;
     const offBy = Math.min(normalized, 360 - normalized);
     if (offBy < 3) { fab.style.display = 'none'; return; }
     const rect = container.getBoundingClientRect();
@@ -8329,10 +8298,14 @@ function updateUndoRedoFabs() {
     if (tr) tr.disabled = !redoStack.length;
 }
 
-// Sets the canvas view rotation back to 0 degrees. layoutAll() re-applies
-// the camera transform and refreshes the label and FAB.
-function resetCanvasRotation() { cameraRotation = 0; layoutAll(); }
-function straightenOnScreenExit() { if (cameraRotation) resetCanvasRotation(); }
+// Straightens the view, turning about the middle of the screen.
+function resetCanvasRotation() { setCamera({ rot: 0 }); }
+// Leaving Resize or Transform: those screens drew the canvas upright about its own middle, so match that.
+function straightenOnScreenExit() {
+    if (!viewCam.rot) return;
+    const { cx, cy } = camGeom();
+    setCamera(camAnchored({ ...viewCam, rot: 0 }, gridW / 2, gridH / 2, cx, cy));
+}
 
 // Shows draggable-point handles on the active vector layer's committed
 // splines while the Edit Points tool is selected -- without this, a
@@ -8378,7 +8351,7 @@ function updateVectorHandles() {
     // See updateGradientBackboneOverlay's matching fix/comment -- same
     // unconditional canvas.width/height flicker risk, called on every
     // pointermove during a regular vector point drag.
-    const vhTargetW = Math.max(1, gridW * scale), vhTargetH = Math.max(1, gridH * scale);
+    const vhTargetW = Math.max(1, Math.round(gridW * scale)), vhTargetH = Math.max(1, Math.round(gridH * scale));
     if (el.width !== vhTargetW) el.width = vhTargetW;
     if (el.height !== vhTargetH) el.height = vhTargetH;
     const ctx = el.getContext('2d');
@@ -8439,7 +8412,7 @@ function updateGradientBackboneOverlay() {
     // called on every pointermove during a stop drag (via
     // updateVectorHandles), so doing this unconditionally produced a
     // visible flash/reset of the whole overlay on every drag frame.
-    const targetW = Math.max(1, gridW * scale), targetH = Math.max(1, gridH * scale);
+    const targetW = Math.max(1, Math.round(gridW * scale)), targetH = Math.max(1, Math.round(gridH * scale));
     if (el.width !== targetW) el.width = targetW;
     if (el.height !== targetH) el.height = targetH;
     const ctx = el.getContext('2d');
@@ -8560,6 +8533,17 @@ function updateGridOverlay() {
             'linear-gradient(to right, rgba(128,128,128,0.5) 1px, transparent 1px), ' +
             'linear-gradient(to bottom, rgba(128,128,128,0.5) 1px, transparent 1px)';
         el.style.backgroundSize = scale + 'px ' + scale + 'px';
+        // Gradient tiles blur at in-between zooms (a pinch can stop at 7.3x), so those get
+        // drawn lines on whole device pixels instead. Built as text: no canvas reads.
+        if (scale !== Math.round(scale) && Math.max(gridW, gridH) <= 4096) {
+            const url = (n, len, across) => {
+                const dpr = window.devicePixelRatio || 1; let d = '';
+                for (let i = 0; i < n; i++) { const p = +(Math.round(i * scale * dpr) / dpr).toFixed(3); d += across ? 'M' + p + ' 0h1v1h-1z' : 'M0 ' + p + 'h1v1h-1z'; }
+                return 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + (across ? len : 1) + '" height="' + (across ? 1 : len) + '" shape-rendering="crispEdges"><path fill="#808080" fill-opacity=".5" d="' + d + '"/></svg>') + '")';
+            };
+            el.style.backgroundImage = url(gridW, W, true) + ', ' + url(gridH, H, false);
+            el.style.backgroundSize = W + 'px 1px, 1px ' + H + 'px';
+        }
     } else {
         el.style.backgroundImage = 'none';
     }
@@ -8592,36 +8576,26 @@ function setGridLines(on) {
 }
 // Flips the grid overlay on/off (pixel lines, plus chunk/map lines in mapart).
 function toggleGridLines() { setGridLines(!showGridLines); }
-// Updates the degree readout in the View panel to match cameraRotation.
+// Updates the degree readout in the View panel to match the camera.
 function updateRotationLabel() {
     const el = document.getElementById('rotationLabel');
-    if (el) el.innerText = Math.round(((cameraRotation % 360) + 360) % 360) + '\u00B0';
+    if (el) el.innerText = Math.round(viewCam.rot) % 360 + '\u00B0';
 }
 
-// Wheel zoom (V2_6): one ZOOM_STEPS step, keeping the canvas point under
-// the mouse in place -- same anchoring the two-finger pinch uses
-// (reanchorCameraPanAfterZoomSnap). The +/- buttons still zoom about the
-// centre. Before, the wheel went through zoomIn/zoomOut, which re-centre,
-// so after panning (e.g. Space + drag) the zoom jumped to the middle.
-function zoomAtClientPoint(clientX, clientY, dir) {
-    const next = Math.max(0, Math.min(ZOOM_STEPS.length - 1, zoomIndex + dir));
-    if (next === zoomIndex || !container) return;
-    const r = container.getBoundingClientRect();
-    const dx = clientX - (r.left + r.width / 2), dy = clientY - (r.top + r.height / 2);
-    const rad = -cameraRotation * Math.PI / 180;
-    const gesture = { localOffX: (dx * Math.cos(rad) - dy * Math.sin(rad)) / cameraScale, localOffY: (dx * Math.sin(rad) + dy * Math.cos(rad)) / cameraScale,
-        startCanvasScale: scale, lastMidX: clientX, lastMidY: clientY };
-    zoomIndex = next; scale = ZOOM_STEPS[zoomIndex];
-    cameraScale = 1;
-    layoutAll();
-    reanchorCameraPanAfterZoomSnap(gesture);
-    applyCameraTransform();
-    if (typeof updatePortraitTileOverlay === 'function') updatePortraitTileOverlay();
+// The next preset above (dir 1) or below (dir -1) the current zoom, which can be between two after a pinch.
+function nextZoomStep(dir) {
+    const z = viewCam.zoom, list = ZOOM_STEPS.filter(s => dir > 0 ? s > z * 1.001 : s < z * 0.999);
+    return list.length ? (dir > 0 ? list[0] : list[list.length - 1]) : z;
 }
-// Steps zoom up to the next value in ZOOM_STEPS (integer scales only, so pixels always stay crisp).
-function zoomIn() { if (zoomIndex < ZOOM_STEPS.length - 1) { zoomIndex++; scale = ZOOM_STEPS[zoomIndex]; resetCameraPanZoom(); layoutAll(); } }
-// Steps zoom down to the previous value in ZOOM_STEPS.
-function zoomOut() { if (zoomIndex > 0) { zoomIndex--; scale = ZOOM_STEPS[zoomIndex]; resetCameraPanZoom(); layoutAll(); } }
+// Wheel zoom (V2_6): one preset, keeping the canvas point under the mouse in place.
+function zoomAtClientPoint(clientX, clientY, dir) {
+    const zoom = nextZoomStep(dir), [gx, gy] = screenToCanvas(clientX, clientY);
+    if (zoom === viewCam.zoom || !container) return;
+    setCamera(camAnchored({ ...viewCam, zoom }, gx, gy, clientX, clientY));
+}
+// One preset in or out about the middle of the view (+/- buttons, menu, command palette).
+function zoomIn() { setCamera({ zoom: nextZoomStep(1) }); }
+function zoomOut() { setCamera({ zoom: nextZoomStep(-1) }); }
 // Updates the "Nx" readout in the View panel to match the current scale.
 function formatZoom(z) {
     if (z < 1) return Math.round(z * 100) + '%';
@@ -8640,8 +8614,8 @@ function updateZoomIndicator(z) {
 }
 function updateZoomLabel() {
     const el = document.getElementById('zoomLabel');
-    if (el) el.innerText = formatZoom(scale);
-    updateZoomIndicator(scale * cameraScale);
+    if (el) el.innerText = formatZoom(viewCam.zoom);
+    updateZoomIndicator(viewCam.zoom);
 }
 
 /* ============================================================
@@ -10317,11 +10291,7 @@ function setSelectionRaw(mask, count, rect) {
 function selectionBoundsFromMask(mask) {
     return mask ? mask.bounds() : null;
 }
-function selOverlayMatrix() {
-    const r = container.getBoundingClientRect(), k = scale * cameraScale, rad = cameraRotation * Math.PI / 180;
-    const c = Math.cos(rad) * k, s = Math.sin(rad) * k, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    return [c, -s, cx - (c * gridW / 2 - s * gridH / 2), s, c, cy - (s * gridW / 2 + c * gridH / 2)];
-}
+function selOverlayMatrix() { return camMatrix(); }
 function selOverlayTint(mask, k, L) {
     let c = selOv.tint.get(k);
     if (c) return c;
@@ -10825,12 +10795,7 @@ function selBoxShown() {
     return selBoxLive || (hasWandSelection() && wandSelectionCount === (selection.x1 - selection.x0 + 1) * (selection.y1 - selection.y0 + 1));
 }
 function selBoxHasHandles() { return selBoxShown() && currentTool === 'select' && !movingSelection; }
-function selBoxView() {
-    const r = container.getBoundingClientRect(), k = scale * cameraScale, a = cameraRotation * Math.PI / 180;
-    const c = Math.cos(a) * k, s = Math.sin(a) * k, cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-    return { k, to: (x, y) => [cx + c * (x - gridW / 2) - s * (y - gridH / 2), cy + s * (x - gridW / 2) + c * (y - gridH / 2)],
-        from: (x, y) => [gridW / 2 + (c * (x - cx) + s * (y - cy)) / (k * k), gridH / 2 + (c * (y - cy) - s * (x - cx)) / (k * k)] };
-}
+function selBoxView() { return { k: viewCam.zoom, to: canvasToScreen, from: screenToCanvas }; }
 function selBoxHandlePoints(v) {
     const { x0, y0 } = selection, w = selection.x1 - x0 + 1, h = selection.y1 - y0 + 1;
     const px = Math.max(0, (48 - w * v.k) / 2) / v.k, py = Math.max(0, (48 - h * v.k) / 2) / v.k;
@@ -12547,8 +12512,7 @@ function executeClear() {
 /* ============================================================
    GESTURES
    One finger on the canvas draws/selects/shapes; two fingers
-   anywhere on screen pan the viewport. Zoom itself only changes
-   via the +/- buttons. A single finger's action is held for a
+   anywhere on screen pan, zoom and turn the view (setCamera). A single finger's action is held for a
    beat before committing, so a second finger landing a moment
    later can still become a pan instead of a stray edit.
    When a reference layer's TRANSFORM toggle is on: one finger
@@ -12566,28 +12530,8 @@ function setupDrawingEvents() {
     };
 
     // -- coordinate helpers --------------------------------------------
-    const getPosFromClient = (cx, cy) => {
-        const r = container.getBoundingClientRect();
-        // r is the rotated element's axis-aligned bounding box; its center
-        // still coincides with the true rotation center (center-origin
-        // rotation preserves the centroid), so we can un-rotate around it.
-        const centerX = r.left + r.width / 2;
-        const centerY = r.top + r.height / 2;
-        const dx = (cx - centerX) / cameraScale;
-        const dy = (cy - centerY) / cameraScale;
-        const rad = -cameraRotation * Math.PI / 180;
-        const rx = dx * Math.cos(rad) - dy * Math.sin(rad);
-        const ry = dx * Math.sin(rad) + dy * Math.cos(rad);
-        const localX = rx + (gridW * scale) / 2;
-        const localY = ry + (gridH * scale) / 2;
-        return [Math.floor(localX / scale), Math.floor(localY / scale)];
-    };
-    const getFloatPosFromClient = (cx, cy) => {
-        const r = container.getBoundingClientRect();
-        const dx = (cx - (r.left + r.width / 2)) / cameraScale, dy = (cy - (r.top + r.height / 2)) / cameraScale;
-        const rad = -cameraRotation * Math.PI / 180;
-        return [(dx * Math.cos(rad) - dy * Math.sin(rad) + (gridW * scale) / 2) / scale, (dx * Math.sin(rad) + dy * Math.cos(rad) + (gridH * scale) / 2) / scale];
-    };
+    const getPosFromClient = (cx, cy) => screenToCanvas(cx, cy).map(Math.floor);
+    const getFloatPosFromClient = screenToCanvas;
     const endMirrorDrag = (revert) => {
         const d = g.mirrorDrag; if (!d) return;
         g.mirrorDrag = null; mirrorDragAxis = null;
@@ -13275,26 +13219,9 @@ function setupDrawingEvents() {
             const layer = activeLayer();
             g.xform = { type: 'pinch', dist: touchDistance(t0, t1), angle: touchAngle(t0, t1), midX: m.x, midY: m.y, gx: layer.gx, gy: layer.gy, gw: layer.gw, gh: layer.gh, startRotation: layer.rotation || 0 };
         } else {
-            // Anchor the pinch on the grid point under the finger midpoint,
-            // not the canvas center. transform-origin is 'center center', so
-            // container.style.transform scales/rotates everything around its
-            // own middle -- we capture the anchor's offset from that middle
-            // in local (unscaled, unrotated) container space, then on every
-            // move re-solve cameraPanX/Y so that same local point, after the
-            // new scale+rotation is applied, lands back under the current
-            // finger midpoint. See updateCanvasPanZoomRotate.
-            const r = container.getBoundingClientRect();
-            const centerX = r.left + r.width / 2;
-            const centerY = r.top + r.height / 2;
-            // Undo the current camera transform to get the anchor's local offset.
-            const dx = m.x - centerX, dy = m.y - centerY;
-            const rad = -cameraRotation * Math.PI / 180;
-            const localOffX = (dx * Math.cos(rad) - dy * Math.sin(rad)) / cameraScale;
-            const localOffY = (dx * Math.sin(rad) + dy * Math.cos(rad)) / cameraScale;
-            // startCanvasScale is the document `scale` (not cameraScale) at gesture
-            // start; reanchorCameraPanAfterZoomSnap needs it to convert localOff
-            // back into scale-independent grid units on release.
-            g.cameraGesture = { dist: touchDistance(t0, t1), startEffectiveScale: scale * cameraScale, startRotation: cameraRotation, startAngle: touchAngle(t0, t1), localOffX, localOffY, startCanvasScale: scale, lastMidX: null, lastMidY: null };
+            // The canvas point under the finger midpoint stays under it for the whole gesture.
+            const [gx, gy] = screenToCanvas(m.x, m.y);
+            g.cameraGesture = { dist: touchDistance(t0, t1), angle: touchAngle(t0, t1), zoom: viewCam.zoom, rot: viewCam.rot, gx, gy };
         }
     };
     const updateRefLayerTransformDrag = (cx, cy) => {
@@ -13320,48 +13247,19 @@ function setupDrawingEvents() {
         layer.layoutCSS();
     };
     const updateCanvasPanZoomRotate = (touches) => {
-        if (!g.cameraGesture) return;
-        const [t0, t1] = touches;
-        const m = touchMidpoint(t0, t1);
-        const ratio = g.cameraGesture.dist > 0 ? touchDistance(t0, t1) / g.cameraGesture.dist : 1;
-        const effectiveScale = Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], g.cameraGesture.startEffectiveScale * ratio));
-        cameraScale = effectiveScale / scale;
-        if (cameraScale < LIVE_PINCH_REBASE_MIN || cameraScale > LIVE_PINCH_REBASE_MAX) rebaseLivePinchScale(g.cameraGesture, effectiveScale);
-        cameraRotation = g.cameraGesture.startRotation + normalizeAngleDelta(touchAngle(t0, t1) - (g.cameraGesture.startAngle || touchAngle(t0, t1)));
-        // Snap while the fingers are still down, within 3 degrees of any
-        // multiple of 90, so square lands cleanly without the rotation
-        // being quantised on release (which is what the old gesture-end
-        // Math.round(.../90)*90 did -- it threw away every angle in
-        // between). Computed rather than matched against a fixed list, so
-        // it keeps working now that rotation accumulates across gestures
-        // and can exceed the old list's -270..360 range.
-        const nearestRightAngle = Math.round(cameraRotation / 90) * 90;
-        if (Math.abs(cameraRotation - nearestRightAngle) < ROTATION_SNAP_DEGREES) cameraRotation = nearestRightAngle;
-        // Re-anchor: find where the gesture's fixed local point (captured in
-        // startTwoFingerGesture, relative to the container's untransformed
-        // center) lands at the *new* scale/rotation, then set cameraPanX/Y so
-        // it sits exactly under the current finger midpoint. The centre is
-        // re-read from the rect every move, so a mid-gesture rebase (which
-        // resizes and re-centres the container) is absorbed into the pan.
-        const r = container.getBoundingClientRect();
-        // r already reflects the *previous* frame's transform (including the
-        // old cameraPanX/Y), so back that out to get the untransformed center.
-        const centerX = r.left + r.width / 2 - cameraPanX;
-        const centerY = r.top + r.height / 2 - cameraPanY;
-        const rad = cameraRotation * Math.PI / 180;
-        const offX = g.cameraGesture.localOffX * cameraScale;
-        const offY = g.cameraGesture.localOffY * cameraScale;
-        const rotOffX = offX * Math.cos(rad) - offY * Math.sin(rad);
-        const rotOffY = offX * Math.sin(rad) + offY * Math.cos(rad);
-        cameraPanX = m.x - centerX - rotOffX;
-        cameraPanY = m.y - centerY - rotOffY;
-        // Remembered for the post-release re-anchor (see
-        // reanchorCameraPanAfterZoomSnap): the grid point under this
-        // midpoint must stay under it once `scale` snaps.
-        g.cameraGesture.lastMidX = m.x;
-        g.cameraGesture.lastMidY = m.y;
-        // Presentation-only apart from rebaseLivePinchScale: never change ImageData or touch history here.
-        applyCameraTransform();
+        const c = g.cameraGesture;
+        if (!c) return;
+        const [t0, t1] = touches, m = touchMidpoint(t0, t1);
+        const zoom = clampZoom(c.zoom * (c.dist > 0 ? touchDistance(t0, t1) / c.dist : 1));
+        let rot = c.rot + normalizeAngleDelta(touchAngle(t0, t1) - c.angle);
+        // Snap square while the fingers are still down, so letting go changes nothing.
+        const square = Math.round(rot / 90) * 90;
+        if (Math.abs(rot - square) < ROTATION_SNAP_DEGREES) rot = square;
+        setCamera(camAnchored({ ...viewCam, zoom, rot }, c.gx, c.gy, m.x, m.y), true);
+    };
+    const startManualPan = (cx, cy, viaSpace) => {
+        const [gx, gy] = screenToCanvas(cx, cy);
+        g.manualPan = { startX: cx, startY: cy, moved: false, gx, gy, viaSpace };
     };
 
     const onStart = (e) => {
@@ -13379,7 +13277,7 @@ function setupDrawingEvents() {
         // Space held: pan from anywhere in the viewport, ahead of every tool
         // and of transform drags (like Photoshop / Clip Studio).
         if (spacePanHeld) {
-            g.manualPan = { x: cx, y: cy, startX: cx, startY: cy, moved: false, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, viaSpace: true };
+            startManualPan(cx, cy, true);
             if (touches) e.preventDefault();
             return;
         }
@@ -13409,7 +13307,7 @@ function setupDrawingEvents() {
         // pan+zoom+rotate camera gesture above. Keeping this as a viewport
         // operation means it works even when there is no editable active layer.
         if (currentTool === 'pan') {
-            g.manualPan = { x: cx, y: cy, startX: cx, startY: cy, moved: false, scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop };
+            startManualPan(cx, cy, false);
             if (touches) e.preventDefault();
             return;
         }
@@ -13457,13 +13355,10 @@ function setupDrawingEvents() {
             // Portrait tile-isolation pick mode: still track whether the
             // touch moved (above) so a real drag doesn't get misread as a
             // tap-to-pick down in the pointerup handler, but never actually
-            // scroll the viewport out from under the picker -- the person
+            // move the view out from under the picker -- the person
             // is choosing a tile, not panning. See finishPortraitIsolationPick.
             if (portraitIsolationPickMode) return;
-            // Clamped so a one-finger pan can't scroll the canvas completely
-            // out of view -- see clampPanScrollWithinEdgeMargin/MIN_CANVAS_PEEK.
-            viewport.scrollLeft = clampPanScrollWithinEdgeMargin(g.manualPan.scrollLeft - (cx - g.manualPan.x), viewport.scrollWidth - viewport.clientWidth);
-            viewport.scrollTop = clampPanScrollWithinEdgeMargin(g.manualPan.scrollTop - (cy - g.manualPan.y), viewport.scrollHeight - viewport.clientHeight);
+            setCamera(camAnchored(viewCam, g.manualPan.gx, g.manualPan.gy, cx, cy), true);
             return;
         }
 
@@ -13532,30 +13427,9 @@ function setupDrawingEvents() {
             return;
         }
         const finishedManualPan = g.manualPan;
-        // Pinch is fluid while fingers move. Only on release do we snap the effective zoom to the nearest preset.
-        if (g.cameraGesture) {
-            const effectiveScale = scale * cameraScale;
-            let bestIdx = 0, bestDiff = Infinity;
-            ZOOM_STEPS.forEach((z, i) => {
-                const d = Math.abs(z - effectiveScale);
-                if (d < bestDiff) { bestDiff = d; bestIdx = i; }
-            });
-            zoomIndex = bestIdx;
-            scale = ZOOM_STEPS[zoomIndex];
-            // Preserve the visual pan through the snap. No per-frame layout was performed.
-            cameraScale = 1;
-            // Rotation is NOT committed anywhere and NOT zeroed: cameraRotation
-            // is its permanent home, it is already snapped live by
-            // ROTATION_SNAP_DEGREES during the gesture, and applyCameraTransform()
-            // keeps rendering it. Normalising into 0..360 only keeps the value
-            // from growing without bound across repeated twists; it is visually
-            // identical, since rotation is modulo 360.
-            cameraRotation = ((cameraRotation % 360) + 360) % 360;
-            layoutAll();
-            reanchorCameraPanAfterZoomSnap(g.cameraGesture);
-            applyCameraTransform();
-            updatePortraitTileOverlay();
-        }
+        // The view stays exactly where it was let go: only lay everything out again at that zoom.
+        if (g.cameraGesture) layoutAll();
+        else if (finishedManualPan && finishedManualPan.moved) updateRotationFab();
         g.xform = null;
         g.cameraGesture = null;
         g.manualPan = null;
@@ -14036,8 +13910,7 @@ function importAsNewProjectFromImage(img, file) {
     resetBackgroundForNewProject();
     currentThumbHidden = false;
     pendingImportKind = 'pixel';
-    zoomIndex = computeFitToScreenZoomIndex(gridW, gridH);
-    scale = ZOOM_STEPS[zoomIndex];
+    fitCamera(0);
     layoutAll();
     // Portrait imports need the tile isolation overlay/opacity and the
     // per-tile controls panel refreshed immediately -- otherwise the
@@ -14200,7 +14073,7 @@ function currentProjectSaveData(name) {
         gridLines: !!showGridLines,
         backgroundColor: backgroundColor || null,
         thumbHidden: !!currentThumbHidden,
-        view: { zoomIndex, cameraScale, panX: cameraPanX, panY: cameraPanY, rot: cameraRotation }
+        view: { ...viewCam }
     };
 }
 function downloadProjectData(data, fileBase) {
@@ -14311,9 +14184,7 @@ function openProjectFromSaveData(data, opts, onDone) {
             if (selectedProfile === 'standard') selectedProfile = 'pixelArt';
             // Start from fit-to-screen with a clean camera (stale pan/pinch from the previous project used to leave the screen black);
             // the project's saved view (data.view) is restored after layout below if it still shows the canvas.
-            zoomIndex = computeFitToScreenZoomIndex(gridW, gridH);
-            scale = ZOOM_STEPS[zoomIndex];
-            cameraScale = 1; cameraPanX = 0; cameraPanY = 0; cameraRotation = 0;
+            fitCamera(0);
             portraitTilePalettes = new Map(Object.entries(data.portraitTilePalettes || {}));
             portraitActiveTileKey = data.portraitActiveTileKey || '0,0';
             portraitTileIsolation = selectedProfile === 'portrait' && !!data.portraitTileIsolation;
@@ -15869,7 +15740,7 @@ function xfOpen() {
     XF.backdrop = null; XF.comp = null; XF.compKey = null;
     XF.cssW = 0; boxReset(XF);
     // Remember the main canvas's on-screen zoom and centre before the screen covers it, so Transform opens at the same view (MediBang-style).
-    try { const cr = container.getBoundingClientRect(); XF.mainView = { sc: scale * cameraScale, cx: cr.left + cr.width / 2, cy: cr.top + cr.height / 2 }; } catch (_) { XF.mainView = null; }
+    { const cg = camGeom(); XF.mainView = { sc: cg.k, cx: cg.cx, cy: cg.cy }; }
     closePanel(); closeDrawer();
     XF.open = true;
     document.body.classList.add('xf-open');
@@ -17087,8 +16958,8 @@ function canvasScreenGeom() {
     if (!container) return null;
     const r = container.getBoundingClientRect();
     if (!r.width || !r.height) return null;
-    const k = scale * (typeof cameraScale === 'number' ? cameraScale : 1);
-    return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: gridW * k, h: gridH * k, rot: typeof cameraRotation === 'number' ? cameraRotation : 0 };
+    const c = camGeom();
+    return { cx: c.cx, cy: c.cy, w: gridW * c.k, h: gridH * c.k, rot: viewCam.rot };
 }
 function galleryCardThumbGeom(card, w, h) {
     const tw = card && card.querySelector('.thumb-wrap');
@@ -17256,10 +17127,12 @@ applyAllCheckerProfiles();
 setupDebugDrawerSplitHandle();
 setupResizeScreen();
 renderLogToggleButtons();
-document.getElementById('viewport').addEventListener('scroll', () => { updateRotationFab(); updateUndoRedoFabs(); stageKick(); });
-window.addEventListener('resize', () => { updateRotationFab(); updateUndoRedoFabs(); if (viewport) updateCanvasWrapPadding(); stageKick(); });
+// Panning is the camera's job. If the browser scrolls the viewport anyway (focus, find in page), undo it.
+document.getElementById('viewport').addEventListener('scroll', e => { e.currentTarget.scrollLeft = 0; e.currentTarget.scrollTop = 0; });
+// The middle of the view stays in the middle.
+window.addEventListener('resize', () => { if (viewport && gridW) setCamera({}, true); updateRotationFab(); updateUndoRedoFabs(); stageKick(); });
 if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => { updateRotationFab(); updateUndoRedoFabs(); if (viewport) updateCanvasWrapPadding(); });
+    window.visualViewport.addEventListener('resize', () => { if (viewport && gridW) setCamera({}, true); updateRotationFab(); updateUndoRedoFabs(); });
 }
 
 
@@ -18785,8 +18658,7 @@ function pnFitInsets() {
     return { x: phone ? 0 : 98, y: phone ? Math.min(141, window.innerHeight * 0.2) : 96 };
 }
 function pnFitWindow() {
-    zoomIndex = computeFitToScreenZoomIndex(gridW, gridH); scale = ZOOM_STEPS[zoomIndex];
-    resetCameraPanZoom(); layoutAll();
+    fitCamera(viewCam.rot); layoutAll();
 }
 function pnSwapColours() {
     const p = pnPrimaryColour() || lastNonTransparentColor, s = pnSecondaryColour;
@@ -18848,7 +18720,7 @@ function pnMenus() {
             { t: 'Zoom in', f: zoomIn }, { t: 'Zoom out', f: zoomOut },
             { t: 'Zoom to window', k: 'Ctrl+B', f: pnFitWindow },
             { t: 'Pixel grid', on: showGridLines, f: toggleGridLines },
-            { t: 'Reset rotation', f: resetCanvasRotation, off: !cameraRotation },
+            { t: 'Reset rotation', f: resetCanvasRotation, off: !viewCam.rot },
             { t: 'More view options…', f: () => openPanel('view') } ] },
         { name: 'Image', items: [
             { t: 'Canvas size…', k: 'Ctrl+Shift+R', f: openResizeFromEditor } ] },
@@ -19073,9 +18945,7 @@ function pnRightUp() {
 }
 function pnCursorMove(e) {
     if (!pnPrefs.on || !container || !gridW || pnIsPhone()) return;
-    const r = container.getBoundingClientRect(), a = -cameraRotation * Math.PI / 180, k = scale * cameraScale;
-    const dx = e.clientX - r.left - r.width / 2, dy = e.clientY - r.top - r.height / 2;
-    const x = Math.floor((dx * Math.cos(a) - dy * Math.sin(a)) / k + gridW / 2), y = Math.floor((dx * Math.sin(a) + dy * Math.cos(a)) / k + gridH / 2);
+    const [x, y] = screenToCanvas(e.clientX, e.clientY).map(Math.floor);
     pnEl('pnCursor').textContent = x >= 0 && y >= 0 && x < gridW && y < gridH ? x + ', ' + y : '';
 }
 const PN_CLIP_MAX = 16000000, MAX_PASTE_SIDE = 4096;

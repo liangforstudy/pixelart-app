@@ -29,6 +29,7 @@ APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
 APP = os.path.join(ROOT, APP_FILE)
 TILED = 'class ImageLayer' not in open(APP, encoding='utf-8').read()
 STAGED = 'function makeStage' in open(APP, encoding='utf-8').read()
+CAMERA = 'function setCamera' in open(APP, encoding='utf-8').read()
 results = []
 
 def fmt(sec):
@@ -64,7 +65,9 @@ GROUPS = {
                   ['test_space_pan', 'test_wheel_zoom_anchor', 'test_mouse_cursor_visibility']),
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
                   ['test_reference_layer']),
-    'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, rebaseLivePinchScale (live zoom rebase so the transformed container never stays huge), reanchorCameraPanAfterZoomSnap.',
+    'camera': ('The camera (V2_11_0, pixel_beta.html only): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
+               ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_saved_view', 'test_camera_overlays']),
+    'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
@@ -153,7 +156,16 @@ def static_checks():
     if m: print('      build ' + m.group(1))
 
 # ---------------------------------------------------------------- browser helpers
-CLASSIC_INIT = """try { ['', 'pixelBeta:'].forEach(p => { const k = p + 'pixelart.paintnetToolbar'; if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify({ on: false })); }); } catch (_) {}"""
+# Move and read the view the same way on both builds: setCamera (V2_11_0) or the main app's older camera variables.
+VIEW_INIT = """
+window.tCam = () => typeof viewCam !== 'undefined';
+window.tZoom = z => { if (tCam()) return setCamera({ zoom: z, x: gridW / 2, y: gridH / 2 }); zoomIndex = ZOOM_STEPS.indexOf(z); scale = z; resetCameraPanZoom(); layoutAll(); };
+window.tRot = d => { if (tCam()) return setCamera({ rot: d }); cameraRotation = d; layoutAll(); };
+window.tPan = (dx, dy) => { if (tCam()) { const { cx, cy } = camGeom(); return setCamera(camAnchored(viewCam, gridW / 2, gridH / 2, cx + dx, cy + dy), true); } viewport.scrollLeft -= dx; viewport.scrollTop -= dy; };
+window.tView = () => { const r = container.getBoundingClientRect(); return { k: tCam() ? viewCam.zoom : scale * cameraScale, rot: tCam() ? viewCam.rot : cameraRotation, cx: r.left + r.width / 2, cy: r.top + r.height / 2 }; };
+"""
+
+CLASSIC_INIT = """try { ['', 'pixelBeta:'].forEach(p => { const k = p + 'pixelart.paintnetToolbar'; if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify({ on: false })); }); } catch (_) {}""" + VIEW_INIT
 
 async def new_canvas(pg):
     await pg.goto(BASE_URL + APP_FILE)
@@ -574,9 +586,9 @@ async def test_zoom_indicator(pg):
     check('zoom-indicator: shows current zoom', await txt() == await pg.evaluate("() => formatZoom(scale)"))
     await pg.evaluate("() => zoomIn()")
     check('zoom-indicator: updates on zoom in', await txt() == await pg.evaluate("() => formatZoom(scale)"))
-    await pg.evaluate("() => { cameraScale = 1.5; applyCameraTransform(); }")
-    check('zoom-indicator: live during pinch', await txt() == await pg.evaluate("() => formatZoom(scale * 1.5)"))
-    await pg.evaluate("() => { cameraScale = 1; applyCameraTransform(); }")
+    await pg.evaluate("() => { window.__z0 = tView().k; if (tCam()) setCamera({ zoom: __z0 * 1.4 }, true); else { cameraScale = 1.4; applyCameraTransform(); } }")
+    check('zoom-indicator: live during pinch', await txt() == await pg.evaluate("() => formatZoom(window.__z0 * 1.4)"))
+    await pg.evaluate("() => tZoom(10)")
     check('zoom-indicator: below 1x shows percent', await pg.evaluate("() => formatZoom(0.25) === '25%'"))
 
 async def touch_session(pg):
@@ -603,27 +615,203 @@ async def test_pinch_after_stroke_is_undoable(pg):
     await pg.evaluate("() => undo()")
     check('pinch: undo removes the stroke', await px(pg, 2, 10) is None)
 
+CENTRE = "() => screenToCanvas(innerWidth / 2, innerHeight / 2)"
+AT = "([x, y]) => screenToCanvas(x, y)"
+def near(a, b, tol): return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+async def test_camera_kept(pg):
+    if not CAMERA: return
+    await pg.evaluate("() => { selectedProfile = 'sprite'; lastEnteredProfile = 'sprite'; addFrame(); handleToolBtn('pan'); }")
+    x, y = await grid_point(pg, 16, 16)
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 150, y - 90, steps=8); await pg.mouse.up()
+    V = "() => { const v = tView(); return [v.cx, v.cy, v.k]; }"
+    was = await pg.evaluate(V)
+    for what, js in (('switching frames', "() => switchFrame(0)"), ('adding a frame', "() => addFrame()"), ('a full layout', "() => layoutAll()")):
+        await pg.evaluate(js); await pg.wait_for_timeout(120)
+        check('camera: ' + what + ' keeps the view', near(await pg.evaluate(V), was, 0.6), (await pg.evaluate(V), was))
+    c = await pg.evaluate(CENTRE)
+    size = pg.viewport_size
+    await pg.set_viewport_size({'width': size['width'], 'height': size['height'] - 60}); await pg.wait_for_timeout(200)
+    check('camera: a shorter window keeps the same point in the middle', near(await pg.evaluate(CENTRE), c, 0.1), (await pg.evaluate(CENTRE), c))
+    await pg.set_viewport_size(size); await pg.wait_for_timeout(200)
+    check('camera: and back again', near(await pg.evaluate(V), was, 0.6), (await pg.evaluate(V), was))
+    await pg.evaluate("() => applyCanvasResize(40, 48)")
+    check('camera: resizing the canvas keeps its middle in place', near((await pg.evaluate(V))[:2], was[:2], 1.1), (await pg.evaluate(V), was))
+    await pg.evaluate("() => undo()")
+    check('camera: undoing the resize too', near(await pg.evaluate(V), was, 0.6), (await pg.evaluate(V), was))
+
+async def test_camera_pan(pg):
+    if not CAMERA: return
+    for rot in (0, 37, 90, 200):
+        for how in ('pan tool', 'space'):
+            await pg.evaluate("(r) => { tZoom(12); tRot(r); handleToolBtn('" + ('pan' if how == 'pan tool' else 'pencil') + "'); }", rot)
+            x, y = await grid_screen(pg, 14, 17)
+            g0 = await pg.evaluate(AT, [x, y])
+            if how == 'space': await pg.keyboard.down('Space')
+            await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 111, y - 73, steps=6); await pg.mouse.up()
+            if how == 'space': await pg.keyboard.up('Space')
+            g1 = await pg.evaluate(AT, [x + 111, y - 73])
+            check(f'camera: {how} at {rot} degrees keeps the grabbed point under the mouse', near(g0, g1, 0.1), (g0, g1))
+
+async def test_camera_pinch(pg):
+    if not CAMERA: return
+    import math
+    t = await touch_session(pg)
+    for rot, turn in ((0, 0), (0, 40), (37, -25)):
+        await pg.evaluate("(r) => { tZoom(8); tRot(r); handleToolBtn('pencil'); }", rot)
+        mx, my, d = 430, 360, 90
+        def pts(cx, cy, dist, a): r = math.radians(a); return [(cx - dist * math.cos(r), cy - dist * math.sin(r)), (cx + dist * math.cos(r), cy + dist * math.sin(r))]
+        g0 = await pg.evaluate(AT, [mx, my])
+        await t('touchStart', pts(mx, my, d, 0))
+        for k in range(1, 9):
+            await t('touchMove', pts(mx + 6 * k, my + 4 * k, d * (1 + 0.115 * k), turn * k / 8)); await pg.wait_for_timeout(16)
+        live = await pg.evaluate("() => ({ ...viewCam })")
+        g1 = await pg.evaluate(AT, [mx + 48, my + 32])
+        await t('touchEnd', []); await pg.wait_for_timeout(250)
+        done = await pg.evaluate("() => ({ ...viewCam, laid: scale })")
+        name = f'camera: pinch from {rot} degrees turning {turn}'
+        check(name + ' keeps the point between the fingers', near(g0, g1, 0.15), (g0, g1))
+        check(name + ' zooms and turns by the fingers', abs(live['zoom'] - 8 * 1.92) < 0.1 and abs((live['rot'] - rot - turn + 180) % 360 - 180) < 0.6, live)
+        check(name + ' stays put on release', all(live[k] == done[k] for k in live) and done['laid'] == live['zoom'], (live, done))
+        gx, gy = [int(v) for v in g1]
+        await pg.evaluate("() => { selectedColor = '#00AA55'; }")
+        x, y = await grid_screen(pg, gx, gy)
+        await pg.mouse.click(x, y); await pg.wait_for_timeout(120)
+        check(name + ': drawing lands on the pixel under the mouse', await px(pg, gx, gy) == '#00AA55')
+        c = await screen_px(pg, [[x, y]])
+        check(name + ': and shows there', near_rgb(c[0], [0, 170, 85], 8), c[0])
+        await pg.evaluate("() => undo()")
+    await pg.evaluate("() => { tZoom(8); tRot(0); }")
+    await t('touchStart', pts(500, 400, 100, 0))
+    for a in (1, 2, 2.5): await t('touchMove', pts(500, 400, 100, a)); await pg.wait_for_timeout(16)
+    check('camera: a twist under 3 degrees stays square', await pg.evaluate("() => viewCam.rot") == 0)
+    await t('touchEnd', [])
+
+async def test_camera_zoom_steps(pg):
+    if not CAMERA: return
+    for rot in (0, 37):
+        await pg.evaluate("(r) => { tZoom(8); tRot(r); setCamera({ zoom: 7.3 }); tPan(70, -40); layoutAll(); }", rot)
+        c = await pg.evaluate(CENTRE)
+        await pg.evaluate("() => zoomIn()"); up = await pg.evaluate("() => viewCam.zoom")
+        await pg.evaluate("() => setCamera({ zoom: 7.3 })"); await pg.evaluate("() => zoomOut()"); down = await pg.evaluate("() => viewCam.zoom")
+        check(f'camera: from 7.3x, + goes to 8x and - to 6x ({rot} degrees)', [up, down] == [8, 6], [up, down])
+        check(f'camera: +/- keep the middle of the view and the rotation ({rot} degrees)', near(await pg.evaluate(CENTRE), c, 0.15) and await pg.evaluate("() => viewCam.rot") == rot, (await pg.evaluate(CENTRE), c))
+        await pg.evaluate("() => setCamera({ zoom: 7.3 })")
+        x, y = 420, 330
+        g0 = await pg.evaluate(AT, [x, y]); await pg.mouse.move(x, y); await pg.mouse.wheel(0, -100); await pg.wait_for_timeout(80)
+        check(f'camera: the wheel goes to the next preset about the mouse ({rot} degrees)', near(await pg.evaluate(AT, [x, y]), g0, 0.15) and await pg.evaluate("() => viewCam.zoom") == 8)
+    await pg.evaluate("() => { for (let i = 0; i < 30; i++) zoomIn(); }"); hi = await pg.evaluate("() => viewCam.zoom")
+    await pg.evaluate("() => { for (let i = 0; i < 40; i++) zoomOut(); }"); lo = await pg.evaluate("() => viewCam.zoom")
+    check('camera: zoom stops at 64x and 0.1x', [hi, lo] == [64, 0.1], [hi, lo])
+
+async def test_camera_reset_rotation(pg):
+    if not CAMERA: return
+    await pg.evaluate("() => { tZoom(20); tRot(130); tPan(150, 60); }")
+    c = await pg.evaluate(CENTRE)
+    await pg.evaluate("() => resetCanvasRotation()")
+    check('camera: reset rotation turns about the middle of the view', near(await pg.evaluate(CENTRE), c, 0.06) and await pg.evaluate("() => viewCam.rot === 0 && document.getElementById('rotationLabel').textContent === '0\u00B0'"), (await pg.evaluate(CENTRE), c))
+
+async def test_camera_limits(pg):
+    if not CAMERA: return
+    bad = await pg.evaluate("""() => { const bad = [], W = innerWidth, H = innerHeight;
+      for (const zoom of [0.1, 3, 7.3, 40]) for (const rot of [0, 30, 45, 90, 135, 250]) for (const [x, y] of [[9e4, 0], [-9e4, 0], [0, 9e4], [9e4, 9e4], [-9e4, 9e4], [9e4, -9e4]]) {
+        setCamera({ zoom, rot, x, y });
+        let seen = false;
+        for (let i = 0; i <= 200 && !seen; i++) for (let j = 0; j <= 200; j++) { const p = canvasToScreen(gridW * i / 200, gridH * j / 200); if (p[0] >= 34 && p[1] >= 34 && p[0] <= W - 34 && p[1] <= H - 34) { seen = true; break; } }
+        if (!seen) bad.push([zoom, rot, x, y]);
+      } return bad; }""")
+    check('camera: the canvas can never leave the screen, at any zoom or angle', bad == [], bad[:5])
+    await pg.evaluate("() => { tZoom(10); tRot(0); setCamera({ x: NaN, zoom: Infinity }); }")
+    check('camera: bad numbers are ignored', await pg.evaluate("() => viewCam.zoom === 10 && viewCam.x === 16"), await pg.evaluate("() => ({ ...viewCam })"))
+
+async def test_camera_saved_view(pg):
+    if not CAMERA: return
+    OPEN = "(d) => new Promise(r => openProjectFromSaveData(d, {}, r))"
+    await pg.evaluate("() => { setCamera({ zoom: 7.3, rot: 37, x: 20, y: 11 }); }")
+    was = await pg.evaluate("() => ({ ...viewCam })")
+    data = await pg.evaluate("() => JSON.parse(JSON.stringify(currentProjectSaveData('v')))")
+    await pg.evaluate("() => { tRot(0); tZoom(3); }")
+    await pg.evaluate(OPEN, data); await pg.wait_for_timeout(300)
+    now = await pg.evaluate("() => ({ ...viewCam })")
+    check('camera: a project reopens at its exact view', all(abs(was[k] - now[k]) < 1e-6 for k in was), (was, now))
+    data['view'] = {'zoomIndex': 11, 'cameraScale': 1, 'panX': 60, 'panY': -30, 'rot': 37}
+    await pg.evaluate(OPEN, data); await pg.wait_for_timeout(300)
+    v = await pg.evaluate("() => { const v = tView(); return [v.cx - innerWidth / 2, v.cy - innerHeight / 2, v.k, v.rot]; }")
+    check('camera: a view saved before V2_11_0 opens in the same place', near(v, [60, -30, 6, 37], 0.6), v)
+    FIT = "() => viewCam.x === 16 && viewCam.y === 16 && viewCam.rot === 0 && viewCam.zoom === ZOOM_STEPS[computeFitToScreenZoomIndex(gridW, gridH)]"
+    for name, view in (('off screen', {'zoomIndex': 11, 'cameraScale': 1, 'panX': 9000, 'panY': 0, 'rot': 0}), ('broken', {'zoom': None, 'x': 'a', 'rot': 0}), ('missing', None)):
+        data['view'] = view
+        await pg.evaluate(OPEN, data); await pg.wait_for_timeout(250)
+        check('camera: a ' + name + ' saved view falls back to the whole canvas', await pg.evaluate(FIT), await pg.evaluate("() => ({ ...viewCam })"))
+
+async def test_camera_overlays(pg):
+    if not CAMERA: return
+    await pg.evaluate("() => { const l = activeLayer(); bulkPixelWrite(() => { for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) l.plot(x, y, (x + y) % 2 ? '#FFFFFF' : '#FF0000'); }); l.mirror = { axis: 'v', onPixel: false, vx: 9, hy: 16 }; selection = { x0: 5, y0: 6, x1: 11, y1: 9 }; layoutAll(); }")
+    for zoom in (7.313, 12, 13.77):
+        for live in (False, True):
+            r = await pg.evaluate("""([zoom, live]) => {
+              setCamera({ zoom, rot: 0, x: 15.2, y: 17.9 }); if (live) setCamera({ zoom: zoom * 1.2 }, true);
+              setGridLines(true); const b = document.getElementById('gridOverlay').getBoundingClientRect(), p = canvasToScreen(0, 0), q = canvasToScreen(gridW, gridH);
+              const c = document.getElementById('container').getBoundingClientRect(), g0 = canvasToScreen(0, 0), g1 = canvasToScreen(gridW, gridH);
+              const edge = 0.05, m = document.querySelector('.mirror-line.v'), mb = m ? m.getBoundingClientRect() : null;
+              return { box: Math.max(Math.abs(b.left - p[0]), Math.abs(b.top - p[1]), Math.abs(b.right - q[0]), Math.abs(b.bottom - q[1])),
+                cont: Math.max(Math.abs((c.left + c.right) / 2 - (g0[0] + g1[0]) / 2), Math.abs((c.top + c.bottom) / 2 - (g0[1] + g1[1]) / 2)), edge,
+                mirror: mb ? Math.abs((mb.left + mb.right) / 2 - canvasToScreen(9, 0)[0]) : 99 }; }""", [zoom, live])
+            check(f'camera: grid, mirror line and canvas line up at {zoom}x' + (' mid-pinch' if live else ''), r['box'] <= r['edge'] and r['cont'] < 0.05 and r['mirror'] < 1.5, r)
+    # the marching ants are drawn on a screen-sized canvas: find their left edge there
+    for rot in (0, 90):
+        r = await pg.evaluate("""(rot) => { setGridLines(false); selBoxLive = true; setCamera({ zoom: 13.77, rot }); selBoxKey = ''; selBoxDraw(0); const o = document.getElementById('selBoxOverlay'), f = o.width / innerWidth, y = 0;
+          const pts = [[5, 6], [12, 6], [12, 10], [5, 10]].map(p => canvasToScreen(...p)), l = Math.min(...pts.map(p => p[0])), r = Math.max(...pts.map(p => p[0])), t = Math.min(...pts.map(p => p[1])), b = Math.max(...pts.map(p => p[1]));
+          const d = o.getContext('2d').getImageData(0, Math.round((t + (b - t) * 0.25) * f), o.width, 1).data; let a = -1; for (let x = 0; x < o.width; x++) if (d[x * 4 + 3] > 100) { a = x / f; break; } return [a, l, r]; }""", rot)
+        check(f'camera: the selection outline sits on the selection at 13.77x, {rot} degrees', abs(r[0] - r[1]) <= 1.6, r)
+    await pg.evaluate("() => { setCamera({ rot: 0 }); selBoxLive = false; selection = null; activeLayer().mirror = null; setCamera({ zoom: 12, x: 15.03, y: 16.41, rot: 0 }); }"); await pg.wait_for_timeout(120)
+    import base64
+    runs = """async ([b64, y, x0, n]) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(i, 0, 0);
+      const f = i.width / innerWidth, d = g.getImageData(0, Math.round(y * f), i.width, 1).data, out = []; let last = null, len = 0;
+      for (let x = Math.round(x0 * f); x < Math.round((x0 + n) * f); x++) { const v = d[x * 4 + 1] > 128; if (v === last) len++; else { if (last !== null) out.push(len); last = v; len = 1; } } return out.slice(1); }"""
+    async def widths():
+        x, y = await grid_screen(pg, 4, 16)
+        return await pg.evaluate(runs, [base64.b64encode(await pg.screenshot()).decode(), y, x, 200])
+    w = await widths()
+    check('camera: every pixel is the same width at a whole-number zoom, wherever the view is', len(set(w)) == 1, w)
+    await pg.evaluate("() => setCamera({ zoom: 7.3 })"); await pg.wait_for_timeout(120)
+    w = await widths()
+    check('camera: in between, widths differ by one screen pixel at most', w and max(w) - min(w) <= 1, w)
+    await pg.evaluate("() => { bulkPixelWrite(() => { for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) activeLayer().plot(x, y, '#000000'); }); setGridLines(true); }"); await pg.wait_for_timeout(250)
+    shot = base64.b64encode(await pg.screenshot()).decode()
+    y = (await grid_screen(pg, 4, 16))[1]; x0 = await pg.evaluate("() => canvasToScreen(3, 0)[0]")
+    g = await pg.evaluate("""async ([b64, y, x0, k]) => { const i = new Image(); i.src = 'data:image/png;base64,' + b64; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+      const d = g.getImageData(0, Math.round(y), i.width, 1).data, lit = []; for (let x = Math.round(x0) - 1; x < x0 + k * 12 - 2; x++) if (d[x * 4] > 12) lit.push([x, d[x * 4]]); return lit; }""", [shot, y, x0, 7.3])
+    xs = [a for a, _ in g]
+    check('camera: grid lines at 7.3x are sharp, one per pixel edge', len(xs) == 12 and len(set(v for _, v in g)) == 1 and all(abs(x - (x0 + 7.3 * n)) <= 1.01 for n, x in enumerate(xs)), g)
+
 async def test_pinch_rebases_live(pg):
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(12); scale = 12; resetCameraPanZoom(); layoutAll(); }")
+    await pg.evaluate("() => { tZoom(12); }")
     t = await touch_session(pg)
     await t('touchStart', [(300, 200), (700, 600)])
     seen = []
     for k in range(1, 8):
         await t('touchMove', [(300 + k * 25, 200 + k * 25), (700 - k * 25, 600 - k * 25)]); await pg.wait_for_timeout(16)
-        seen.append(await pg.evaluate("() => [scale, cameraScale]"))
+        seen.append(await pg.evaluate("() => [scale, tView().k / scale]"))
     check('pinch: zooming out lowers the real scale mid-gesture', seen[-1][0] < 12, seen)
     check('pinch: camera scale stays near 1 while pinching', all(0.6 <= c <= 1.6 for _, c in seen), seen)
+    before = await pg.evaluate("() => tView()")
     await t('touchEnd', []); await pg.wait_for_timeout(200)
-    check('pinch: release snaps to a zoom step with camera scale 1', await pg.evaluate("() => ZOOM_STEPS.includes(scale) && cameraScale === 1"))
+    if CAMERA:
+        after = await pg.evaluate("() => tView()")
+        check('pinch: the zoom stays exactly where it was let go', after['k'] == before['k'] and await pg.evaluate("() => scale === viewCam.zoom && !ZOOM_STEPS.includes(scale)"), (before, after))
+        check('pinch: letting go does not move the canvas', abs(after['cx'] - before['cx']) < 0.6 and abs(after['cy'] - before['cy']) < 0.6, (before, after))
+    else:
+        check('pinch: release snaps to a zoom step with camera scale 1', await pg.evaluate("() => ZOOM_STEPS.includes(scale) && cameraScale === 1"))
 
 TILE_OPEN = "([w, h]) => new Promise(r => { const d = currentProjectSaveData('t'); d.gridW = w; d.gridH = h; d.frames.forEach(f => f.layers.forEach(l => l.dataURL = (() => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c.toDataURL(); })())); openProjectFromSaveData(d, {}, () => r()); })"
 TILE_HASH = "() => { const u = activeLayer().toU32(); let h = 2166136261; for (let i = 0; i < u.length; i++) h = Math.imul(h ^ u[i], 16777619); return h >>> 0; }"
 async def shown_matches_data(pg, pts):
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; resetCameraPanZoom(); layoutAll(); }")
+    await pg.evaluate("() => { tZoom(4); }")
     worst = 0
     for gx, gy in pts:
         x, y = await grid_screen(pg, gx, gy)
-        await pg.evaluate("([x, y]) => { viewport.scrollLeft += x - innerWidth / 2; viewport.scrollTop += y - innerHeight / 2; }", [x, y])
+        await pg.evaluate("([x, y]) => tPan(innerWidth / 2 - x, innerHeight / 2 - y)", [x, y])
         sp = [await grid_screen(pg, gx + dx, gy + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
         a = await screen_px(pg, sp)
         await pg.evaluate("() => { stageForceDom = true; stageKick(); }"); await pg.wait_for_timeout(80)
@@ -728,7 +916,7 @@ async def screen_px(pg, pts):
 
 async def grid_screen(pg, gx, gy):
     return await pg.evaluate("""([gx, gy]) => {
-        const r = container.getBoundingClientRect(), k = scale * cameraScale, a = cameraRotation * Math.PI / 180;
+        const r = container.getBoundingClientRect(), k = tView().k, a = tView().rot * Math.PI / 180;
         const dx = (gx + 0.5 - gridW / 2) * k, dy = (gy + 0.5 - gridH / 2) * k;
         return [r.left + r.width / 2 + dx * Math.cos(a) - dy * Math.sin(a), r.top + r.height / 2 + dx * Math.sin(a) + dy * Math.cos(a)];
     }""", [gx, gy])
@@ -756,12 +944,12 @@ async def test_stage_draws_layers(pg):
 
 async def test_stage_follows_camera(pg):
     await pg.evaluate("() => { selectedColor = '#ff0000'; plot(24, 6); }")
-    await pg.evaluate("() => { cameraRotation = 37; cameraScale = 1.4; cameraPanX = 60; cameraPanY = -30; applyCameraTransform(); }")
+    await pg.evaluate("() => { if (tCam()) { setCamera({ rot: 37 }); setCamera({ zoom: viewCam.zoom * 1.4 }, true); tPan(60, -30); } else { cameraRotation = 37; cameraScale = 1.4; cameraPanX = 60; cameraPanY = -30; applyCameraTransform(); } }")
     c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
     check('stage: pixel follows pan, pinch scale and rotation', near_rgb(c[0], [255, 0, 0], 10), c[0])
-    await pg.evaluate("() => { viewport.scrollLeft += 30; viewport.scrollTop += 20; }")
+    await pg.evaluate("() => tPan(-30, -20)")
     c = await screen_px(pg, [await grid_screen(pg, 24, 6)])
-    check('stage: pixel follows viewport scrolling', near_rgb(c[0], [255, 0, 0], 10), c[0])
+    check('stage: pixel follows a second pan', near_rgb(c[0], [255, 0, 0], 10), c[0])
 
 STAGE_SCENE = """() => {
   const l1 = activeLayer();
@@ -868,7 +1056,7 @@ async def test_stage_undo_and_zoom_out(pg):
     check('stage: undo clears it on screen', near_rgb(c[0], ca) or near_rgb(c[0], cb), c[0])
     await pg.evaluate("""() => { const l = activeLayer(); l.resizeAnchored(2000, 2000, 0, 0); gridW = 2000; gridH = 2000;
         bulkPixelWrite(() => { for (let y = 0; y < 2000; y++) for (let x = 0; x < 2000; x++) l.setU32(x, y, 0xff0000ff); }); l.redrawFromData();
-        zoomIndex = ZOOM_STEPS.indexOf(0.25); scale = 0.25; layoutAll(); }""")
+        tZoom(0.25); }""")
     await pg.wait_for_timeout(300)
     info = await pg.evaluate("() => ({ on: stage.on, level: stage.level, blanks: stage.blanks })")
     check('stage: zoomed out on a big canvas uses a smaller copy (mip level)', info['on'] and info['level'] >= 1, info)
@@ -937,7 +1125,7 @@ async def test_big_canvas_4096(pg):
     r = await pg.evaluate("() => { const c = flattenLayersToCanvas(frames[activeFrameIndex].layerTree, null); const d = c.getContext('2d').getImageData(4095, 10, 1, 1).data; return [c.width, c.height, d[0], d[3]]; }")
     check('big: export is full size', r == [4096, 4096, 255, 255], r)
     check('big: gallery thumbnail renders', await pg.evaluate("() => generateThumbnailDataURL(frames, gridW, gridH, null).length > 1000"))
-    await pg.evaluate("() => { zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(ZOOM_STEPS[0]); }")
     await pg.wait_for_timeout(300)
     info = await pg.evaluate("() => ({ on: stage.on, level: stage.level })")
     c = await screen_px(pg, [await grid_screen(pg, 3900, 100)])
@@ -1698,7 +1886,7 @@ async def test_selection_tiles(pg):
         pixelSelectionMode = 'subtract'; performLassoSelection([{x: 4, y: 4}, {x: 8, y: 4}, {x: 8, y: 12}, {x: 4, y: 12}]); a.push(wandSelectionCount, wandSelection.get(5, 5), wandSelection.get(9, 5));
         undo(); a.push(wandSelectionCount); undo(); a.push(wandSelectionCount); redo(); redo(); a.push(wandSelectionCount); pixelSelectionMode = 'replace'; return a; }""")
     check('selection: wand / add / lasso subtract on tile masks, undo and redo', r == [True, 64, '{"x0":4,"y0":4,"x1":11,"y1":11}', 65, 33, 0, 1, 65, 64, 33], r)
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; resetCameraPanZoom(); layoutAll(); }")
+    await pg.evaluate("() => { tZoom(8); }")
     await pg.wait_for_timeout(300)
     info = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.parentElement.id, o.width === Math.round(innerWidth * (devicePixelRatio || 1))]; }")
     check('selection: overlay is one screen-sized canvas over the viewport', info == ['block', 'viewport', True], info)
@@ -1721,7 +1909,7 @@ async def test_selection_big_canvas(pg):
         const a = [wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection)]; performWandSelection(3050, 3050); a.push(wandSelectionCount, wandSelection.tiles.size, JSON.stringify(selection));
         return a.concat([Math.round(performance.now() - t0)]); }""")
     check('big selection: wand on a 4096 canvas, whole-canvas and small selections', r[0] == 4096 * 4096 - 100 and r[1] == 256 and r[3] == 100 and r[4] == 2 and r[5] == '{"x0":3000,"y0":3050,"x1":3099,"y1":3050}', r)
-    await pg.evaluate("() => { performWandSelection(10, 10); zoomIndex = 0; scale = ZOOM_STEPS[0]; layoutAll(); }")
+    await pg.evaluate("() => { performWandSelection(10, 10); tZoom(ZOOM_STEPS[0]); }")
     await pg.wait_for_timeout(400)
     r = await pg.evaluate("() => { const o = document.getElementById('selectionOverlay'); return [o.style.display, o.width <= Math.round(innerWidth * (devicePixelRatio || 1)), selOv.L, selOv.tint.size]; }")
     check('big selection: zoomed out the overlay draws small tile copies, no whole-picture canvas', r[0] == 'block' and r[1] and r[2] >= 2 and 0 < r[3] <= 256, r)
@@ -1833,7 +2021,7 @@ async def test_resize_screen_discard(pg):
     await pg.locator('#rsDiscardBtn').click(); await pg.wait_for_timeout(150)
     check('screen: discard closes it and changes nothing', not await pg.evaluate(SCREEN_OPEN) and await pg.evaluate("() => gridW === 32 && gridH === 32"))
 
-MAIN_VIEW = "() => { const r = container.getBoundingClientRect(), s = scale * cameraScale; return [s, r.left + r.width / 2 - gridW * s / 2, r.top + r.height / 2 - gridH * s / 2]; }"
+MAIN_VIEW = "() => { const r = container.getBoundingClientRect(), s = tView().k; return [s, r.left + r.width / 2 - gridW * s / 2, r.top + r.height / 2 - gridH * s / 2]; }"
 
 def same_view(a, b): return abs(a[0] / b[0] - 1) < 0.005 and abs(a[1] - b[1]) < 1.5 and abs(a[2] - b[2]) < 1.5
 
@@ -1928,11 +2116,11 @@ async def test_transform_keeps_view(pg):
         check('xf view: ' + how.split(' ')[-1] + ' leaves the canvas where it was on the Transform screen', same_view(got, want) and want[0] > before[0] * 1.3, (got, want))
         before = got
 
-STRAIGHT = "() => cameraRotation === 0 && document.getElementById('rotationLabel').textContent === '0\u00B0' && getComputedStyle(document.getElementById('rotationResetFab')).display === 'none'"
+STRAIGHT = "() => tView().rot === 0 && document.getElementById('rotationLabel').textContent === '0\u00B0' && getComputedStyle(document.getElementById('rotationResetFab')).display === 'none'"
 
 async def test_resize_screen_resets_rotation(pg):
     for btn in ('#rsDiscardBtn', '#rsConfirmBtn'):
-        await pg.evaluate("() => { cameraRotation = 37; layoutAll(); }")
+        await pg.evaluate("() => { tRot(37); }")
         await rs_open_from_file_panel(pg)
         if btn == '#rsConfirmBtn': await pg.evaluate("() => { RS.rect = {x: -4, y: -6, w: 40, h: 42}; rsAfterRectChange(); }")
         want = await pg.evaluate("() => { const v = rsViewOnScreen(); return [v.s, v.x + RS.rect.x * v.s, v.y + RS.rect.y * v.s]; }")
@@ -1945,7 +2133,7 @@ async def test_transform_resets_rotation(pg):
     await pg.evaluate(DRAW, [[[x, y] for x in range(4, 8) for y in range(4, 8)], '#AA0000'])
     for how in ('xfCancelBtn', 'xfDoneBtn'):
         for moved in (False, True):
-            await pg.evaluate("() => { cameraRotation = 37; layoutAll(); }")
+            await pg.evaluate("() => { tRot(37); }")
             await pg.evaluate("() => xfOpen()"); await pg.wait_for_timeout(700)
             if moved:
                 b = await pg.locator('#xfCanvas').bounding_box()
@@ -2255,12 +2443,16 @@ async def test_new_canvas_size_on_screen(pg):
     check('new canvas: info says "new canvas"', 'new canvas' in await pg.locator('#rsDetail').inner_text())
     await rs_drag(pg, (32, 32), (48.2, 24.2))
     check('new canvas: corner drag sets 48 x 24', await pg.evaluate(RECT) == [0, 0, 48, 24], await pg.evaluate(RECT))
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.length - 1; scale = ZOOM_STEPS[zoomIndex]; const b=document.getElementById('rsCanvas').getBoundingClientRect(), r=RS.rect; window.__rsS = RS.view.s; window.__rsC = [b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s]; }")
+    await pg.evaluate("() => { tZoom(64); const b=document.getElementById('rsCanvas').getBoundingClientRect(), r=RS.rect; window.__rsS = RS.view.s; window.__rsC = [b.left+RS.view.ox+(r.x+r.w/2)*RS.view.s, b.top+RS.view.oy+(r.y+r.h/2)*RS.view.s]; }")
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(60)
     check('new canvas: confirm makes a 48 x 24 canvas in one tap', await pg.evaluate("() => gridW === 48 && gridH === 24 && activeLayer().gridW === 48"))
     check('new canvas: no undo entry for choosing the size', await pg.evaluate("() => undoStack.length === 0"))
-    check('new canvas: zoom matches the resize screen, not the last project', await pg.evaluate("() => { let b=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/window.__rsS))<Math.abs(Math.log(ZOOM_STEPS[b]/window.__rsS))) b=i; }); return zoomIndex===b; }"))
-    check('new canvas: confirm animates the zoom step', await pg.evaluate("() => container.getAnimations().length === 1"))
+    if CAMERA:
+        k0 = await pg.evaluate("() => [viewCam.zoom, window.__rsS]")
+        check('new canvas: confirm starts at the resize screen\'s zoom', abs(k0[0] / k0[1] - 1) < 0.15, k0)
+        await pg.wait_for_timeout(900)
+    check('new canvas: zoom matches the resize screen, not the last project', await pg.evaluate("() => { let b=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/window.__rsS))<Math.abs(Math.log(ZOOM_STEPS[b]/window.__rsS))) b=i; }); return ZOOM_STEPS[b] === (tCam() ? viewCam.zoom : scale); }"))
+    if not CAMERA: check('new canvas: confirm animates the zoom step', await pg.evaluate("() => container.getAnimations().length === 1"))
     await pg.wait_for_timeout(400)
     c = await pg.evaluate("() => { const b=container.getBoundingClientRect(); return [b.left+b.width/2, b.top+b.height/2]; }")
     w = await pg.evaluate("() => window.__rsC")
@@ -2463,11 +2655,11 @@ async def test_select_box_adjust(pg):
     check('select: MOVE SEL hides the handles', await pg.evaluate(RINGS) == 0 and await pg.evaluate("() => movingSelection"))
 
 async def test_select_box_rotated_small(pg):
-    await pg.evaluate("() => { handleToolBtn('select'); cameraRotation = 30; layoutAll(); }")
+    await pg.evaluate("() => { handleToolBtn('select'); tRot(30); }")
     await sel_drag(pg, await sel_at(pg, 8.5, 8.5), await sel_at(pg, 21.5, 19.5))
     await sel_drag(pg, await sel_at(pg, 22, 20), await sel_at(pg, 25, 22))
     check('select: handles line up on a rotated canvas', await pg.evaluate(SEL) == [8, 8, 24, 21], await pg.evaluate(SEL))
-    await pg.evaluate("() => { cameraRotation = 0; layoutAll(); deselect(); }")
+    await pg.evaluate("() => { tRot(0); deselect(); }")
     await pg.mouse.click(*(await sel_at(pg, 15.5, 15.5))); await pg.wait_for_timeout(60)
     r = await pg.evaluate("() => { const p = selBoxHandlePoints(selBoxView()).map(h => h.at); return [p.length, p[1][0] - p[0][0]]; }")
     check('select: a one-pixel selection spreads its corner handles apart', await pg.evaluate(SEL) == [15, 15, 15, 15] and r[0] == 4 and r[1] >= 47, r)
@@ -2649,15 +2841,15 @@ async def test_mapart_grid_lines(pg):
     await mapart_canvas(pg, 2, 2)
     LINES = "() => [document.querySelectorAll('#gridOverlay .grid-chunk-line').length, document.querySelectorAll('#gridOverlay .grid-map-line').length, getComputedStyle(document.getElementById('gridOverlay')).display]"
     check('grid: button lives in the View panel, off by default', await pg.evaluate("() => !!document.querySelector('#panel-view #gridToggleBtn') && !document.querySelector('#toolsDrawer #gridToggleBtn') && showGridLines === false"))
-    await pg.evaluate("() => { toggleGridLines(); zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; layoutAll(); }")
+    await pg.evaluate("() => { toggleGridLines(); tZoom(4); }")
     # 256 x 256: chunk lines at 16..240 (15 per axis), map line at 128 (1 per axis)
     check('grid: mapart at 4x shows chunk (16px) and map (128px) lines', await pg.evaluate(LINES) == [30, 2, 'block'], await pg.evaluate(LINES))
     THICK = "() => { const c = document.querySelector('#gridOverlay .grid-chunk-line'), m = document.querySelector('#gridOverlay .grid-map-line'); return [c ? parseFloat(c.style.width) : null, m ? parseFloat(m.style.width) : null, m ? parseFloat(m.style.left) : null]; }"
     check('grid: map line is red at x = 128 * scale', await pg.evaluate("() => { const d = document.querySelector('#gridOverlay .grid-map-line'); return d.style.background.includes('229, 57, 53'); }"))
     check('grid: with pixel lines, chunk lines 2px and map lines 3px centred on 512', await pg.evaluate(THICK) == [2, 3, 511], await pg.evaluate(THICK))
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(3); scale = 3; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(3); }")
     check('grid: pixel lines hidden: chunk lines 1px (like the pixel lines), map lines 2px', await pg.evaluate(THICK) == [1, 2, 383] and (await pg.evaluate(LINES))[:2] == [30, 2], await pg.evaluate(THICK))
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(0.35); scale = 0.35; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(0.35); }")
     check('grid: at 0.35x chunk and pixel lines hide, map lines stay', await pg.evaluate(LINES) == [0, 2, 'block'] and await pg.evaluate("() => document.getElementById('gridOverlay').style.backgroundImage === 'none'"), await pg.evaluate(LINES))
     check('grid: chunk lines hidden: map lines 1px', (await pg.evaluate(THICK))[1] == 1, await pg.evaluate(THICK))
     data = await pg.evaluate("() => JSON.parse(JSON.stringify(currentProjectSaveData('g')))")
@@ -2668,7 +2860,7 @@ async def test_mapart_grid_lines(pg):
     check('grid: reopening the project turns it back on', await pg.evaluate("() => showGridLines === true && document.getElementById('gridToggleBtn').textContent.includes('ON')") and (await pg.evaluate(LINES))[1] == 2)
     await new_canvas(pg)
     check('grid: a new project starts with the grid off', await pg.evaluate("() => showGridLines === false") and (await pg.evaluate(LINES))[2] == 'none')
-    await pg.evaluate("() => { toggleGridLines(); zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; layoutAll(); }")
+    await pg.evaluate("() => { toggleGridLines(); tZoom(8); }")
     check('grid: outside mapart only pixel lines, no chunk/map lines', (await pg.evaluate(LINES))[:2] == [0, 0] and await pg.evaluate("() => document.getElementById('gridOverlay').style.backgroundImage !== 'none'"))
 
 SWATCH_CLICK = "(hex) => { const el = [...document.querySelectorAll('#palette .swatch-wrapper:not(#transparencyWrapper):not(#pickerContainer) .swatch')].find(e => rgbToHex(e.style.backgroundColor).toUpperCase() === hex); el.click(); return !!el; }"
@@ -2726,25 +2918,25 @@ async def test_background_mapart(pg):
 
 async def test_space_pan(pg):
     await new_canvas(pg)
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(40); scale = 40; layoutAll(); handleToolBtn('pencil'); selectedColor = '#FF0000'; }")
+    await pg.evaluate("() => { tZoom(40); handleToolBtn('pencil'); selectedColor = '#FF0000'; }")
     await pg.wait_for_timeout(200)
     x, y = await grid_point(pg, 10, 10)
-    before = await pg.evaluate("() => [viewport.scrollLeft, viewport.scrollTop]")
+    before = await pg.evaluate("() => [-tView().cx, -tView().cy]")
     await pg.keyboard.down('Space')
     check('space pan: holding Space shows the grab cursor', await pg.evaluate("() => spacePanHeld && viewport.classList.contains('space-pan')"))
     await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x - 120, y - 90, steps=6); await pg.mouse.up()
     await pg.keyboard.up('Space')
-    after = await pg.evaluate("() => [viewport.scrollLeft, viewport.scrollTop]")
+    after = await pg.evaluate("() => [-tView().cx, -tView().cy]")
     check('space pan: Space + drag pans the view', after[0] > before[0] + 50 and after[1] > before[1] + 40, [before, after])
     check('space pan: nothing drawn while panning', await pg.evaluate("() => activeLayer().pixelData.every(c => c.every(v => v == null))"))
     check('space pan: releasing Space ends it', await pg.evaluate("() => !spacePanHeld && !viewport.classList.contains('space-pan')"))
     await tap(pg, 10, 10)
     check('space pan: the pencil draws again after release', await px(pg, 10, 10) == '#FF0000')
     await pg.evaluate("() => handleToolBtn('pan')")
-    b2 = await pg.evaluate("() => viewport.scrollLeft")
+    b2 = await pg.evaluate("() => -tView().cx")
     x, y = await grid_point(pg, 12, 12)
     await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + 100, y, steps=5); await pg.mouse.up()
-    check('space pan: Pan tool mouse drag pans too (was broken)', await pg.evaluate("() => viewport.scrollLeft") < b2 - 50)
+    check('space pan: Pan tool mouse drag pans too (was broken)', await pg.evaluate("() => -tView().cx") < b2 - 50)
     ok = await pg.evaluate("""() => { const i = document.createElement('input'); document.body.appendChild(i); i.focus();
         i.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true })); const held = spacePanHeld; i.remove(); return held; }""")
     check('space pan: Space in a text field types instead of panning', ok is False)
@@ -2760,21 +2952,21 @@ async def test_reference_layer(pg):
     await pg.locator('#refInput').set_input_files({'name': 'ref.png', 'mimeType': 'image/png', 'buffer': png})
     await pg.wait_for_timeout(800)
     check('ref: reference layer added and fitted (64 x 48 into 32 x 32)', await pg.evaluate("() => activeLayer().type === 'reference' && activeLayer().gw === 32 && activeLayer().gh === 24"))
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(40); scale = 40; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(40); }")
     check('ref: canvas holds the image at its own size, not a zoom-sized buffer', await pg.evaluate("() => activeLayer().el.width === 64 && activeLayer().el.height === 48"))
     check('ref: auto shows sharp pixels when zoomed in', await pg.evaluate("() => activeLayer().el.style.imageRendering === 'pixelated'"))
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(0.25); scale = 0.25; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(0.25); }")
     check('ref: auto smooths when shrunk', await pg.evaluate("() => activeLayer().el.style.imageRendering === 'auto'"))
     await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }"); await pg.wait_for_timeout(200)
     await pg.locator('#refSamplingRow button[data-sampling="pixel"]').click()
     check('ref: PIXEL forces sharp pixels at any zoom', await pg.evaluate("() => activeLayer().sampling === 'pixel' && activeLayer().el.style.imageRendering === 'pixelated'"))
     await pg.locator('#refSamplingRow button[data-sampling="smooth"]').click()
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(40); scale = 40; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(40); }")
     check('ref: SMOOTH forces smoothing even zoomed in', await pg.evaluate("() => activeLayer().el.style.imageRendering === 'auto'"))
     await pg.evaluate("() => { activeLayer().sampling = 'auto'; renderLayersPanel(); }"); await pg.wait_for_timeout(200)
     await pg.locator('#refActualSizeBtn').click()
     check('ref: 1:1 ACTUAL SIZE = 64 x 48 cells on whole-cell positions', await pg.evaluate("() => { const l = activeLayer(); return l.gw === 64 && l.gh === 48 && l.gx === -16 && l.gy === -8 && l.rotation === 0; }"))
-    await pg.evaluate("() => { closePanel(); zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; layoutAll(); }")
+    await pg.evaluate("() => { closePanel(); tZoom(8); }")
     # with the reference at 1:1 from (-16,-8), canvas cell (0,0) is image px (16,8) = block (2,1) -> odd -> #123456; cell (8,0) = block (3,1) -> even -> #ABCDEF
     await pg.evaluate("() => handleToolBtn('eyedrop')"); await tap(pg, 0, 0)
     check('ref: eyedropper on the selected reference picks its exact colour', await pg.evaluate("() => selectedColor") == '#123456', await pg.evaluate("() => selectedColor"))
@@ -2851,7 +3043,7 @@ async def test_mapart_reference_match(pg):
     lz = await pg.evaluate("""() => { const c = document.createElement('canvas'); c.width = 8; c.height = 8; const x = c.getContext('2d'); x.fillStyle = '#336699'; x.fillRect(0, 0, 8, 8);
         const o = lanczosResizeImage(c, 4, 4).getContext('2d').getImageData(0, 0, 4, 4).data; return Array.from(o.slice(20, 24)); }""")
     check('refmatch: Lanczos keeps a flat colour flat', all(abs(a - b) <= 1 for a, b in zip(lz, [0x33, 0x66, 0x99, 255])), lz)
-    await pg.evaluate("() => { closePanel(); zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; layoutAll(); handleToolBtn('eyedrop'); }")
+    await pg.evaluate("() => { closePanel(); tZoom(4); handleToolBtn('eyedrop'); }")
     await tap(pg, 3, 3)
     picked = await pg.evaluate("() => selectedColor")
     check('refmatch: eyedropper on it picks the matched map colour', picked == await pg.evaluate("() => { const s = activeLayer().sampleAt(3, 3); return rgbToHexBytes(s[0], s[1], s[2]); }"), picked)
@@ -2875,7 +3067,7 @@ async def test_mapart_reference_match(pg):
 async def test_eyedrop_reopen_and_toast(pg):
     await new_canvas(pg)
     await pg.evaluate(DRAW, [[[3, 3]], '#123456'])
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; layoutAll(); setEyedropReopen('tools', false); setEyedropReopen('colours', false); }")
+    await pg.evaluate("() => { tZoom(8); setEyedropReopen('tools', false); setEyedropReopen('colours', false); }")
     TOAST = "() => document.getElementById('eyedropToast').classList.contains('showing')"
     await pg.evaluate("() => openDrawer('tools')"); await pg.wait_for_timeout(400)
     check('eyedrop reopen: checkbox sits under the Tools eyedropper, unticked', await pg.evaluate("() => { const b = document.querySelector('#toolsDrawer .tool-btn[data-tool=eyedrop]'), c = document.getElementById('eyedropReopenTools'); return !!c && b.parentElement.nextElementSibling === c.closest('label') && document.querySelectorAll('#eyedropReopenTools').length === 1 && !c.checked && c.closest('label').textContent.includes('Open this menu after selecting a colour'); }"))
@@ -2913,7 +3105,7 @@ async def test_eyedrop_faded_reference(pg):
     png = base64.b64decode(await pg.evaluate(REF_PNG))
     await pg.locator('#refInput').set_input_files({'name': 'ref.png', 'mimeType': 'image/png', 'buffer': png})
     await pg.wait_for_timeout(800)
-    await pg.evaluate("() => { const r = activeLayer(); r.setActualSize(); r.gx = 0; r.gy = 0; r.opacity = 0.3; r.applyVisualState(); const t = frames[activeFrameIndex].layerTree; t.unshift(...t.splice(t.findIndex(n => n.layer === r), 1)); syncActiveLayersFromTree(); setActiveLayer(layers.findIndex(l => l.type === 'pixel')); zoomIndex = ZOOM_STEPS.indexOf(8); scale = 8; layoutAll(); closePanel(); }")
+    await pg.evaluate("() => { const r = activeLayer(); r.setActualSize(); r.gx = 0; r.gy = 0; r.opacity = 0.3; r.applyVisualState(); const t = frames[activeFrameIndex].layerTree; t.unshift(...t.splice(t.findIndex(n => n.layer === r), 1)); syncActiveLayersFromTree(); setActiveLayer(layers.findIndex(l => l.type === 'pixel')); tZoom(8); closePanel(); }")
     for n in (1, 3):
         await pg.evaluate("(n) => { setEyedropSampleSize(n); handleToolBtn('eyedrop'); }", n)
         await tap(pg, 3, 3)
@@ -2926,7 +3118,7 @@ async def test_mapart_pencil_after_empty_pick(pg):
     await mapart_canvas(pg)
     await pg.evaluate("() => handleSwatchClick('#DC0000')")
     await pg.evaluate("() => toggleMapartStaircase()")
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(4); scale = 4; layoutAll(); closePanel(); handleToolBtn('eyedrop'); }")
+    await pg.evaluate("() => { tZoom(4); closePanel(); handleToolBtn('eyedrop'); }")
     await tap(pg, 10, 10)
     check('mapart empty pick: eyedropper on an empty pixel picks transparent', await pg.evaluate("() => selectedColor") is None)
     await pg.evaluate("() => handleToolBtn('pencil')")
@@ -2992,7 +3184,7 @@ async def test_mapart_colour_methods(pg):
 
 async def test_eyedrop_sample_size(pg):
     await new_canvas(pg)
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(10); scale = 10; layoutAll(); }")
+    await pg.evaluate("() => { tZoom(10); }")
     # 3x3 around (5,5): 4 red, 5 blue -> average; one transparent pixel elsewhere doesn't darken a 3x3 at (20,20)
     await pg.evaluate(DRAW, [[[4,4],[5,4],[6,4],[4,5]], '#FF0000'])
     await pg.evaluate(DRAW, [[[5,5],[6,5],[4,6],[5,6],[6,6]], '#0000FF'])
@@ -3117,7 +3309,7 @@ GRID_AT = "([x, y]) => { const r = container.getBoundingClientRect(); return [(x
 
 async def test_wheel_zoom_anchor(pg):
     await new_canvas(pg)
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(10); scale = 10; resetCameraPanZoom(); layoutAll(); handleToolBtn('pencil'); }")
+    await pg.evaluate("() => { tZoom(10); handleToolBtn('pencil'); }")
     await pg.wait_for_timeout(200)
     x, y = await grid_point(pg, 16, 16)
     await pg.keyboard.down('Space')
@@ -3134,7 +3326,7 @@ async def test_wheel_zoom_anchor(pg):
 
 async def test_mouse_cursor_visibility(pg):
     await new_canvas(pg)
-    await pg.evaluate("() => { zoomIndex = ZOOM_STEPS.indexOf(10); scale = 10; resetCameraPanZoom(); layoutAll(); handleToolBtn('pencil'); }")
+    await pg.evaluate("() => { tZoom(10); handleToolBtn('pencil'); }")
     x, y = await grid_point(pg, 10, 10)
     await pg.mouse.move(x, y); await pg.mouse.move(x + 3, y + 3)
     check('cursor: pencil on a pixel layer uses the pixel cursor (system pointer hidden)', await pg.evaluate("() => container.classList.contains('pixel-cursor-mode') && getComputedStyle(container).cursor === 'none'"))
