@@ -47,6 +47,8 @@ def check(name, ok, detail=''):
 GROUPS = {
     'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
                  ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
+    'toolbars': ('SketchBook and MediBang style toolbars (body.sk / body.mb, pixel_beta.html only): setToolbarStyle, tbLayout, tbOpen, tbDrag, tbBrushDrag, tbColourDrag, tbPutColour, tbSync, #skBar, #skPal, #skLib, #skMark, #mbTools, #mbPop (TB_POPS), #mbSide, #mbBar, tbDock, selection helpers tbBuildMask / tbInvertSelection / tbSelectOpaque / tbGrowSelection.',
+                 ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes']),
     'clipboard': ('Copy, cut and paste: pnClip, pnCopy, pnCut, pnPaste, pnPasteEvent, pnPasteFloating + xfSetupPaste (XF.paste in xfOpen), pnPasteNewLayer, pnClipFromBlob, pnPlacePaste.',
                   ['test_clip_copy_paste', 'test_clip_shapes_and_cut', 'test_clip_new_layer', 'test_clip_outside_pictures', 'test_clip_profiles_and_layers', 'test_clip_photo_canvas', 'test_clip_toolbar_widths']),
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
@@ -341,6 +343,160 @@ async def test_pn_phone(pg):
     await pg.locator('#pnToolChip').click()
     await pg.locator('#pnMenuBtn').click()
     check('pn phone: one menu button holds every menu', await pg.locator('.pn-menu-h').count() == 6)
+
+async def tb_on(pg, name, w=390, h=780):
+    await pg.set_viewport_size({'width': w, 'height': h})
+    await pg.evaluate("n => { setToolbarStyle(n); pnFitWindow(); }", name); await pg.wait_for_timeout(300)
+
+async def tb_drag(pg, sel, dx, dy):
+    r = await pg.locator(sel).bounding_box(); x, y = r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
+    await pg.mouse.move(x, y); await pg.mouse.down(); await pg.mouse.move(x + dx, y + dy, steps=6); await pg.mouse.up(); await pg.evaluate(PN_WAIT)
+
+async def test_tb_switching(pg):
+    seen = []
+    for b, sel in [('Sketchbook', '#skBar'), ('Medibang', '#mbBar'), ('Paintnet', '#pnTools'), ('Classic', '#floatingBar')]:
+        await pg.evaluate("() => openPanel('customisation')"); await pg.wait_for_timeout(350)
+        await pg.locator('#toolbarPref' + b).click(); await pg.wait_for_timeout(300)
+        vis = await pg.evaluate("() => ['#skBar', '#mbBar', '#pnTools', '#floatingBar'].filter(s => document.querySelector(s).getClientRects().length)")
+        seen.append(vis == [sel])
+    check('tb switch: each choice shows only its own toolbar', all(seen), seen)
+    await pg.evaluate("() => setToolbarStyle('sketchbook')")
+    saved = await pg.evaluate("() => JSON.parse(appStore.getItem('pixelart.paintnetToolbar'))")
+    check('tb switch: remembered', saved['on'] is True and saved['style'] == 'sketchbook', saved)
+    await pg.evaluate("() => setToolbarStyle('paintnet')")
+    check('tb switch: leaves no layout sizes behind', await pg.evaluate("() => document.body.style.getPropertyValue('--pn-top')") == '')
+
+async def test_tb_sketchbook(pg):
+    await tb_on(pg, 'sketchbook'); bad = []
+    for t in ['pencil', 'brush', 'softBrush', 'hardEraser', 'softEraser', 'line', 'bucket', 'eyedrop', 'pan']:
+        await pg.locator(f'#skPalList [data-tb="{t}"]').click(); await pg.evaluate(PN_WAIT)
+        if await pg.evaluate("() => [currentTool, document.querySelector('#skPalList .on').dataset.tb]") != [t, t]: bad.append(t)
+    check('sk: every brush in the strip picks its tool', not bad, bad)
+    for t, want in [('select', 'select'), ('wand', 'wand'), ('shapes', 'rect'), ('vgradient', 'vgradient')]:
+        await pg.locator('#skToolsBtn').click(); await pg.locator(f'#skTools [data-tb="{t}"]').click(); await pg.evaluate(PN_WAIT)
+        check(f'sk: tool card {t}', await pg.evaluate("() => [currentTool, document.getElementById('skTools').classList.contains('open')]") == [want, False])
+    check('sk: shape tools show the options bar', await pg.evaluate("() => { handleToolBtn('rect'); pnSyncNow(); return document.getElementById('pnOpts').getClientRects().length; }") == 1)
+    await pg.locator('#skLibBtn').click(); await pg.locator('#skLib [data-tb="softBrush"]').click(); await pg.locator('[id="skTab-props"]').click(); await pg.evaluate(PN_WAIT)
+    await pg.locator('.sk-prop input').first.fill('20'); await pg.evaluate(PN_WAIT)
+    check('sk library: settings sliders', await pg.evaluate("() => [currentTool, pixelToolState.brushSize, document.querySelectorAll('.sk-prop').length]") == ['softBrush', 20, 3])
+    await pg.locator('#skReset').click(); await pg.evaluate(PN_WAIT)
+    check('sk library: Reset', await pg.evaluate("() => [pixelToolState.brushSize, +document.querySelector('.sk-prop input').value]") == [8, 8])
+    await pg.mouse.click(380, 700); await pg.evaluate(PN_WAIT)
+    check('sk library: a tap outside closes it without drawing', await pg.evaluate("() => tbPop === null && undoStack.length === 0"))
+    await pg.locator('#skColour').click(); await pg.wait_for_timeout(400)
+    check('sk: colour panel is above the brush strip', await pg.evaluate("() => { const r = document.getElementById('panel-colors').getBoundingClientRect(); return document.getElementById('panel-colors').contains(document.elementFromPoint(r.left + 20, r.top + 80)); }"))
+    await pg.locator('#skColour').click(); await pg.locator('#skFullBtn').click(); await pg.wait_for_timeout(200)
+    check('sk: full screen hides the bars', not await pg.locator('#skBar').is_visible() and not await pg.locator('#skPal').is_visible())
+    await pg.locator('#skFullExit').click(); await pg.wait_for_timeout(200)
+    check('sk: and brings them back', await pg.locator('#skBar').is_visible())
+
+async def test_tb_sketchbook_drags(pg):
+    await tb_on(pg, 'sketchbook'); await pg.evaluate("() => { handleToolBtn('softBrush'); handleSwatchClick('#C04020'); }"); await pg.evaluate(PN_WAIT)
+    await tb_drag(pg, '#skPuck', 0, -45)
+    check('sk puck: dragging up doubles the size, opacity untouched', await pg.evaluate("() => [pixelToolState.brushSize, pixelToolState.brushSoftness, pixelToolState.opacity.softBrush]") == [16, 100, 100])
+    await pg.locator('#skRing').click()
+    await tb_drag(pg, '#skBig', -40, 0)
+    check('sk puck: dragging sideways changes opacity only', await pg.evaluate("() => [pixelToolState.brushSize, pixelToolState.brushSoftness, pixelToolState.opacity.softBrush]") == [16, 100, 72], await pg.evaluate("() => [pixelToolState.brushSize, pixelToolState.brushSoftness, pixelToolState.opacity.softBrush]"))
+    n = await pg.evaluate("() => recentSwatchColors.join()")
+    await tb_drag(pg, '#skCol', 0, 60)
+    c = await pg.evaluate("() => [selectedColor, recentSwatchColors.length, recentSwatchColors[1]]")
+    check('sk colour puck: dragging down darkens, one entry in recents', c[0] != '#C04020' and int(c[0][1:3], 16) < 0xC0 and c[1:] == [2, '#C04020'], [n, c])
+    await pg.keyboard.press('Escape')
+    await pg.evaluate("() => handleToolBtn('hardEraser')"); await pg.locator('#skRing').click(); await tb_drag(pg, '#skCol', 0, -30)
+    check('sk colour puck: the eraser stays an eraser', await pg.evaluate("() => [currentTool, selectedColor]") == ['hardEraser', None])
+
+async def test_tb_quick_menu(pg):
+    await tb_on(pg, 'sketchbook'); await pg.evaluate(DRAW, [[[3, 3]], '#FF0000'])
+    await pg.evaluate("() => { handleToolBtn('brush'); pnSyncNow(); handleToolBtn('bucket'); pnSyncNow(); }")
+    await pg.locator('#skRing').click(); await pg.locator('[data-mk="last"]').click(); await pg.evaluate(PN_WAIT)
+    check('sk quick menu: last tool', await pg.evaluate("() => currentTool") == 'brush')
+    await pg.locator('#skRing').click(); await pg.locator('[data-mk="erase"]').click(); await pg.evaluate(PN_WAIT); a = await pg.evaluate("() => currentTool")
+    await pg.locator('#skRing').click(); await pg.locator('[data-mk="erase"]').click(); await pg.evaluate(PN_WAIT)
+    check('sk quick menu: eraser and back', [a, await pg.evaluate("() => currentTool")] == ['hardEraser', 'brush'])
+    await pg.locator('#skRing').click(); await pg.locator('[data-mk="clear"]').click()
+    check('sk quick menu: clear asks for a second tap', await px(pg, 3, 3) == '#FF0000')
+    await pg.locator('[data-mk="clear"]').click(); await pg.evaluate(PN_WAIT)
+    check('sk quick menu: then clears', await px(pg, 3, 3) is None)
+    await pg.locator('#skRing').click(); await pg.locator('[data-mk="undo"]').click(); await pg.evaluate(PN_WAIT)
+    check('sk quick menu: undo works and the menu stays open', await px(pg, 3, 3) == '#FF0000' and await pg.locator('#skDouble').is_visible())
+
+async def mb_pop(pg, kind, name):
+    if await pg.evaluate("() => tbPop") != 'mbPop:' + kind: await pg.locator('#mb-' + kind).click(); await pg.evaluate(PN_WAIT)
+    await pg.locator('#mbPop button', has_text=name).first.click(); await pg.evaluate(PN_WAIT)
+
+async def test_tb_medibang(pg):
+    await tb_on(pg, 'medibang')
+    for t, want in [('select', 'select'), ('brush', 'brush'), ('eraser', 'hardEraser')]:
+        await pg.locator('#pnToolChip').click(); await pg.locator(f'#mbTools [data-tb="{t}"]').click(); await pg.evaluate(PN_WAIT)
+        check(f'mb: tool list picks {t}', await pg.evaluate("() => [currentTool, tbPop]") == [want, None])
+    await pg.locator('#mbErase').click(); await pg.evaluate(PN_WAIT)
+    check('mb: brush/eraser switch goes back to the brush', await pg.evaluate("() => currentTool") == 'brush')
+    await pg.locator('#mbPickBrush').click(); await pg.locator('#skLib [data-tb="softBrush"]').click(); await pg.keyboard.press('Escape'); await pg.evaluate(PN_WAIT)
+    check('mb: Select picks a brush and names it', await pg.evaluate("() => [currentTool, document.getElementById('mbName').textContent, tbPop]") == ['softBrush', 'Soft Brush', None])
+    await tb_drag(pg, '#mbSize', 0, -45); await tb_drag(pg, '#mbSoft', 0, -200); await tb_drag(pg, '#mbSoft', 0, 40)
+    check('mb: size and opacity circles', await pg.evaluate("() => [pixelToolState.brushSize, pixelToolState.brushSoftness, pixelToolState.opacity.softBrush]") == [16, 100, 72])
+    await pg.evaluate("() => handleSwatchClick('#FF0000')"); await pg.evaluate(PN_WAIT)
+    r = await pg.locator('[data-ch="h"]').bounding_box(); await pg.mouse.click(r['x'] + 20, r['y'] + r['height'] / 3); await pg.evaluate(PN_WAIT)
+    hsv = "() => { const c = parseStoredColor(selectedColor), q = krtRgbToHsv(c.r, c.g, c.b); return [Math.round(q.h), q.s, q.v]; }"
+    h = await pg.evaluate(hsv); check('mb: hue strip, one tap', 112 <= h[0] <= 128, h)
+    r = await pg.locator('[data-ch="v"]').bounding_box(); await pg.mouse.click(r['x'] + 20, r['y'] + r['height'] * .3); await pg.evaluate(PN_WAIT)
+    h = await pg.evaluate(hsv); check('mb: brightness strip is black at the top', .22 < h[2] < .38, h)
+    n = await pg.evaluate("() => projectStore.length"); await pg.locator('#mbSave').click(); await pg.wait_for_timeout(200)
+    await pg.locator('#mbSave').click(); await pg.wait_for_timeout(200)
+    check('mb: Save puts one copy in the gallery', await pg.evaluate("() => projectStore.length") == n + 1)
+    await pg.locator('#mbTabL').click(); await pg.wait_for_timeout(200)
+    check('mb: left tab folds the colour column', not await pg.locator('#mbSide').is_visible())
+    await pg.locator('#mbTabL').click()
+    await pg.locator('#mbColour').click(); await pg.wait_for_timeout(400)
+    r = await pg.evaluate("() => { const p = document.getElementById('panel-colors').getBoundingClientRect(), t = document.getElementById('mbTabR').getBoundingClientRect(), o = document.getElementById('pnOpts').getBoundingClientRect(), b = document.getElementById('mbBar').getBoundingClientRect(); return [innerWidth - p.right, p.left - t.right, p.top - o.bottom, b.top - p.bottom]; }")
+    check('mb: colours dock between the bars with the tab on their edge', all(abs(v) <= 1.5 for v in r), r)
+    await pg.locator('#mbTabR').click(); await pg.wait_for_timeout(300)
+    check('mb: right tab closes them', await pg.evaluate("() => openPanelName") is None)
+    await pg.locator('#mbFull').click(); await pg.wait_for_timeout(100); hid = not await pg.locator('#mbBar').is_visible()
+    await pg.locator('#skFullExit').click(); await pg.wait_for_timeout(100)
+    check('mb: full screen and back', hid and await pg.locator('#mbBar').is_visible())
+
+async def test_tb_medibang_menus(pg):
+    await tb_on(pg, 'medibang'); await pg.evaluate(DRAW, [[[5, 5], [6, 5], [7, 5], [5, 6], [6, 6], [7, 6], [5, 7], [6, 7], [7, 7]], '#FF0000'])
+    cnt = "() => [wandSelectionCount, !!(wandSelection && wandSelection.get(6, 6)), !!(wandSelection && wandSelection.get(4, 6))]"
+    await mb_pop(pg, 'sel', 'From Layer Opacity'); check('mb selection: from layer opacity', await pg.evaluate(cnt) == [9, True, False])
+    await mb_pop(pg, 'sel', 'Expand'); check('mb selection: expand keeps the menu open', await pg.evaluate(cnt) == [21, True, True] and await pg.evaluate("() => tbPop") == 'mbPop:sel')
+    await mb_pop(pg, 'sel', 'Contract'); check('mb selection: contract', await pg.evaluate(cnt) == [9, True, False], await pg.evaluate(cnt))
+    await mb_pop(pg, 'sel', 'Invert'); check('mb selection: invert', await pg.evaluate(cnt) == [32 * 32 - 9, False, True])
+    await pg.locator('#mbUndo').click(); await pg.evaluate(PN_WAIT); check('mb selection: undo', await pg.evaluate(cnt) == [9, True, False])
+    await mb_pop(pg, 'sel', 'Deselect'); await pg.evaluate("() => { selection = { x0: 0, y0: 0, x1: 31, y1: 15 }; updateSelectionBox(); }"); await pg.evaluate(PN_WAIT)
+    await mb_pop(pg, 'sel', 'Invert'); check('mb selection: invert a rectangle', await pg.evaluate("() => [wandSelectionCount, selection.y0, selection.y1]") == [512, 16, 31])
+    await mb_pop(pg, 'view', 'Rotate Left'); await mb_pop(pg, 'view', 'Rotate Left'); a = await pg.evaluate("() => viewCam.rot"); await mb_pop(pg, 'view', 'Rotate Back')
+    check('mb rotate: two steps, then back', [a, await pg.evaluate("() => viewCam.rot")] == [330, 0], a)
+    await pg.keyboard.press('Escape'); await mb_pop(pg, 'ruler', '4-Way')
+    check('mb ruler: mirror', await pg.evaluate("() => activeLayer().mirror.axis") == 'both')
+    await mb_pop(pg, 'ruler', 'Ellipse'); check('mb ruler: shapes', await pg.evaluate("() => currentTool") == 'ellipse')
+    await mb_pop(pg, 'edit', 'Pixel Grid'); check('mb edit: pixel grid', await pg.evaluate("() => showGridLines"))
+    await pg.locator('#mbClear').click(); kept = await px(pg, 6, 6); await pg.locator('#mbClear').click(); await pg.evaluate(PN_WAIT)
+    check('mb: clear layer needs two taps', [kept, await px(pg, 6, 6)] == ['#FF0000', None])
+
+async def test_tb_layer_kinds(pg):
+    await pg.evaluate("() => addVectorLayer()"); await tb_on(pg, 'sketchbook')
+    check('sk vector layer: vector brushes', await pg.evaluate("() => [...document.querySelectorAll('#skPalList button')].map(b => b.dataset.tb)") == ['vpen', 'vshape', 'vedit', 'vmove', 'eyedrop', 'pan'])
+    await pg.evaluate("() => { setActiveLayer(0); selectedProfile = 'mapart'; updateToolVisibility(); }"); await pg.evaluate(PN_WAIT)
+    ids = await pg.evaluate("() => [...document.querySelectorAll('#skPalList button')].map(b => b.dataset.tb)")
+    check('sk mapart: no soft brushes', 'softBrush' not in ids and 'softEraser' not in ids, ids)
+    await pg.evaluate("() => { handleToolBtn('brush'); handleSwatchClick(mapartSnapColor('#C04020')); }"); await pg.locator('#skRing').click(); await tb_drag(pg, '#skCol', 0, 40)
+    check('sk mapart: a dragged colour is still a map colour', await pg.evaluate("() => mapartSnapColor(selectedColor) === selectedColor"))
+
+async def test_tb_sizes(pg):
+    for style in ('sketchbook', 'medibang'):
+        for w, h in [(390, 780), (320, 568), (844, 390), (1000, 760)]:
+            await tb_on(pg, style, w, h); await pg.evaluate("() => handleToolBtn('wand')"); await pg.evaluate(PN_WAIT)
+            for pop in (['', 'skTools', 'skLib', 'skMark'] if style == 'sketchbook' else ['', 'mbTools', 'skLib', 'mbPop:edit', 'mbPop:sel', 'mbPop:view', 'mbPop:ruler', 'mbPop:mat']):
+                if pop.startswith('mbPop') and w < 360 and pop.endswith('mat'): continue
+                if pop: await pg.evaluate("p => tbOpen(p)", pop); await pg.wait_for_timeout(60)
+                r = await pg.evaluate("""() => { const box = e => e.getBoundingClientRect(), dbg = box(document.getElementById('debugFab')), tops = '#skBar button, #skPalHead button, #skFav, #skRing, #mbBar button, #mbSide .mb-drag, #mbFull, #mbPop.open button, #mbTools.open button, .tb-pop.open, .sk-mk';
+                    const v = [...document.querySelectorAll(tops)].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map(b => [b.id || b.className, box(b)]);
+                    const mk = [...document.querySelectorAll('.sk-mk, #skRing, #skDouble')].filter(b => b.getClientRects().length).map(box), hit = document.body.classList.contains('sk-mark') && mk.some((a, i) => mk.some((b, j) => j > i && a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1));
+                    return { off: v.filter(([n, q]) => q.left < -.5 || q.top < -.5 || q.right > innerWidth + .5 || q.bottom > innerHeight + .5).map(x => x[0]), small: v.filter(([n, q]) => q.width < 41.5 || q.height < 41.5).map(x => x[0]), under: v.filter(([n, q]) => !/tb-pop/.test(n) && dbg.width && q.right > dbg.left + 1 && q.left < dbg.right && q.top < dbg.bottom && q.bottom > dbg.top && !document.body.classList.contains('tb-pop-open')).map(x => x[0]), hit, scroll: document.documentElement.scrollWidth - innerWidth }; }""")
+                check(f'tb sizes: {style} {w}x{h} {pop or "bars"}', not r['off'] and not r['small'] and not r['under'] and not r['hit'] and r['scroll'] <= 0, r)
+                await pg.evaluate("() => tbClose()")
 
 async def test_pn_classic_switch(pg):
     await pg.evaluate(PN_ON)
@@ -3708,7 +3864,7 @@ async def browser_checks():
     grouped = {t for _, (_, ts) in GROUPS.items() for t in ts}
     check('groups: every test belongs to a group', not (set(all_tests) - grouped), sorted(set(all_tests) - grouped))
     check('groups: every grouped test exists', not (grouped - set(all_tests)), sorted(grouped - set(all_tests)))
-    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles')) for n in GROUPS[g][1] if n in all_tests]
+    tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('toolbars', 'stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
     async with async_playwright() as p:

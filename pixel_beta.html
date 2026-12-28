@@ -1180,6 +1180,168 @@
         @media (max-width: 879px) { .pn-mid { display: none !important; } }
         @media (max-width: 369px) { #pnRoot #pnSwapTop, #pnRoot #pnDeselect { display: none !important; } }
         @media (prefers-reduced-motion: reduce) { #pnToolChip .pn-chev { transition: none; } }
+        /* SketchBook style (body.sk) and MediBang style (body.mb). Both sit on top of body.pn; tbLayout() sets the --pn-* sizes inline. */
+        #tbShade, .tb-pop, #skBar, #skPal, #skHandle, #skRing, #skMark, #skFullExit, #mbTools, #mbSide, #mbBar, #mbTabR, #mbTabL, #mbPop, #mbOpt, #mbFull, #tbHud { display: none; }
+        body.sk #pnTop, body.sk #pnTools, body.sk #pnStatus, body.mb #pnTop, body.mb #pnTools, body.mb #pnStatus { display: none !important; }
+        body.tb-pop-open #tbShade { display: block; position: fixed; inset: 0; z-index: 943; }
+        #tbHud { position: fixed; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 960; pointer-events: none; flex-direction: column; align-items: center; gap: 10px; }
+        #tbHud.show { display: flex; }
+        #tbHud i { display: block; border-radius: 50%; box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #000; }
+        #tbHud b { font-size: 16px; font-weight: 600; color: #fff; background: rgba(20,20,22,.88); border-radius: 9px; padding: 6px 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .tb-px { width: 36px; height: 42px; shape-rendering: crispEdges; }
+
+        body.sk { --sk-bg: #f4f4f4; --sk-cell: #fbfbfb; --sk-line: #d6d6d8; --sk-ink: #58585a; --sk-on: #1478d8; --sk-w: 51px; --pn-bg: #f4f4f4; --pn-line: #d6d6d8; --pn-hover: #e6e6e8; --pn-on: #1478d8; }
+        body.sk #pnRoot button { color: var(--sk-ink); border-radius: 0; }
+        body.sk #pnRoot button.on { color: #fff; }
+        body.sk #pnRoot svg [fill="#1f1f22"], body.sk #pnRoot svg [fill="#e8e8ea"] { fill: var(--sk-bg); }
+        body.sk #skBar { position: fixed; z-index: 942; display: flex; justify-content: space-around; align-items: center; box-sizing: border-box; height: 49px; top: calc(8px + var(--pn-sat)); left: 50%; transform: translateX(-50%); width: min(calc(100vw - 16px), 520px); padding: 0 4px; background: var(--sk-bg); border: 1px solid var(--sk-line); }
+        #pnRoot #skBar button { flex: 1 1 44px; max-width: 56px; height: 46px; display: flex; align-items: center; justify-content: center; }
+        #skBar svg { width: 27px !important; height: 27px !important; }
+        #skBar button.on { background: transparent !important; border-color: transparent !important; box-shadow: inset 0 -3px 0 var(--sk-on); color: var(--sk-on) !important; }
+        #skWheel, .sk-wheel { width: 27px; height: 27px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: conic-gradient(#f00, #f0f, #00f, #0ff, #0f0, #ff0, #f00); }
+        #skWheel i { width: 17px; height: 17px; border-radius: 50%; border: 1.5px solid #fff; box-sizing: border-box; }
+        body.sk #debugFab { top: calc(65px + var(--pn-sat)); }
+        body.sk #pnRoot #pnOpts { display: none; top: calc(65px + var(--pn-sat)); bottom: auto; height: 46px; padding: 0; right: 60px; left: 8px; border: 1px solid var(--sk-line); }
+        body.sk.sk-opts #pnRoot #pnOpts { display: flex; }
+        body.sk #pnToolChip { display: none; }
+        body.sk #pnOptBody { border-left: 0; height: 44px; gap: 10px; padding: 0 6px; }
+        body.sk .pn-opt { color: #5d5d60; }
+        body.sk .pn-val { color: #1c1c1e; }
+        body.sk .pn-seg { background: #fff; border-radius: 6px; }
+        body.sk #pnRoot .pn-act { background: #fff; border-radius: 6px; }
+        body.sk #pnRoot .pn-act.on { background: var(--sk-on); }
+        body.sk #pnRoot #pnMore { background: #fff; margin: 0; height: 44px; border-width: 0 0 0 1px; }
+        body.sk #skPal { position: fixed; z-index: 942; left: 0; display: flex; flex-direction: column; box-sizing: border-box; width: calc(var(--sk-w) + var(--pn-sal)); padding-left: var(--pn-sal); top: calc(var(--sk-pal-top, 118px) + var(--pn-sat)); max-height: calc(100dvh - var(--sk-pal-top, 118px) - var(--pn-sat) - var(--pn-sab) - 58px); background: var(--sk-bg); border: 1px solid var(--sk-line); border-left: 0; transition: transform .2s ease; }
+        body.sk.pn-tools-hidden #skPal { transform: translateX(-101%); visibility: hidden; transition: transform .2s ease, visibility 0s .2s; }
+        #skPalHead { flex: none; background: var(--sk-cell); border-bottom: 1px solid var(--sk-line); display: flex; flex-direction: column; align-items: center; }
+        #pnRoot #skProps { width: 100%; height: 44px; display: flex; align-items: center; justify-content: center; }
+        #pnRoot #skPuck { width: 46px; height: 46px; margin: 0 0 4px; border-radius: 50%; background: #a9a9ab; position: relative; overflow: hidden; touch-action: none; }
+        #skPuck .tb-px { position: absolute; left: 50%; top: 15px; margin-left: -15px; width: 30px; height: 35px; }
+        #skPuck b { position: absolute; left: 0; right: 0; top: 2px; font-size: 11px; font-weight: 700; color: #111; text-align: center; }
+        #skPalList { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 3px 2px; }
+        #skPalList::-webkit-scrollbar { display: none; }
+        #pnRoot #skPalList button { width: 46px; height: 48px; margin: 1px 0; display: flex; align-items: center; justify-content: center; border: 2.5px solid transparent; border-radius: 6px; }
+        #pnRoot #skPalList button.on { background: #fff; border-color: #4a9af0; color: var(--sk-ink); }
+        #skPalList .tb-px { width: 30px; height: 35px; }
+        #pnRoot #skFav { flex: none; height: 44px; border-top: 1px solid var(--sk-line); display: flex; align-items: center; justify-content: center; }
+        body.sk #pnRoot #skHandle { position: fixed; z-index: 941; display: block; left: calc(var(--sk-w) + var(--pn-sal)); top: calc(var(--sk-pal-top, 118px) + var(--pn-sat) + 42px); width: 26px; height: 58px; transition: left .2s ease; }
+        #skHandle::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: #d9d9db; border-radius: 0 3px 3px 0; }
+        body.sk.pn-tools-hidden #pnRoot #skHandle { left: 0; }
+        body.sk.pn-tools-hidden #skHandle::before { width: 12px; }
+
+        body.sk #pnRoot #skPuck svg:not(.tb-px), body.sk #pnRoot #skBig svg:not(.tb-px) { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -45%); }
+        body.sk-mark #debugFab, body.sk.pn-menu-open #pnRoot #skRing { display: none; }
+        body.sk .floating-panel.open, body.mb .floating-panel.open { z-index: 943; }
+        body.sk #skTools.open { display: grid; }
+        #skTools { position: fixed; z-index: 944; left: 50%; transform: translateX(-50%); top: calc(65px + var(--pn-sat)); grid-template-columns: repeat(3, 84px); gap: 9px; padding: 9px; max-height: calc(100dvh - 78px - var(--pn-sat) - var(--pn-sab)); overflow-y: auto; box-sizing: border-box; background: rgba(228,228,230,.97); border: 1px solid var(--sk-line); }
+        #pnRoot #skTools button { height: 70px; background: #fff; border: 1.5px solid #dedee0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 12px; line-height: 1.1; color: #111; }
+        #skTools svg { color: var(--sk-ink); width: 28px !important; height: 28px !important; }
+        #pnRoot #skTools button.on { background: #fff; border-color: #4a9af0; box-shadow: inset 0 0 0 1.5px #4a9af0; color: #111; }
+        @media (min-width: 640px) { #skTools { grid-template-columns: repeat(5, 90px); } }
+
+        body.sk #skLib.open, body.mb #skLib.open { display: flex; }
+        #skLib { position: fixed; z-index: 944; flex-direction: column; left: calc(var(--sk-w) + var(--pn-sal) + 6px); top: calc(var(--sk-pal-top, 118px) + var(--pn-sat)); width: min(300px, calc(100vw - var(--sk-w) - 14px)); max-height: calc(100dvh - var(--sk-pal-top, 118px) - var(--pn-sat) - var(--pn-sab) - 58px); background: #f7f7f7; box-shadow: 0 8px 26px rgba(0,0,0,.38); }
+        body.sk.pn-tools-hidden #skLib { left: 14px; }
+        #skLibTabs { flex: none; display: flex; }
+        #pnRoot #skLibTabs button { flex: 1; height: 48px; background: #8d8d8f; color: #fff; display: flex; align-items: center; justify-content: center; }
+        #pnRoot #skLibTabs button.on { background: var(--sk-on); border-color: transparent; }
+        #skStroke { flex: none; width: 100%; height: 56px; background: #fff; display: block; image-rendering: pixelated; }
+        #skLibName { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 14px 10px; background: #fff; color: #111; }
+        #skLibName strong { display: block; font-size: 17px; font-weight: 500; } #skLibName small { font-size: 12.5px; color: #5d5d60; }
+        #skLibBody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px 14px; }
+        #skLib.props #skLibBody { background: #333335; color: #f2f2f2; }
+        #skLibBody h4 { margin: 6px 2px 6px; font-size: 15px; font-weight: 500; color: #111; }
+        .sk-libgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 4px; padding-bottom: 8px; }
+        body.pn #pnRoot .sk-libgrid button { height: 72px; border: 2.5px solid transparent; border-radius: 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; line-height: 1.1; color: #333; }
+        body.sk #pnRoot .sk-libgrid button.on { background: #fff; border-color: #4a9af0; color: #111; }
+        .sk-prop { display: grid; grid-template-columns: 1fr auto; font-size: 15px; padding: 6px 4px 0; }
+        .sk-prop input { grid-column: 1 / -1; width: 100%; height: 44px; margin: 0; accent-color: #4a9af0; touch-action: none; }
+        .sk-prop span:nth-child(2) { font-variant-numeric: tabular-nums; }
+        #skLibBody p { margin: 8px 4px; font-size: 14px; line-height: 1.4; color: #d3d3d6; }
+        #pnRoot #skReset { display: block; width: 72%; height: 44px; margin: 14px auto 2px; background: #29292b; color: #fff; font-size: 15px; border-radius: 6px; }
+
+        body.sk #pnRoot #skRing { position: fixed; z-index: 945; display: flex; align-items: center; justify-content: center; left: 50%; margin-left: -28px; bottom: calc(2px + var(--pn-sab)); width: 56px; height: 56px; border-radius: 50%; }
+        #skRing i { width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%; border: 6px solid #cfcfd2; box-shadow: 0 0 3px rgba(0,0,0,.55), inset 0 0 3px rgba(0,0,0,.4); }
+        #skRing svg { display: none !important; color: #4a9af0; width: 28px !important; height: 28px !important; }
+        body.sk-mark #pnRoot #skRing { background: #1d1d1f; box-shadow: 0 2px 10px rgba(0,0,0,.45); } body.sk-mark #skRing i { display: none; } body.sk-mark #skRing svg { display: block !important; }
+        body.sk.sk-mark #skMark { display: block; }
+        body.sk-mark #tbShade { background: rgba(0,0,0,.28); }
+        body.sk #pnRoot .sk-mk { position: fixed; z-index: 944; width: 54px; height: 54px; border-radius: 50%; background: #58585a; color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.4); }
+        body.sk #pnRoot .sk-mk:disabled { opacity: 1; background: #98989b; color: #d9d9db; }
+        body.sk #pnRoot .sk-mk.arm { background: #c0392b; }
+        .sk-mk span { position: absolute; top: 57px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; font-weight: 600; color: #fff; text-shadow: 0 0 3px #000, 0 1px 2px #000; pointer-events: none; }
+        #skMark [data-mk="clear"] { left: calc(14px + var(--pn-sal)); top: calc(16px + var(--pn-sat)); } #skMark [data-mk="fit"] { right: 14px; top: calc(16px + var(--pn-sat)); }
+        #skMark [data-mk="undo"] { left: calc(8px + var(--pn-sal)); bottom: calc(84px + var(--pn-sab)); } #skMark [data-mk="redo"] { right: 8px; bottom: calc(84px + var(--pn-sab)); }
+        #skDouble { position: fixed; z-index: 944; left: 50%; top: 42%; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: 12px; padding: 7px; border-radius: 48px; background: var(--sk-bg); border: 2px solid #dcdcde; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+        #pnRoot #skDouble button { width: 78px; height: 78px; border-radius: 50%; border: 1.5px solid #fff; position: relative; overflow: hidden; touch-action: none; }
+        #pnRoot #skBig { background: linear-gradient(#dededf, #fff); } #skBig .tb-px { position: absolute; left: 50%; bottom: -6px; margin-left: -19px; width: 38px; height: 44px; } #skBig b { position: absolute; left: 0; right: 0; top: 10px; font-size: 15px; font-weight: 600; color: #111; }
+        @media (max-height: 520px) {
+            #skDouble { top: 34%; flex-direction: row; } #pnRoot #skDouble button { width: 64px; height: 64px; }
+            body.sk #pnRoot #pnOpts { left: 66px; }
+        }
+        body.sk-full #skBar, body.sk-full #skPal, body.sk-full #pnRoot #skHandle, body.sk-full #pnRoot #pnOpts { display: none !important; }
+        body.sk-full #pnRoot #skFullExit { display: flex; align-items: center; justify-content: center; position: fixed; z-index: 942; right: 10px; top: calc(8px + var(--pn-sat)); width: 46px; height: 46px; color: #fff; background: rgba(60,60,63,.72); border-radius: 50%; }
+        @media (max-width: 359px) { #pnRoot #skRedo { display: none !important; } }
+        body.sk #pnMenu { background: var(--sk-bg); border-color: #c9c9cc; border-radius: 0; } body.sk #pnRoot .pn-mi { color: #1c1c1e; } body.sk .pn-menu-h, body.sk .pn-mi b { color: var(--sk-on); } body.sk .pn-ms { background: var(--sk-line); } body.sk .pn-mi kbd { color: #77777a; } body.sk #pnRoot .pn-mi.arm { color: #fff; }
+
+        /* MediBang style: tool box on top, full-height colour column, two rows below, panels docked to the right. */
+        body.mb { --mb-gut: #6b6e75; --mb-box: #3a3b3d; --mb-ink: #cfd0d2; --mb-on: #35a3d6; --mb-w: 46px; --pn-bg: #3a3b3d; --pn-line: #55575b; --pn-hover: #4c4e52; --pn-on: #2584b4; }
+        body.mb #pnRoot button { color: var(--mb-ink); }
+        body.mb #pnRoot svg [fill="#1f1f22"] { fill: var(--mb-box); }
+        body.mb #pnRoot #pnOpts { top: 0; bottom: auto; height: calc(46px + var(--pn-sat)); padding: calc(3px + var(--pn-sat)) 96px 3px calc(2px + var(--pn-sal)); gap: 3px; background: var(--mb-gut); border: 0; }
+        body.mb #pnRoot #pnToolChip { flex: none; width: 44px; height: 40px; padding: 0 !important; justify-content: center; background: var(--mb-box); color: var(--mb-on); border-radius: 6px; }
+        body.mb #pnToolChip span, body.mb #pnToolChip .pn-chev { display: none !important; }
+        body.mb #pnToolChip svg { width: 27px; height: 27px; }
+        body.mb #pnOptBody { height: 40px; background: var(--mb-box); border: 0; border-radius: 6px; padding: 0 7px; gap: 9px; }
+        body.mb #pnOptBody .pn-act, body.mb #pnRoot .pn-seg button { height: 34px; } body.mb #pnRoot .pn-act, body.mb #mbOpt button { background: #5c5d5f; border-color: transparent; color: #fff; }
+        body.mb #pnRoot .pn-seg button.on { color: #fff; }
+        body.mb #pnRoot #pnMore { height: 40px; margin: 0; border-color: transparent; background: var(--mb-box); }
+        body.mb.mb-brush #pnOptBody, body.mb.mb-brush #pnRoot #pnMore { display: none; }
+        body.mb.mb-brush #mbOpt { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; height: 40px; background: var(--mb-box); border-radius: 6px; padding: 0 3px; }
+        #mbOpt b { flex: 1; min-width: 0; text-align: center; font-size: 14px; font-weight: 600; color: #5aa9df; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; }
+        #pnRoot #mbOpt button { flex: none; height: 34px; min-width: 50px; padding: 0 8px; font-size: 14px; font-weight: 600; position: relative; } #mbOpt button::after { content: ''; position: absolute; inset: -5px 0; }
+        body.mb #debugFab { top: calc(var(--pn-sat) + 1px); right: 49px; }
+        body.mb #pnRoot #mbFull { position: fixed; z-index: 942; display: flex; align-items: center; justify-content: center; top: calc(2px + var(--pn-sat)); right: 2px; width: 44px; height: 42px; background: #1c1d1e; color: #fff; }
+
+        body.mb #mbSide { position: fixed; z-index: 942; left: 0; display: flex; flex-direction: column; align-items: center; gap: 9px; box-sizing: border-box; width: calc(var(--mb-w) + var(--pn-sal)); padding: 8px 0 5px var(--pn-sal); top: calc(46px + var(--pn-sat)); bottom: calc(var(--pn-bottom) + var(--pn-sab)); background: rgba(58,59,61,.93); }
+        body.mb.pn-tools-hidden #mbSide { display: none; }
+        .mb-strip { flex: 1 1 0; min-height: 30px; width: 44px; position: relative; touch-action: none; cursor: pointer; } .mb-strip[data-ch="h"] { flex-grow: 2; }
+        .mb-strip::before { content: ''; position: absolute; inset: 0 14px; background: var(--g); }
+        .mb-strip i { position: absolute; left: 4px; right: 4px; height: 6px; margin-top: -3px; background: #fff; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0,0,0,.45); }
+        body.mb #pnRoot .mb-drag { flex: none; width: 42px; height: 42px; border-radius: 50%; position: relative; overflow: hidden; touch-action: none; background: #fff; border: 0; }
+        .mb-drag i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; } .mb-drag i.sq { border-radius: 0; }
+        .mb-drag span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; white-space: pre; font-size: 11px; line-height: 1.1; font-weight: 700; color: #000; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
+        body.mb #pnRoot .mb-drag[aria-disabled="true"] { opacity: .45; }
+        body.mb #pnRoot #mbTabL, body.mb #pnRoot #mbTabR { position: fixed; z-index: 943; display: flex; align-items: center; width: 26px; height: 64px; top: 40%; border: 0; }
+        #mbTabL::before, #mbTabR::before { content: ''; width: 14px; height: 64px; background: repeating-linear-gradient(90deg, transparent 0 3px, #fff 3px 4px) 0 50% / 13px 44px no-repeat, #8b8b8d; }
+        body.mb #mbTabL { left: calc(var(--mb-w) + var(--pn-sal)); justify-content: flex-start; } body.mb.pn-tools-hidden #pnRoot #mbTabL { left: 0; }
+        body.mb #mbTabR { right: var(--mb-dock, 0px); justify-content: flex-end; transition: right .25s ease; } body.mb:has(#panel-layers.stroke-hidden) #pnRoot #mbTabR { right: 0; }
+        body.mb.tb-pop-open #mbTabL, body.mb.tb-pop-open #mbTabR { visibility: hidden; }
+
+        body.mb #mbBar { position: fixed; z-index: 942; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; padding: 2px max(2px, env(safe-area-inset-right, 0px)) var(--pn-sab) max(2px, var(--pn-sal)); height: calc(var(--pn-bottom) + var(--pn-sab)); background: var(--mb-box); border-top: 2px solid var(--mb-gut); }
+        #mbBar > div { flex: 1; display: flex; justify-content: center; } #mbBar > div + div { border-top: 1px solid #303133; }
+        #pnRoot #mbBar button { flex: 1 1 0; max-width: 84px; height: 44px; display: flex; align-items: center; justify-content: center; }
+        body.mb #pnRoot #mbBar button.on { background: transparent; border-color: transparent; color: var(--mb-on); }
+        #mbColour { position: relative; } #mbChip { position: absolute; right: calc(50% - 17px); bottom: 5px; width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid #fff !important; box-shadow: none !important; }
+        body.mb #mbTools.open, body.mb #mbPop.open { display: grid; }
+        #mbTools, #mbPop { position: fixed; z-index: 944; gap: 4px; padding: 10px; box-sizing: border-box; background: #252525; border-radius: 20px; box-shadow: 0 8px 26px rgba(0,0,0,.45); }
+        #mbTools { left: calc(4px + var(--pn-sal)); top: calc(50px + var(--pn-sat)); width: min(340px, calc(100vw - 8px)); grid-template-columns: repeat(4, 1fr); max-height: calc(100dvh - 60px - var(--pn-bottom) - var(--pn-sat) - var(--pn-sab)); overflow-y: auto; }
+        #mbPop::after { content: ''; position: absolute; left: var(--ax, 50%); bottom: -10px; margin-left: -11px; border: 11px solid transparent; border-top-color: #252525; border-bottom: 0; }
+        body.mb #pnRoot :is(#mbTools, #mbPop) button { height: 72px; padding: 0 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; font-size: 12px; line-height: 1.15; color: #f1f1f1; border-radius: 10px; }
+        body.mb #pnRoot :is(#mbTools, #mbPop) button.on { background: var(--pn-on); border-color: transparent; }
+        #mbTools svg, #mbPop svg { width: 29px !important; height: 29px !important; }
+        body.mb #skLib { left: calc(4px + var(--pn-sal)); top: calc(50px + var(--pn-sat)); max-height: calc(100dvh - 60px - var(--pn-bottom) - var(--pn-sat) - var(--pn-sab)); background: #333436; border-radius: 12px; overflow: hidden; }
+        body.mb #pnRoot #skLibTabs button { background: #4a4b4e; border-radius: 0; } body.mb #pnRoot #skLibTabs button.on { background: var(--pn-on); }
+        body.mb #skLibBody h4, body.mb #pnRoot .sk-libgrid button { color: #f1f1f1; } body.mb #pnRoot .sk-libgrid button.on { background: #55585d; border-color: var(--mb-on); } body.mb .sk-libgrid .tb-px { background: #e9e9ea; border-radius: 5px; padding: 1px 4px; }
+        body.pn.mb #panel-colors.floating-panel { left: auto; right: 0; margin: 0; width: min(270px, calc(100vw - 112px)); max-width: none; top: calc(46px + var(--pn-sat)); bottom: calc(var(--pn-bottom) + var(--pn-sab)); max-height: none; border-radius: 0; border-width: 0 0 0 1px; background: rgba(72,72,73,.96); transform: translateX(102%); }
+        body.pn.mb #panel-colors.floating-panel.open { transform: none; }
+        body.mb #panel-colors .panel-subtitle, body.mb #panel-colors .panel-title { color: #c4c4c6; } body.mb #panel-colors .row { flex-wrap: wrap; }
+        body.pn.mb #panel-layers.layers-drawer { right: 0; top: calc(46px + var(--pn-sat)); bottom: calc(var(--pn-bottom) + var(--pn-sab)); border-radius: 0; background: rgba(66,66,68,.96); }
+        body.mb.sk-full #mbSide, body.mb.sk-full #pnRoot :is(#pnOpts, #mbFull, #mbTabL, #mbTabR), body.mb.sk-full #mbBar { display: none !important; }
+        @media (max-width: 359px) { #pnRoot #mbSave, #pnRoot #mbHelp, #pnRoot .mb-mat { display: none !important; } #pnRoot #mbOpt button { min-width: 46px; padding: 0 4px; font-size: 13px; } #mbOpt b { font-size: 12px; } }
+        @media (max-height: 520px) { body.mb #mbBar { flex-direction: row; } #mbBar > div + div { border-top: 0; border-left: 1px solid #55575b; } #mbSide { gap: 6px; padding-top: 6px; } #mbTools { width: 560px; grid-template-columns: repeat(7, 1fr); } body.mb #pnRoot :is(#mbTools, #mbPop) button { height: 58px; gap: 3px; } #mbPop { padding: 6px; } }
+        @media (max-height: 520px) { #skStroke { display: none; } #skLibName { padding-top: 6px; padding-bottom: 6px; } }
+        @media (prefers-reduced-motion: reduce) { #skPal, #pnRoot #skHandle { transition: none !important; } }
     </style>
 </head>
 <body>
@@ -1866,8 +2028,12 @@
             <div id="customisationMenu7">
                 <div class="panel-subtitle">Toolbar</div>
                 <div class="row">
-                    <button class="btn" style="min-height:44px;" id="toolbarPrefPaintnet" onclick="uiAction(() => setPaintnetToolbar(true))">PAINT.NET STYLE</button>
-                    <button class="btn" style="min-height:44px;" id="toolbarPrefClassic" onclick="uiAction(() => setPaintnetToolbar(false))">CLASSIC</button>
+                    <button class="btn" style="min-height:44px;" id="toolbarPrefPaintnet" onclick="uiAction(() => setToolbarStyle('paintnet'))">PAINT.NET</button>
+                    <button class="btn" style="min-height:44px;" id="toolbarPrefSketchbook" onclick="uiAction(() => setToolbarStyle('sketchbook'))">SKETCHBOOK</button>
+                </div>
+                <div class="row" style="margin-top:6px;">
+                    <button class="btn" style="min-height:44px;" id="toolbarPrefMedibang" onclick="uiAction(() => setToolbarStyle('medibang'))">MEDIBANG</button>
+                    <button class="btn" style="min-height:44px;" id="toolbarPrefClassic" onclick="uiAction(() => setToolbarStyle('classic'))">CLASSIC</button>
                 </div>
             </div>
             <div id="customisationMenu5" style="padding:2px 0;">
@@ -1995,6 +2161,46 @@
                 <button id="pnZoom" aria-label="Fit to window"></button>
                 <button id="pnZoomIn" aria-label="Zoom in">+</button>
             </div>
+            <div id="tbShade"></div>
+            <div id="skBar" role="toolbar" aria-label="Main toolbar"></div>
+            <div id="skPal" role="toolbar" aria-label="Brushes">
+                <div id="skPalHead">
+                    <button id="skProps" aria-label="Brush settings"></button>
+                    <button id="skPuck" aria-label="Brush size. Drag up or down for size, sideways for opacity"></button>
+                </div>
+                <div id="skPalList"></div>
+                <button id="skFav" aria-label="All brushes"></button>
+            </div>
+            <button id="skHandle" aria-label="Show or hide the brushes"></button>
+            <div id="skTools" class="tb-pop" role="menu" aria-label="Tools"></div>
+            <div id="skLib" class="tb-pop" role="dialog" aria-label="Brush library">
+                <div id="skLibTabs"></div>
+                <canvas id="skStroke" width="150" height="28"></canvas>
+                <div id="skLibName"></div>
+                <div id="skLibBody"></div>
+            </div>
+            <div id="skMark" role="menu" aria-label="Quick menu">
+                <div id="skDouble">
+                    <button id="skBig" aria-label="Brush. Drag up or down for size, sideways for opacity"></button>
+                    <button id="skCol" class="pn-chip" aria-label="Colour. Drag up or down for brightness, sideways for saturation"></button>
+                </div>
+            </div>
+            <button id="skRing" aria-label="Quick menu"><i></i></button>
+            <button id="skFullExit" aria-label="Show the toolbars"></button>
+            <div id="mbTools" class="tb-pop" role="menu" aria-label="Tools"></div>
+            <div id="mbPop" class="tb-pop" role="menu"></div>
+            <div id="mbSide">
+                <div class="mb-strip" data-ch="v" role="slider" aria-label="Brightness"><i></i></div>
+                <div class="mb-strip" data-ch="s" role="slider" aria-label="Saturation"><i></i></div>
+                <div class="mb-strip" data-ch="h" role="slider" aria-label="Hue"><i></i></div>
+                <button id="mbSize" class="mb-drag" aria-label="Brush size, drag up or down"></button>
+                <button id="mbSoft" class="mb-drag" aria-label="Opacity, drag up or down"></button>
+            </div>
+            <button id="mbTabL" aria-label="Show or hide the colour column"></button>
+            <button id="mbTabR" aria-label="Show or hide the side panel"></button>
+            <button id="mbFull" aria-label="Hide the toolbars"></button>
+            <div id="mbBar" role="toolbar" aria-label="Main toolbar"><div id="mbRow1"></div><div id="mbRow2"></div></div>
+            <div id="tbHud"><i></i><b></b></div>
             <div id="pnMenuShade"></div>
             <div id="pnMenu" role="menu"></div>
         </div>
@@ -2106,7 +2312,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_11_1';
+const BUILD_VERSION = 'V2_11_2';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -18623,8 +18829,8 @@ function setupSpriteAnimOffsetDrag() {
 try { updateEyedropToast(); } catch (_) {}
 
 const PN_PREFS_KEY = 'pixelart.paintnetToolbar';
-const pnPrefs = { on: true, tools: true };
-try { const v = JSON.parse(appStore.getItem(PN_PREFS_KEY) || 'null'); if (v && typeof v === 'object') { if (typeof v.on === 'boolean') pnPrefs.on = v.on; if (typeof v.tools === 'boolean') pnPrefs.tools = v.tools; } } catch (_) {}
+const pnPrefs = { on: true, tools: true, style: 'paintnet' };
+try { const v = JSON.parse(appStore.getItem(PN_PREFS_KEY) || 'null'); if (v && typeof v === 'object') { if (typeof v.on === 'boolean') pnPrefs.on = v.on; if (typeof v.tools === 'boolean') pnPrefs.tools = v.tools; if (['paintnet', 'sketchbook', 'medibang'].includes(v.style)) pnPrefs.style = v.style; } } catch (_) {}
 function pnSavePrefs() { try { appStore.setItem(PN_PREFS_KEY, JSON.stringify(pnPrefs)); } catch (_) {} }
 
 const PN_ICONS = {
@@ -18662,7 +18868,8 @@ const PN_ICONS = {
     menu: '<path d="M4 6.500h16M4 12h16M4 17.500h16" stroke-width="2"/>',
     swap: '<path d="M7 17V7.500A2.500 2.500 0 0 1 9.500 5H18M18 5l-3-3M18 5l-3 3M7 17l-3-3M7 17l3-3" stroke-width="2"/>'
 };
-function pnIcon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (PN_ICONS[n] || '') + '</svg>'; }
+let pnIconSeq = 0;
+function pnIcon(n) { return ('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (PN_ICONS[n] || '') + '</svg>').replace(/pnGradFill/g, 'pnGradFill' + (++pnIconSeq)); }
 
 const PN_PIXEL_TOOLS = [
     { id: 'select', ids: ['select'], name: 'Rectangle Select', key: 'S', hint: 'Drag to select a rectangle. Drag inside it to move it, or its handles to resize it.' },
@@ -18719,6 +18926,7 @@ function pnPickTool(t) {
 }
 function pnFitInsets() {
     if (!pnPrefs.on) return { x: 0, y: 0 };
+    if (tbOwn()) return tbLayout();
     const phone = pnIsPhone();
     return { x: phone ? 0 : 98, y: phone ? Math.min(141, window.innerHeight * 0.2) : 96 };
 }
@@ -18756,10 +18964,7 @@ function pnFillSelection() {
 function pnToggleTools() {
     pnPrefs.tools = !pnPrefs.tools; pnSavePrefs(); pnApply();
 }
-function setPaintnetToolbar(on) {
-    pnPrefs.on = !!on; pnSavePrefs(); closePanel(); closeDrawer(); pnApply();
-    if (pnEditorShown() && container && gridW) updateRotationFab();
-}
+function setPaintnetToolbar(on) { setToolbarStyle(on ? 'paintnet' : 'classic'); }
 function pnMenus() {
     const sel = pnHasSelection(), l = activeLayer(), px = isPixelLike(l), flip = px || (l && l.type === 'reference');
     return [
@@ -18806,7 +19011,7 @@ function pnMenus() {
 }
 function pnCloseMenu() {
     document.body.classList.remove('pn-menu-open'); pnOpenMenu = null;
-    document.querySelectorAll('#pnTop [data-menu]').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); });
+    document.querySelectorAll('#pnRoot [data-menu]').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); });
 }
 function pnShowMenu(which, btn) {
     if (pnOpenMenu === which) { pnCloseMenu(); return; }
@@ -18830,8 +19035,9 @@ function pnShowMenu(which, btn) {
     });
     const r = btn.getBoundingClientRect();
     document.body.classList.add('pn-menu-open'); pnOpenMenu = which; btn.classList.add('on'); btn.setAttribute('aria-expanded', 'true');
-    m.style.top = (r.bottom + 3) + 'px';
-    m.style.maxHeight = (window.innerHeight - r.bottom - 14) + 'px';
+    const up = r.top > window.innerHeight / 2;
+    m.style.top = up ? 'auto' : (r.bottom + 3) + 'px'; m.style.bottom = up ? (window.innerHeight - r.top + 3) + 'px' : 'auto';
+    m.style.maxHeight = ((up ? r.top : window.innerHeight - r.bottom) - 14) + 'px';
     m.style.left = Math.max(6, Math.min(r.left, window.innerWidth - m.offsetWidth - 6)) + 'px';
 }
 function pnBuildTop() {
@@ -18959,6 +19165,7 @@ function pnSyncNow() {
     const on = (id, v) => { const b = pnEl(id); b.classList.toggle('on', !!v); b.setAttribute('aria-pressed', String(!!v)); };
     on('pnGrid', showGridLines); on('pnWinTools', pnPrefs.tools); on('pnWinHistory', openPanelName === 'history'); on('pnWinLayers', openPanelName === 'layers'); on('pnWinColours', openPanelName === 'colors'); on('pnColourTop', openPanelName === 'colors');
     pnEl('pnHint').textContent = pnCurrent().hint; pnEl('pnSize').textContent = gridW + ' × ' + gridH; pnSyncZoom();
+    tbSync();
 }
 function pnSync() { if (pnPending) return; pnPending = true; requestAnimationFrame(pnSyncNow); }
 function pnApply() {
@@ -18966,8 +19173,7 @@ function pnApply() {
     document.body.classList.toggle('pn-tools-hidden', pnPrefs.on && !pnPrefs.tools);
     if (!pnPrefs.on) pnCloseMenu();
     document.querySelectorAll('#toolsDrawer .panel-title').forEach(e => { e.textContent = pnPrefs.on ? 'More tool options' : 'Tools'; });
-    const a = pnEl('toolbarPrefPaintnet'), b = pnEl('toolbarPrefClassic');
-    if (a) a.classList.toggle('active', pnPrefs.on); if (b) b.classList.toggle('active', !pnPrefs.on);
+    tbApply();
     pnOptKey = ''; pnGridKey = ''; pnSync();
 }
 function pnCycle(ids) { const i = ids.indexOf(currentTool); handleToolBtn(ids[(i + 1) % ids.length]); pnSync(); }
@@ -19198,13 +19404,463 @@ function pnPasteEvent(e) {
         return r;
     };
 })();
+/* SketchBook (sk) and MediBang (mb) style toolbars. They reuse the pn tool lists, options bar, menus and shortcuts; only the layout is their own. */
+const TB_STYLES = ['paintnet', 'sketchbook', 'medibang'];
+const TB_BRUSHES = ['pencil', 'brush', 'softBrush', 'hardEraser', 'softEraser'];
+const TB_NAMES = { pencil: 'Pencil', brush: 'Hard Brush', softBrush: 'Soft Brush', hardEraser: 'Pixel Eraser', softEraser: 'Soft Eraser', rect: 'Rectangle', ellipse: 'Ellipse' };
+const TB_SHORT = { select: 'Select', move: 'Transform', lasso: 'Lasso', bucket: 'Bucket', brush: 'Brush', eyedrop: 'Eyedropper' };
+const TB_DEFAULTS = { brushSize: 8, brushSoftness: 100, softEraserSize: 8, softEraserSoftness: 35 };
+const tbHsv = { h: 0, s: 0, v: 0, hex: '' };
+let tbPop = null, tbLibTab = 'lib', tbPrevTool = 'hardEraser', tbNowTool = null, tbDragging = false, tbPalKey = '', tbLibKey = '', tbHudTimer = 0, tbMarkArm = false;
+Object.assign(PN_ICONS, {
+    skMenu: '<rect x="2.500" y="4" width="19" height="16" rx="1.500"/><path d="M9.500 8.500h9M9.500 12h9M9.500 15.500h9"/><path d="M5.500 8.500h1M5.500 12h1M5.500 15.500h1" stroke-width="2.200"/>',
+    skUndo: '<path d="M2 12l8-6v4c5 0 9-1 12-5 0 6-4 10-12 10v3.500z" fill="currentColor" stroke="none"/>',
+    skRedo: '<path d="M22 12l-8-6v4c-5 0-9-1-12-5 0 6 4 10 12 10v3.500z" fill="currentColor" stroke="none"/>',
+    skTools: '<path d="M3 3h4.500v4.500H3zM9.750 3h4.500v4.500h-4.500zM16.500 3H21v4.500h-4.500zM3 9.750h4.500v4.500H3zM9.750 9.750h4.500v4.500h-4.500zM16.500 9.750H21v4.500h-4.500zM3 16.500h4.500V21H3zM9.750 16.500h4.500V21h-4.500zM16.500 16.500H21V21h-4.500z" stroke-width="1.300"/>',
+    skBrush: '<path d="M3 21v-9l3.500-8L10 12v9z"/><path d="M5.200 7h2.600L6.500 4z" fill="currentColor"/><path d="M3 13.500l1.800-1.300 1.700 1.300 1.700-1.300 1.800 1.300"/><path d="M14.500 21v-6.500C14.500 11 16 9 17.500 4c1.500 5 3 7 3 10.500V21M14 17.500h7"/>',
+    skLayers: '<path d="M12 4l9 4.700-9 4.700-9-4.700z"/><path d="M3 14.500L7 12.500l5 2.600 5-2.600 4 2-9 4.800z" fill="currentColor"/>',
+    skFull: '<rect x="2.500" y="5" width="19" height="14" rx="1.500"/><path d="M5.500 9.500V8h2M16.500 8h2v1.500M18.500 14.500V16h-2M7.500 16h-2v-1.500"/>',
+    skSliders: '<path d="M3 8h18M3 16h18"/><circle cx="9" cy="8" r="2.400" fill="currentColor"/><circle cx="15" cy="16" r="2.400" fill="currentColor"/>',
+    skGrid: '<rect x="3" y="5" width="18" height="5.500" fill="currentColor"/><path d="M3 13.500h4.500V18H3zM9.750 13.500h4.500V18h-4.500zM16.500 13.500H21V18h-4.500z"/>',
+    skProps: '<path d="M12 3l4 8.500v3H8v-3z" fill="currentColor"/><path d="M3 19.500h18"/><circle cx="9" cy="19.500" r="2.300" fill="currentColor"/>',
+    skStar: '<path d="M12 3l2.700 6 6.500.600-4.900 4.300 1.500 6.400L12 16.900l-5.800 3.400 1.500-6.400L2.800 9.600 9.300 9z" fill="#ff7a1a"/>',
+    skX: '<path d="M5 5l14 14M19 5L5 19" stroke-width="2.200"/>',
+    skClear: '<path d="M5 3h9l4 4v5"/><path d="M5 3v18h6"/><rect x="12" y="12" width="9" height="9" rx="1.500" fill="currentColor"/><path d="M12 17.500h9" stroke="#58585a"/>',
+    skFit: '<path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><circle cx="11" cy="11" r="4"/><path d="M14 14l3.500 3.500" stroke-width="2.400"/>',
+    skLastBrush: '<path d="M6.500 7.500A8 8 0 0 1 17 6.500M17.500 16.500A8 8 0 0 1 7 17.500M17.500 3.500v3.500H14M6.500 20.500V17H10"/><path d="M4.500 14.500l2-4.500 2 4.500zM15.500 14.500l2-4.500 2 4.500z" fill="currentColor"/>',
+    skLastColour: '<path d="M6.500 7.500A8 8 0 0 1 17 6.500M17.500 16.500A8 8 0 0 1 7 17.500M17.500 3.500v3.500H14M6.500 20.500V17H10"/><circle cx="5" cy="12" r="2.300"/><circle cx="19" cy="12" r="2.300" fill="currentColor"/>',
+    skFlip: '<path d="M12 3v18" stroke-dasharray="3 2"/><rect x="3" y="7" width="6" height="10" fill="currentColor"/><rect x="15" y="7" width="6" height="10"/>',
+    skSym: '<path d="M12 3v18" stroke-dasharray="3 2"/><path d="M8 4c-6 3 0 5 0 8s-6 5 0 8M16 4c6 3 0 5 0 8s6 5 0 8"/>',
+    skImage: '<path d="M14 5H3v15h18V10"/><path d="M3 18l5.500-6 4 4 2.500-2.500 6 6" /><path d="M18.500 2.500v6M15.500 5.500h6" stroke-width="2"/>',
+    skSize: '<rect x="4" y="4" width="16" height="16"/><path d="M9 15l6-6M15 13V9h-4M9 11v4h4"/>',
+    mbFull: '<rect x="2.500" y="2.500" width="19" height="19"/><path d="M14 5.500h4.500V10M18.500 5.500L13 11M10 18.500H5.500V14M5.500 18.500L11 13"/>',
+    mbSwap: '<path d="M15 2.500c-3.500 1.500-6 4-7.300 6.300l1.800 1.700C12 9 14 6.500 15 2.500z" fill="currentColor"/><path d="M7 9.800c-2 0-2.500 1.200-2.700 2.700-.1.800-.6 1.300-1.300 1.700 2.500.8 5.700 0 5.700-2.700z" fill="currentColor"/><path d="M17.500 12.500l4 3.500-4.500 5h-3l-1.500-1.500z" fill="currentColor" stroke="none"/><path d="M18 6.500c1.600.8 2.300 2 2.300 3.500M4.500 17c.5 1.800 2 3 4.500 3"/>',
+    mbSave: '<path d="M12 3v9M8.500 9L12 12.500 15.500 9" stroke-width="2.600"/><rect x="3" y="15.500" width="18" height="5" fill="currentColor"/>',
+    mbFlip: '<path d="M12 4v16" stroke-dasharray="2.500 2"/><path d="M3 7.500L9 12l-6 4.500z" fill="currentColor"/><path d="M21 7.500L15 12l6 4.500z"/>',
+    mbNoRot: '<path d="M12 5a7.500 7.500 0 1 1-7 5" stroke-dasharray="3 2"/><path d="M13.500 2v6L9 5z" fill="currentColor"/><path d="M4 4l16.500 17" stroke-width="2"/>',
+    mbClear: '<path d="M12 6H3.500v14H18v-6"/><path d="M16.500 3.500l5 4.500-5.500 6h-3l-2-2z" fill="currentColor"/>',
+    mbHelp: '<circle cx="12" cy="12" r="9.500"/><path d="M9 9.500c0-4 6-4 6 0 0 2.500-3 2.300-3 5M12 17.500v.3" stroke-width="1.900"/>',
+    mbEdit: '<path d="M9 3h11v15" /><rect x="4" y="6" width="12.500" height="15.500" fill="currentColor"/><path d="M7 11h6.500M7 14h6.500M7 17h6.500" stroke="#3a3b3d"/>',
+    mbSelect: '<path d="M11 19H4V4h14v7" stroke-dasharray="3 2.300"/><path d="M14 14.500h7M14 17.750h7M14 21h7" stroke-width="2.200"/>',
+    mbView: '<path d="M20.500 15.500A9 9 0 1 1 21 11.500" stroke-width="2.400"/><path d="M23.500 13l-3.700 4.800L16 13.500z" fill="currentColor"/><path d="M12 8.500l3.500 3.500-3.500 3.500L8.500 12z" fill="currentColor"/>',
+    mbRuler: '<path d="M16 2.500l5.500 5.500L8 21.500 2.500 16z"/><path d="M13.500 5l2 2M11 7.500l3 3M8.500 10l2 2M6 12.500l3 3"/>',
+    mbPal: '<path d="M12 3c5.500 0 9.500 3.500 9.500 8 0 3-2 4.500-4.500 4.500h-2c-2 0-2 1.500-1.300 2.700.8 1.400 0 2.800-1.700 2.800-5.500 0-9.500-4-9.500-9S6.500 3 12 3z" fill="currentColor"/><path d="M7 12.500v.1M8.500 8v.1M13 6.500v.1M17.200 9v.1" stroke="#3a3b3d" stroke-width="3"/>',
+    mbMat: '<path d="M12 2.500l4.500 2.500v5L12 12.500 7.500 10V5zM7 12l4.500 2.500v5L7 22l-4.500-2.500v-5zM17 12l4.500 2.500v5L17 22l-4.500-2.500v-5zM7.500 5l4.500 2.500L16.500 5M12 7.500v5M2.500 14.500L7 17l4.500-2.500M7 17v5M12.500 14.500L17 17l4.500-2.500M17 17v5" stroke-width="1.300"/>',
+    tbAll: '<path d="M4 4h16v16H4z" stroke-dasharray="3 2.330"/><path d="M7.500 7.500h4v4h-4zM12.500 7.500h4v4h-4zM7.500 12.500h4v4h-4zM12.500 12.500h4v4h-4z" fill="currentColor" stroke="none"/>',
+    tbNone: '<path d="M4 4h16v16H4z" stroke-dasharray="3 2.330"/><path d="M3 3l18 18" stroke-width="2.200"/>',
+    tbInv: '<rect x="3" y="3" width="18" height="18" stroke-width="2.200"/><path d="M7 7h10v10H7z" stroke-dasharray="2.500 1.700"/>',
+    tbOpac: '<path d="M11 18H4V4h14v6" stroke-dasharray="3 2.300"/><rect x="11.500" y="11.500" width="10" height="10" fill="currentColor"/><circle cx="16.500" cy="16.500" r="2.800" fill="#252525" stroke="none"/>',
+    tbExp: '<path d="M4 11V4h16v16h-7" stroke-dasharray="2.500 2"/><rect x="4" y="13" width="7" height="7"/><path d="M12 12l5-5M13 7h4v4"/>',
+    tbCon: '<path d="M4 11V4h16v16h-7"/><path d="M4 13h7v7H4z" stroke-dasharray="2.500 2"/><path d="M17.500 6.500L13 11M17 11h-4V7"/>',
+    tbFillSel: '<path d="M4 4h16v16H4z" stroke-dasharray="3 2.330"/><path d="M7 7h10v10H7z" fill="currentColor" stroke="none"/>',
+    tbFlipV: '<path d="M3 12h18" stroke-dasharray="3 2"/><rect x="7" y="3" width="10" height="6"/><rect x="7" y="15" width="10" height="6" fill="currentColor"/>',
+    tbBg: '<path d="M16 9h5v12H9v-5" fill="currentColor"/><rect x="3" y="3" width="13" height="13" fill="#252525"/>',
+    tbTurnL: '<path d="M12 4.500a7.500 7.500 0 0 1 7.500 7.500"/><path d="M19.500 12a7.500 7.500 0 0 1-15 0" stroke-dasharray="3 2.200"/><path d="M12.500 1v7L7.500 4.500z" fill="currentColor"/>',
+    tbTurnR: '<path d="M12 4.500A7.500 7.500 0 0 0 4.500 12"/><path d="M4.500 12a7.500 7.500 0 0 0 15 0" stroke-dasharray="3 2.200"/><path d="M11.500 1v7l5-3.500z" fill="currentColor"/>',
+    tbOff: '<circle cx="12" cy="12" r="9"/><path d="M5.600 5.600l12.800 12.800"/>',
+    tbMirH: '<path d="M3 12h18" stroke-dasharray="3 2"/><path d="M4 8c3-6 5 0 8 0s5-6 8 0M4 16c3 6 5 0 8 0s5 6 8 0"/>',
+    tbMir4: '<path d="M12 2.500v19M2.500 12h19" stroke-dasharray="3 2"/><path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" stroke-width="2"/>',
+    tb3d: '<path d="M12 2.500l8.500 4.700v9.600L12 21.500l-8.500-4.700V7.200zM3.500 7.200l8.500 4.700 8.500-4.700M12 11.900v9.600"/>',
+    tbDots: '<path d="M5 12v.1M12 12v.1M19 12v.1" stroke-width="4"/>'
+});
+/* Brush pictures: left half of a 12 x 14 sprite, mirrored. */
+const TB_INK = { k: '#2b2b2e', w: '#d9a066', W: '#f3d2ae', b: '#2563b8', B: '#5aa2f2', g: '#b98a2c', y: '#f2cf63', s: '#8d949e', S: '#d5dae0', p: '#ea6f88', P: '#ffb3c1', n: '#6b3f1f', N: '#a8703d', r: '#b83227', R: '#ef6a55', c: '#18a4c9', C: '#8fe3f5', t: '#17756f', T: '#3dbcb2' };
+const TB_SPRITES = {
+    pencil: '.....k .....k ....kk ....wW ...wWW ...wWW ..wwWW ..wWWW ..kbkB ..kbbB ..kbbB ..kbbB ..kbbB ..kkkk',
+    brush: '.....n ....nN ....nN ...nNN ...nNN ..nnNN ..nNNN ...nNN ...kgy ...kgy ..kggy ..krrR ..krrR ..kkkk',
+    softBrush: '..c..C .c..c. ...c.C ....c. .....k ....kS ....kS ...ksS ..kssS ..kkkk ..kttT ..kttT ..kttT ..kkkk',
+    hardEraser: '.kkkkk .kpppP .kpppP .kpppP .kpppP .kpppP .kkkkk .kssSS .ksksk .kssSS .kkkkk .kbbbB .kbbbB .kkkkk',
+    softEraser: '...kkk ..kSSW .kSSWW .kSSWW .kSSWW .kSSWW .kkkkk .kssSS .ksksk .kssSS .kkkkk .kttTT .kttTT .kkkkk',
+    line: '.....k .....k .....s ....ks ....kS ....kS ...ksS ...ksS ..kkkk ..kggy ..kkkk ..kssS ..kssS ..kkkk',
+    bucket: '...kkk ..k... .k.... .k.... kkkkkk kcccCC kCcccC kSCcSC .kSSSS .ksSSS .ksSSS .ksSSS .kssSS ..kkkk',
+    eyedrop: '.....C .....c ....kC ....kc ....kc ....kc ....kS ....kS ...kkk ..krrR ..krrR ..krrR ...krR ....kk',
+    vpen: '.....g ....gy ....gy ...ggk ...gyk ..ggyk ..ggyk ..ggyy ...ggy ..kkkk ..kbbB ..kbbB ..kbbB ..kkkk'
+};
+const tbSpriteCache = {};
+function tbSprite(id) {
+    if (!TB_SPRITES[id]) return pnIcon(id === 'rect' || id === 'ellipse' ? 'shapes' : id);
+    if (tbSpriteCache[id]) return tbSpriteCache[id];
+    let out = '';
+    TB_SPRITES[id].split(' ').forEach((row, y) => {
+        const full = row + [...row].reverse().join('');
+        for (let x = 0; x < 12;) { let n = 1; while (x + n < 12 && full[x + n] === full[x]) n++; if (full[x] !== '.') out += '<rect x="' + x + '" y="' + y + '" width="' + n + '" height="1" fill="' + TB_INK[full[x]] + '"/>'; x += n; }
+    });
+    return tbSpriteCache[id] = '<svg class="tb-px" viewBox="0 0 12 14" aria-hidden="true">' + out + '</svg>';
+}
+function tbStyle() { return pnPrefs.on ? pnPrefs.style : 'classic'; }
+function tbOwn() { return pnPrefs.on && pnPrefs.style !== 'paintnet'; }
+function setToolbarStyle(name) {
+    pnPrefs.on = name !== 'classic'; if (TB_STYLES.includes(name)) pnPrefs.style = name;
+    pnSavePrefs(); closePanel(); closeDrawer(); tbClose(); document.body.classList.remove('sk-full'); pnApply();
+    if (pnEditorShown() && container && gridW) updateRotationFab();
+}
+function tbLayout() {
+    const s = document.body.style, own = tbOwn(), full = document.body.classList.contains('sk-full'), low = window.innerHeight <= 520;
+    if (!own) { ['--pn-top', '--pn-bottom', '--pn-left', '--sk-pal-top'].forEach(k => s.removeProperty(k)); return { x: 0, y: 0, bottom: 0 }; }
+    const sk = pnPrefs.style === 'sketchbook', side = pnPrefs.tools && !full ? (sk ? 51 : 46) : 0;
+    const top = full ? 8 : sk ? 110 : 46, bottom = sk ? 52 : full ? 8 : low ? 50 : 96;
+    s.setProperty('--pn-top', top + 'px'); s.setProperty('--pn-bottom', bottom + 'px'); s.setProperty('--pn-left', side + 'px'); s.setProperty('--sk-pal-top', (low ? 64 : 118) + 'px');
+    return { x: side, y: full ? 0 : sk ? 112 : low ? 50 : 96, bottom };
+}
+function tbIsBrush() { return TB_BRUSHES.includes(currentTool); }
+function tbToolName() { return TB_NAMES[currentTool] || pnCurrent().name; }
+function tbRange(kind) { return pnOptionDefs().find(d => d.type === 'range' && (kind === 'size' ? /width/i : kind === 'opacity' ? /opacity/i : /softness/i).test(d.label)); }
+function tbAllowed(id) { return !profileToolFallback()[id]; }
+function tbToolOf(id) { return pnToolset().find(t => t.ids.includes(id) || t.id === id); }
+function tbPick(id) {
+    const t = tbToolOf(id); if (!t) return;
+    if (!pnToolEnabled(t)) { showAppToast(t.name + ' doesn\'t work on this kind of layer.', 2500); return; }
+    if (t.act) { pnPickTool(t); return; }
+    if (openPanelName && openPanelName !== 'layers') closePanel();
+    handleToolBtn(t.ids.includes(id) ? id : pnLast[t.id] || t.ids[0]); pnSync();
+}
+function tbLastTool() {
+    if (tbPrevTool && tbToolOf(tbPrevTool)) tbPick(tbPrevTool); else showAppToast('No earlier tool to go back to on this layer.', 2000);
+}
+function tbToggleEraser() {
+    if (pnIsVector()) { showAppToast('Vector lines are removed with Edit Points, not the eraser.', 3000); return; }
+    if (currentTool === 'hardEraser' || currentTool === 'softEraser') tbPick(tbPrevTool && !/Eraser$/.test(tbPrevTool) && tbToolOf(tbPrevTool) ? tbPrevTool : 'pencil');
+    else tbPick(pnLast.eraser);
+}
+/* ---- popovers ---- */
+function tbClose() {
+    tbPop = null; tbMarkArm = false;
+    ['skTools', 'skLib', 'mbTools', 'mbPop'].forEach(id => pnEl(id).classList.remove('open'));
+    document.body.classList.remove('tb-pop-open', 'sk-mark');
+}
+function tbOpen(which) {
+    const was = tbPop; tbClose(); pnCloseMenu();
+    if (was === which) { pnSync(); return; }
+    if (openPanelName && openPanelName !== 'layers') closePanel();
+    tbPop = which; document.body.classList.add('tb-pop-open');
+    if (which === 'skMark') { document.body.classList.add('sk-mark'); tbPlaceMark(); } else pnEl(which.split(':')[0]).classList.add('open');
+    tbLibKey = ''; pnSyncNow(); if (which.startsWith('mbPop:')) tbPlacePop();
+}
+function tbPanel(name) { tbClose(); togglePanel(name); }
+/* ---- drag controls ---- */
+function tbHud(text, dot) {
+    const h = pnEl('tbHud'), i = h.firstElementChild; h.lastElementChild.textContent = text; h.classList.add('show');
+    i.style.display = dot ? '' : 'none';
+    if (dot) { const d = Math.max(3, Math.min(260, dot.size)); i.style.width = i.style.height = d + 'px'; i.style.background = dot.colour; i.style.opacity = dot.alpha == null ? 1 : Math.max(.12, dot.alpha); }
+    clearTimeout(tbHudTimer); tbHudTimer = setTimeout(() => h.classList.remove('show'), 700);
+}
+function tbBrushHud(text) {
+    const s = tbRange('size'), a = tbRange('opacity');
+    tbHud(text, s ? { size: s.get() * viewCam.zoom, colour: /Eraser$/.test(currentTool) ? '#ffffff' : pnPrimaryColour() || '#ffffff', alpha: a ? a.get() / 100 : 1 } : null);
+}
+function tbDrag(el, o) {
+    let id = null, x0 = 0, y0 = 0, axis = null, moved = false;
+    el.addEventListener('pointerdown', e => {
+        if (id !== null || e.button > 0) return;
+        e.preventDefault(); id = e.pointerId; x0 = e.clientX; y0 = e.clientY; axis = null; moved = false; tbDragging = true;
+        try { el.setPointerCapture(id); } catch (_) {}
+        o.start(e);
+    });
+    el.addEventListener('pointermove', e => {
+        if (e.pointerId !== id) return;
+        const dx = e.clientX - x0, dy = y0 - e.clientY;
+        if (!axis) { if (Math.hypot(dx, dy) < 6) return; axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; moved = true; }
+        o.move(axis, dx, dy, e);
+    });
+    const stop = (e, tap) => { if (e.pointerId !== id) return; id = null; tbDragging = false; if (o.end) o.end(moved); if (tap && !moved && o.tap) o.tap(); pnSync(); };
+    el.addEventListener('pointerup', e => stop(e, true)); el.addEventListener('pointercancel', e => stop(e, false));
+    el.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && o.tap) { e.preventDefault(); o.tap(); } });
+}
+function tbBrushDrag(el, tap, only) {
+    let size, op, s0, a0;
+    tbDrag(el, {
+        start() { size = tbRange('size'); op = tbRange('opacity'); s0 = size ? size.get() : 0; a0 = op ? op.get() : 0; },
+        move(axis, dx, dy) {
+            const opMode = only ? only === 'opacity' : axis === 'x', d = only ? dy : axis === 'x' ? dx : dy;
+            if (opMode) {
+                if (!op) { tbHud(tbToolName() + ' always paints at 100% here'); return; }
+                op.set(Math.max(op.min, Math.min(op.max, Math.round(a0 + d * .7)))); tbBrushHud(op.label + ' ' + op.get() + '%');
+            } else {
+                if (!size) { tbHud(currentTool === 'pencil' || currentTool === 'hardEraser' ? tbToolName() + ' is always 1 px' : tbToolName() + ' has no size'); return; }
+                size.set(Math.max(size.min, Math.min(size.max, Math.round(s0 * Math.pow(2, d / 45))))); tbBrushHud(size.get() + ' px');
+            }
+            pnSyncNow();
+        },
+        tap
+    });
+}
+function tbReadColour() {
+    const c = pnPrimaryColour(); if (typeof c !== 'string' || c.toUpperCase() === tbHsv.hex) return;
+    const p = parseStoredColor(c); if (!p) return;
+    const q = krtRgbToHsv(p.r, p.g, p.b); if (q.s > .001 && q.v > .001) tbHsv.h = q.h; if (q.v > .001) tbHsv.s = q.s; tbHsv.v = q.v; tbHsv.hex = c.toUpperCase();
+}
+function tbPutColour(done) {
+    const c = krtHsvToRgb(tbHsv.h, tbHsv.s, tbHsv.v); let hex = rgbToHexBytes(Math.round(c.r), Math.round(c.g), Math.round(c.b)).toUpperCase();
+    if (selectedProfile === 'mapart') hex = (mapartSnapColor(hex) || hex).toUpperCase();
+    tbHsv.hex = hex; const erasing = currentTool === 'hardEraser' || currentTool === 'softEraser';
+    if (done) { handleSwatchClick(hex); if (erasing) selectedColor = null; updateUI(); }
+    else { lastNonTransparentColor = hex; if (!erasing) selectedColor = hex; }
+    return hex;
+}
+function tbColourDrag(el, tap) {
+    let s0, v0;
+    tbDrag(el, {
+        start() { tbReadColour(); s0 = tbHsv.s; v0 = tbHsv.v; },
+        move(axis, dx, dy) {
+            if (axis === 'y') tbHsv.v = Math.max(0, Math.min(1, v0 + dy / 160)); else tbHsv.s = Math.max(0, Math.min(1, s0 + dx / 160));
+            const hex = tbPutColour(false); tbHud(axis === 'y' ? 'Brightness ' + Math.round(tbHsv.v * 100) + '%' : 'Saturation ' + Math.round(tbHsv.s * 100) + '%', { size: 90, colour: hex }); pnSyncNow();
+        },
+        end(moved) { if (moved) tbPutColour(true); }, tap
+    });
+}
+/* ---- SketchBook ---- */
+function tbSkCards() {
+    if (pnIsVector()) return PN_VECTOR_TOOLS.map(t => ({ icon: t.id, name: t.name, tool: t.ids[0] })).concat([{ icon: 'grid', name: 'Pixel Grid', fn: toggleGridLines, on: showGridLines }]);
+    return [
+        { icon: 'select', name: 'Selection', tool: 'select' }, { icon: 'lasso', name: 'Lasso', tool: 'lasso' }, { icon: 'wand', name: 'Magic Wand', tool: 'wand' },
+        { icon: 'move', name: 'Transform', tool: 'move' }, { icon: 'bucket', name: 'Fill', tool: 'bucket' }, { icon: 'vgradient', name: 'Gradient', tool: 'vgradient' },
+        { icon: 'line', name: 'Line', tool: 'line' }, { icon: 'shapes', name: 'Shapes', tool: 'shapes' }, { icon: 'skSym', name: 'Symmetry', fn: () => openDrawer('tools') },
+        { icon: 'colorToAlpha', name: 'Colour to Alpha', tool: 'colorToAlpha' }, { icon: 'skImage', name: 'Import Image', fn: () => pnEl('refInput').click() }, { icon: 'paste', name: 'Paste', fn: () => pnPaste(false) },
+        { icon: 'pan', name: 'Pan', tool: 'pan' }, { icon: 'grid', name: 'Pixel Grid', fn: toggleGridLines, on: showGridLines }, { icon: 'skSize', name: 'Canvas Size', fn: openResizeFromEditor }
+    ];
+}
+function tbCards(host, cards) {
+    host.innerHTML = '';
+    cards.forEach(c => {
+        const b = document.createElement('button'), t = c.tool && tbToolOf(c.tool); b.innerHTML = pnIcon(c.icon) + '<span>' + c.name + '</span>'; b.dataset.tb = c.tool || c.name; b.setAttribute('role', 'menuitem');
+        b.classList.toggle('on', !!c.on || !!t && !t.act && (t.id === c.tool ? t.ids.includes(currentTool) : c.tool === currentTool)); if (t && !pnToolEnabled(t)) b.setAttribute('aria-disabled', 'true');
+        b.disabled = !!c.off;
+        b.onclick = () => {
+            if (c.arm && !b.classList.contains('arm')) { b.classList.add('arm'); b.lastElementChild.textContent = c.arm; return; }
+            if (!c.stay) tbClose(); uiAction(c.fn || (() => tbPick(c.tool))); pnSync(); };
+        host.appendChild(b);
+    });
+}
+function tbLibGroups() {
+    return pnIsVector() ? [['Vector', ['vpen', 'vshape', 'vedit', 'vmove', 'vgradient']]] : [['Draw', ['pencil', 'brush', 'softBrush', 'line']], ['Erase', ['hardEraser', 'softEraser']], ['Fill and pick', ['bucket', 'vgradient', 'eyedrop']]];
+}
+function tbLibLabel(id) { return TB_NAMES[id] || (tbToolOf(id) || {}).name || id; }
+function tbBrushButton(id) {
+    const b = document.createElement('button'), t = tbToolOf(id); b.dataset.tb = id; b.innerHTML = tbSprite(id); b.title = tbLibLabel(id); b.setAttribute('aria-label', tbLibLabel(id));
+    b.setAttribute('aria-disabled', String(!t || !pnToolEnabled(t))); b.classList.toggle('on', currentTool === id); b.setAttribute('aria-pressed', String(currentTool === id));
+    return b;
+}
+function tbRenderPal() {
+    const ids = (pnIsVector() ? ['vpen', 'vshape', 'vedit', 'vmove', 'eyedrop', 'pan'] : ['pencil', 'brush', 'softBrush', 'hardEraser', 'softEraser', 'line', 'bucket', 'eyedrop', 'pan']).filter(tbAllowed);
+    const key = [ids, currentTool, activeLayerId, selectedProfile].join(); if (key === tbPalKey) return; tbPalKey = key;
+    const list = pnEl('skPalList'), keep = list.scrollTop; list.innerHTML = '';
+    ids.forEach(id => { const b = tbBrushButton(id); b.onclick = () => uiAction(() => tbPick(id)); list.appendChild(b); }); list.scrollTop = keep;
+}
+function tbDrawStroke() {
+    const cv = pnEl('skStroke'), g = cv.getContext('2d'), size = tbRange('size'), soft = tbRange('soft'), op = tbRange('opacity'), er = /Eraser$/.test(currentTool), c = er ? '#9a9a9d' : pnPrimaryColour() || '#111111';
+    g.clearRect(0, 0, cv.width, cv.height);
+    if (!tbIsBrush() && currentTool !== 'vpen' && currentTool !== 'line') { g.fillStyle = c; g.fillRect(12, 9, 126, 10); return; }
+    const r = Math.max(.5, Math.min(12, (size ? size.get() : 1) / 2)), a = op ? op.get() / 100 : 1, edge = soft ? soft.get() / 100 : 0, seen = new Map();
+    for (let i = 14; i <= 136; i++) {
+        const cy = 14 + (currentTool === 'line' ? 0 : Math.sin((i - 14) / 122 * Math.PI * 2) * Math.max(0, 11 - r) * .8), k = Math.ceil(r);
+        for (let x = -k; x <= k; x++) for (let y = -k; y <= k; y++) { const d = Math.hypot(x, y); if (d > r) continue; const q = (i + x) + ',' + Math.round(cy + y), al = edge ? a * Math.pow(Math.min(1, (1 - d / (r + .5)) / edge), 2) : a; if (!(seen.get(q) >= al)) seen.set(q, al); }
+    }
+    g.fillStyle = c; seen.forEach((al, q) => { const [x, y] = q.split(','); g.globalAlpha = al; g.fillRect(+x, +y, 1, 1); }); g.globalAlpha = 1;
+}
+function tbRenderLib() {
+    if (tbPop !== 'skLib') return;
+    pnEl('skLib').classList.toggle('props', tbLibTab === 'props'); [...pnEl('skLibTabs').children].forEach(b => { const on = b.dataset.tab === tbLibTab; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    tbDrawStroke();
+    const key = [tbLibTab, currentTool, activeLayerId, selectedProfile].join(), body = pnEl('skLibBody');
+    if (key === tbLibKey) { body.querySelectorAll('.sk-prop').forEach(w => { const d = pnOptionDefs().find(x => x.label === w.dataset.label); if (d && d.get) { w.children[1].textContent = d.get() + d.unit; if (!pnSliding) w.children[2].value = d.get(); } }); return; }
+    tbLibKey = key; body.innerHTML = '';
+    const grp = tbLibGroups().find(g => g[1].includes(currentTool));
+    pnEl('skLibName').innerHTML = tbSprite(currentTool) + '<div><strong>' + tbToolName() + '</strong><small>' + (grp ? grp[0] : 'Tool') + '</small></div>';
+    if (tbLibTab === 'lib') {
+        tbLibGroups().forEach(([name, ids]) => {
+            const h = document.createElement('h4'), g = document.createElement('div'); h.textContent = name; g.className = 'sk-libgrid';
+            ids.filter(tbAllowed).forEach(id => { const b = tbBrushButton(id), s = document.createElement('span'); s.textContent = tbLibLabel(id); b.appendChild(s); b.onclick = () => { uiAction(() => tbPick(id)); pnSyncNow(); }; g.appendChild(b); });
+            body.append(h, g);
+        });
+        return;
+    }
+    const defs = pnOptionDefs().filter(d => d.type === 'range');
+    if (!defs.length) { const p = document.createElement('p'); p.textContent = currentTool === 'pencil' || currentTool === 'hardEraser' ? tbToolName() + ' always works one pixel at a time. Pick a brush or the soft eraser to change the size.' : 'Nothing to set here for ' + tbToolName() + '.'; body.appendChild(p); return; }
+    defs.forEach(d => {
+        const w = document.createElement('label'), a = document.createElement('span'), v = document.createElement('span'), i = document.createElement('input'); w.className = 'sk-prop'; w.dataset.label = d.label;
+        a.textContent = /width/i.test(d.label) ? 'Size' : d.label; v.textContent = d.get() + d.unit; i.type = 'range'; i.min = d.min; i.max = d.max; i.value = d.get(); i.setAttribute('aria-label', a.textContent);
+        i.onpointerdown = () => { pnSliding = true; }; i.oninput = () => { d.set(+i.value); v.textContent = d.get() + d.unit; tbDrawStroke(); }; i.onchange = i.onpointerup = i.onpointercancel = () => { pnSliding = false; pnSync(); };
+        w.append(a, v, i); body.appendChild(w);
+    });
+    if (tbIsBrush()) {
+        const r = document.createElement('button'); r.id = 'skReset'; r.textContent = 'Reset';
+        r.onclick = () => uiAction(() => { const S = window.pixelToolState; ({ brush: ['brushSize'], softBrush: ['brushSize', 'brushSoftness'], softEraser: ['softEraserSize', 'softEraserSoftness'] }[currentTool] || []).forEach(k => { S[k] = TB_DEFAULTS[k]; const e = pnEl('pixel-' + k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())); if (e) e.value = S[k]; }); if (toolOpacityAllowed()) setToolOpacity(currentTool, 100); tbLibKey = ''; updateUI(); pnSync(); });
+        body.appendChild(r);
+    }
+}
+const TB_MARK = [
+    ['last', 'skLastBrush', 'Last tool', tbLastTool], ['erase', 'eraser', 'Eraser', tbToggleEraser], ['pick', 'eyedrop', 'Pick colour', () => tbPick('eyedrop')], ['colour', 'skLastColour', 'Last colour', pnSwapColours], ['flip', 'skFlip', 'Flip layer', flipActiveLayerH],
+    ['clear', 'skClear', 'Clear layer', executeClear, 1], ['fit', 'skFit', 'Fit view', pnFitWindow], ['undo', 'skUndo', '', undo, 1], ['redo', 'skRedo', '', redo, 1]
+];
+function tbPlaceMark() {
+    const r = Math.min(104, window.innerWidth / 2 - 63), cx = window.innerWidth / 2;
+    pnEl('skMark').querySelectorAll('[data-mk]').forEach((b, i) => { if (i > 4) return; const a = Math.PI * (1 - i / 4); b.style.left = cx + Math.cos(a) * r - 27 + 'px'; b.style.bottom = 'calc(' + (3 + Math.sin(a) * r * 1.15 + (i === 0 || i === 4 ? 16 : 0)) + 'px + var(--pn-sab))'; });
+}
+function tbMarkTap(m, b) {
+    if (m[0] === 'clear' && !tbMarkArm) { tbMarkArm = true; b.classList.add('arm'); b.querySelector('span').textContent = 'Tap again'; return; }
+    if (m[0] !== 'undo' && m[0] !== 'redo') tbClose();
+    uiAction(m[3]); pnSync();
+}
+function tbFull(on) { tbClose(); if (on) closePanel(); document.body.classList.toggle('sk-full', on); tbLayout(); pnSync(); }
+/* ---- MediBang ---- */
+/* Selection masks, one tile at a time so big canvases never need a whole-picture array. */
+function tbBuildMask(fn) {
+    const m = new SelMask(), a = new Uint8Array(TILE_CELLS);
+    for (let y0 = 0; y0 < gridH; y0 += TILE_SIZE) for (let x0 = 0; x0 < gridW; x0 += TILE_SIZE) {
+        const w = Math.min(TILE_SIZE, gridW - x0), h = Math.min(TILE_SIZE, gridH - y0); let any = 0;
+        for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) any |= a[i] = fn(x0 + x, y0 + y) ? 1 : 0;
+        if (any) m.addWindow(a, x0, y0, w, h);
+    }
+    return m;
+}
+function tbSelected() {
+    if (hasWandSelection()) { const m = wandSelection; return (x, y) => m.get(x, y); }
+    const s = selection; return s ? (x, y) => x >= s.x0 && x <= s.x1 && y >= s.y0 && y <= s.y1 && x >= 0 && y >= 0 && x < gridW && y < gridH : () => 0;
+}
+function tbUseMask(m, empty) {
+    if (!m.count) { showAppToast(empty, 2500); return; }
+    const before = selectionSnapshot(); applySelectionMask(m, 'replace'); updateSelectionBox(); updateSelectionToolsVisibility(); recordSelectionUndo(before, selectionSnapshot()); pnSync();
+}
+function tbInvertSelection() { const at = tbSelected(); tbUseMask(tbBuildMask((x, y) => !at(x, y)), 'Everything is selected, so there is nothing left to invert to.'); }
+function tbSelectOpaque() { const l = activeLayer(); if (!isPixelLike(l)) return; const at = pnPixelReader(l); tbUseMask(tbBuildMask((x, y) => at(x, y) >>> 24), 'This layer is empty.'); }
+function tbGrowSelection(out) {
+    const at = tbSelected(), near = (x, y) => [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)];
+    tbUseMask(tbBuildMask(out ? (x, y) => at(x, y) || at(x - 1, y) || at(x + 1, y) || at(x, y - 1) || at(x, y + 1) : (x, y) => at(x, y) && at(x - 1, y) && at(x + 1, y) && at(x, y - 1) && at(x, y + 1)), 'The selection is too small to shrink any more.');
+}
+function tbTurnView(d) { setCamera({ rot: (Math.round(viewCam.rot) + d + 360) % 360 }); }
+function tbSaveGallery() {
+    if (spriteAnimFrameEditSnapshot) { showAppToast('Finish editing this frame first.', 2500); return; }
+    if (isUntouchedExample()) { showAppToast('Nothing has changed in this example yet.', 2500); return; }
+    try {
+        const old = currentProjectId ? projectStore.find(p => p.id === currentProjectId) : null;
+        currentProjectId = saveCurrentStateToStore(old ? old.id : null, currentProjectName || (old && old.name)); showAppToast('Saved to the gallery.', 1800);
+    } catch (e) { showAppToast('Couldn\'t save: ' + (e && e.message), 4000); }
+}
+const TB_POPS = {
+    edit: ['mbEdit', 'Edit', () => { const l = activeLayer(), px = isPixelLike(l), flip = px || l && l.type === 'reference'; return [
+        { icon: 'cut', name: 'Cut', fn: pnCut, off: !px }, { icon: 'copy', name: 'Copy', fn: pnCopy, off: !px }, { icon: 'paste', name: 'Paste', fn: () => pnPaste(false) }, { icon: 'skLayers', name: 'Paste as Layer', fn: () => pnPaste(true) },
+        { icon: 'skFlip', name: 'Flip Horizontal', fn: flipActiveLayerH, off: !flip }, { icon: 'tbFlipV', name: 'Flip Vertical', fn: flipActiveLayerV, off: !flip }, { icon: 'move', name: 'Transform', fn: () => xfOpen(), off: !flip }, { icon: 'history', name: 'History', fn: () => openPanel('history') },
+        { icon: 'skSize', name: 'Canvas Size', fn: openResizeFromEditor }, { icon: 'tbBg', name: 'Background Colour', fn: () => { openPanel('colors'); if (!backgroundPickMode) toggleBackgroundPickMode(); } }, { icon: 'grid', name: 'Pixel Grid', fn: toggleGridLines, on: showGridLines } ]; }, 4],
+    sel: ['mbSelect', 'Selection', () => { const sel = pnHasSelection(), px = isPixelLike(activeLayer()), vec = pnIsVector(); return [
+        { icon: 'tbAll', name: 'Select All', fn: pnSelectAll, off: vec }, { icon: 'tbNone', name: 'Deselect', fn: deselect, off: !sel }, { icon: 'tbInv', name: 'Invert Selection', fn: tbInvertSelection, off: vec || !sel },
+        { icon: 'tbOpac', name: 'From Layer Opacity', fn: tbSelectOpaque, off: !px }, { icon: 'tbExp', name: 'Expand 1 px', fn: () => tbGrowSelection(true), off: !sel, stay: 1 }, { icon: 'tbCon', name: 'Contract 1 px', fn: () => tbGrowSelection(false), off: !sel, stay: 1 },
+        { icon: 'tbFillSel', name: 'Fill', fn: pnFillSelection, off: !sel || !px }, { icon: 'mbClear', name: 'Erase', fn: pnEraseSelection, off: !sel || !px }, { icon: 'move', name: 'Transform', fn: () => xfOpen(), off: !sel } ]; }, 3],
+    view: ['mbView', 'Rotate and flip', () => { const l = activeLayer(); return [
+        { icon: 'tbTurnL', name: 'Rotate Left', fn: () => tbTurnView(-15), stay: 1 }, { icon: 'tbTurnR', name: 'Rotate Right', fn: () => tbTurnView(15), stay: 1 },
+        { icon: 'mbFlip', name: 'Flip Layer', fn: flipActiveLayerH, off: !(isPixelLike(l) || l && l.type === 'reference') }, { icon: 'mbNoRot', name: 'Rotate Back', fn: resetCanvasRotation, off: !viewCam.rot, stay: 1 } ]; }, 2],
+    ruler: ['mbRuler', 'Rulers and mirror', () => { const l = activeLayer(), px = isPixelLike(l), ax = l && l.mirror && l.mirror.axis || 'off', mir = (a, icon, name) => ({ icon, name, fn: () => setMirrorAxis(a), on: px && ax === a, off: !px }); return [
+        mir('off', 'tbOff', 'Off'), mir('v', 'skSym', 'Mirror Sideways'), mir('h', 'tbMirH', 'Mirror Up / Down'), mir('both', 'tbMir4', '4-Way Mirror'), { icon: 'line', name: 'Line', tool: 'line' }, { icon: 'tbRect', name: 'Rectangle', tool: 'rect' },
+        { icon: 'tbEllipse', name: 'Ellipse', tool: 'ellipse' }, { icon: 'grid', name: 'Pixel Grid', fn: toggleGridLines, on: showGridLines }, { icon: 'tbDots', name: 'Other', fn: () => openDrawer('tools') } ].filter(c => !c.tool || tbToolOf(c.tool)); }, 3],
+    mat: ['mbMat', 'Import', () => [{ icon: 'skImage', name: 'Image', fn: () => pnEl('refInput').click() }, { icon: 'tb3d', name: '3D Model', fn: () => pnEl('model3dInput').click() }, { icon: 'paste', name: 'Paste', fn: () => pnPaste(false) }], 3]
+};
+PN_ICONS.tbEllipse = '<ellipse cx="12" cy="12" rx="9" ry="7"/>'; PN_ICONS.tbRect = '<rect x="3.500" y="5" width="17" height="14"/>';
+function tbRenderPop() { const p = TB_POPS[tbPop.slice(6)]; tbCards(pnEl('mbPop'), p[2]()); }
+function tbPlacePop() {
+    const k = tbPop.slice(6), p = TB_POPS[k], e = pnEl('mbPop'), r = pnEl('mb-' + k).getBoundingClientRect(), low = window.innerHeight <= 520, n = e.children.length, cols = low ? Math.min(n, 6) : p[3], w = Math.min(window.innerWidth - 12, cols * 82 + 20);
+    e.setAttribute('aria-label', p[1]); e.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)'; e.style.width = w + 'px';
+    const mid = r.left + r.width / 2, left = Math.max(6, Math.min(mid - w / 2, window.innerWidth - w - 6)); e.style.left = left + 'px'; e.style.bottom = window.innerHeight - r.top + 6 + 'px'; e.style.setProperty('--ax', Math.max(26, Math.min(w - 26, mid - left)) + 'px');
+}
+let tbDockPanel = 'layers';
+function tbDock() {
+    if (openPanelName === 'colors' || openPanelName === 'layers') tbDockPanel = openPanelName;
+    const w = openPanelName === 'colors' || openPanelName === 'layers' ? pnEl('panel-' + openPanelName).offsetWidth : 0;
+    document.body.style.setProperty('--mb-dock', w + 'px');
+}
+function tbChip() { if (pnPrefs.style === 'medibang') tbOpen('mbTools'); else pnToggleTools(); }
+/* ---- sync ---- */
+function tbSync() {
+    if (currentTool !== tbNowTool) { if (tbNowTool && tbNowTool !== 'eyedrop' && tbNowTool !== 'pan') tbPrevTool = tbNowTool; tbNowTool = currentTool; }
+    if (!tbOwn()) return;
+    const press = (id, v) => { const b = pnEl(id); b.classList.toggle('on', !!v); b.setAttribute('aria-pressed', String(!!v)); };
+    const size = tbRange('size'), op = tbRange('opacity'), c = pnPrimaryColour(), num = size ? String(size.get()) : currentTool === 'pencil' || currentTool === 'hardEraser' ? '1' : '';
+    if (!tbDragging) tbReadColour();
+    if (pnPrefs.style === 'sketchbook') {
+        document.body.classList.toggle('sk-opts', !tbIsBrush() && pnOptionDefs().some(d => d.type !== 'hint'));
+        tbRenderPal(); if (tbPop === 'skTools') tbCards(pnEl('skTools'), tbSkCards()); tbRenderLib();
+        pnEl('skUndo').disabled = !undoStack.length; pnEl('skRedo').disabled = !redoStack.length;
+        press('skToolsBtn', tbPop === 'skTools'); press('skLibBtn', tbPop === 'skLib'); press('skColour', openPanelName === 'colors'); press('skLayersBtn', openPanelName === 'layers');
+        pnPaintChip(pnEl('skWheel').firstElementChild, c); pnPaintChip(pnEl('skCol'), c);
+        pnEl('skPuck').innerHTML = pnEl('skBig').innerHTML = '<b>' + num + '</b>' + tbSprite(currentTool);
+        pnEl('skMark').querySelectorAll('[data-mk]').forEach(b => {
+            const k = b.dataset.mk, l = activeLayer();
+            if (k === 'undo') b.disabled = !undoStack.length; if (k === 'redo') b.disabled = !redoStack.length; if (k === 'clear') { b.disabled = !isPixelLike(l); if (!tbMarkArm) { b.classList.remove('arm'); b.querySelector('span').textContent = 'Clear layer'; } }
+            if (k === 'flip') b.disabled = !(isPixelLike(l) || l && l.type === 'reference');
+        });
+    } else {
+        if (tbPop === 'mbTools') tbCards(pnEl('mbTools'), pnToolset().map(t => ({ icon: t.id, name: TB_SHORT[t.id] || t.name, tool: t.id })));
+        if (tbPop && tbPop.startsWith('mbPop:')) tbRenderPop();
+        tbRenderLib(); tbDock(); document.body.classList.toggle('mb-brush', tbIsBrush()); pnEl('mbName').textContent = tbToolName();
+        pnEl('mbUndo').disabled = !undoStack.length; pnEl('mbRedo').disabled = !redoStack.length; pnEl('mbClear').disabled = !isPixelLike(activeLayer()); pnEl('mbNoRot').disabled = !viewCam.rot;
+        press('mbErase', /Eraser$/.test(currentTool)); press('mbPick', currentTool === 'eyedrop'); press('mbColour', openPanelName === 'colors'); press('mbLayers', openPanelName === 'layers');
+        Object.keys(TB_POPS).forEach(k => press('mb-' + k, tbPop === 'mbPop:' + k));
+        pnPaintChip(pnEl('mbChip'), c);
+        const dot = Math.max(2, Math.min(38, +num || 0)), fill = /Eraser$/.test(currentTool) ? '#9a9a9d' : c || '#9a9a9d', one = currentTool === 'pencil' || currentTool === 'hardEraser';
+        pnEl('mbSize').innerHTML = (num ? '<i style="width:' + dot + 'px;height:' + dot + 'px;background:' + fill + '"' + (one ? ' class="sq"' : '') + '></i>' : '') + '<span>' + (num ? num + '\npx' : '-') + '</span>';
+        pnEl('mbSoft').innerHTML = '<i style="width:42px;height:42px;background:' + fill + ';opacity:' + (op ? Math.max(.08, op.get() / 100) : 1) + '"></i><span>' + (op ? op.get() + '\n%' : '100\n%') + '</span>';
+        pnEl('mbSize').setAttribute('aria-disabled', String(!size)); pnEl('mbSoft').setAttribute('aria-disabled', String(!op));
+        const h = Math.round(tbHsv.h), css = q => 'rgb(' + [q.r, q.g, q.b].map(Math.round).join() + ')';
+        const g = { h: 'linear-gradient(#f00,#ff0 17%,#0f0 33%,#0ff 50%,#00f 67%,#f0f 83%,#f00)', s: 'linear-gradient(' + css(krtHsvToRgb(h, 0, Math.max(.35, tbHsv.v))) + ',' + css(krtHsvToRgb(h, 1, Math.max(.35, tbHsv.v))) + ')', v: 'linear-gradient(#000,' + css(krtHsvToRgb(h, tbHsv.s, 1)) + ')' };
+        document.querySelectorAll('.mb-strip').forEach(e => { const k = e.dataset.ch, f = k === 'h' ? tbHsv.h / 360 : tbHsv[k]; e.style.setProperty('--g', g[k]); e.firstElementChild.style.top = f * 100 + '%'; e.setAttribute('aria-valuenow', String(Math.round(k === 'h' ? tbHsv.h : tbHsv[k] * 100))); });
+    }
+}
+function tbApply() {
+    document.body.classList.toggle('sk', tbStyle() === 'sketchbook'); document.body.classList.toggle('mb', tbStyle() === 'medibang');
+    if (!tbOwn()) document.body.classList.remove('sk-full'); if (tbStyle() !== 'sketchbook') document.body.classList.remove('sk-opts'); if (tbStyle() !== 'medibang') { document.body.classList.remove('mb-brush'); document.body.style.removeProperty('--mb-dock'); }
+    tbLayout(); tbPalKey = tbLibKey = '';
+    [['Paintnet', 'paintnet'], ['Sketchbook', 'sketchbook'], ['Medibang', 'medibang'], ['Classic', 'classic']].forEach(([id, n]) => { const b = pnEl('toolbarPref' + id); if (b) b.classList.toggle('active', tbStyle() === n); });
+}
+(function setupTbToolbars() {
+    const add = (host, icon, label, fn, id, html) => { const b = document.createElement('button'); b.id = id; b.innerHTML = html || pnIcon(icon); b.title = label; b.setAttribute('aria-label', label); b.onclick = () => fn(b); pnEl(host).appendChild(b); return b; };
+    const menu = (b, which) => { tbClose(); pnShowMenu(which, b); };
+    add('skBar', 'skMenu', 'Menu', b => menu(b, 'all'), 'skMenu').dataset.menu = 'all';
+    add('skBar', 'skUndo', 'Undo', () => uiAction(undo), 'skUndo'); add('skBar', 'skRedo', 'Redo', () => uiAction(redo), 'skRedo');
+    add('skBar', 'skTools', 'Tools', () => tbOpen('skTools'), 'skToolsBtn');
+    add('skBar', 'skBrush', 'Brush library', () => { tbLibTab = 'lib'; tbOpen('skLib'); }, 'skLibBtn');
+    add('skBar', '', 'Colours', () => tbPanel('colors'), 'skColour', '<span id="skWheel"><i class="pn-chip"></i></span>');
+    add('skBar', 'skLayers', 'Layers', () => tbPanel('layers'), 'skLayersBtn'); add('skBar', 'skFull', 'Hide the toolbars', () => tbFull(true), 'skFullBtn');
+    [['lib', 'skGrid', 'Library'], ['props', 'skSliders', 'Settings']].forEach(([t, icon, label]) => { add('skLibTabs', icon, label, () => { tbLibTab = t; pnSyncNow(); }, 'skTab-' + t).dataset.tab = t; });
+    pnEl('skProps').innerHTML = pnIcon('skProps'); pnEl('skFav').innerHTML = pnIcon('skStar'); pnEl('skFullExit').innerHTML = pnIcon('skFull'); pnEl('skRing').insertAdjacentHTML('beforeend', pnIcon('skX'));
+    pnEl('skProps').onclick = () => { tbLibTab = 'props'; tbOpen('skLib'); }; pnEl('skFav').onclick = () => { tbLibTab = 'lib'; tbOpen('skLib'); };
+    pnEl('skHandle').onclick = pnEl('mbTabL').onclick = () => { tbClose(); pnToggleTools(); };
+    pnEl('skRing').onclick = () => tbOpen('skMark'); pnEl('skFullExit').onclick = () => tbFull(false);
+    TB_MARK.forEach(m => { const b = add('skMark', m[1], m[2] || (m[0] === 'undo' ? 'Undo' : 'Redo'), x => tbMarkTap(m, x), 'skMk-' + m[0]); b.className = 'sk-mk'; b.dataset.mk = m[0]; if (m[2]) b.insertAdjacentHTML('beforeend', '<span>' + m[2] + '</span>'); });
+    tbBrushDrag(pnEl('skPuck'), () => { tbLibTab = 'props'; tbOpen('skLib'); }); tbBrushDrag(pnEl('skBig'), () => { tbLibTab = 'props'; tbOpen('skLib'); }); tbColourDrag(pnEl('skCol'), () => tbPanel('colors'));
+    const R1 = 'mbRow1', R2 = 'mbRow2';
+    add(R1, 'skUndo', 'Undo', () => uiAction(undo), 'mbUndo'); add(R1, 'skRedo', 'Redo', () => uiAction(redo), 'mbRedo');
+    add(R1, 'mbSwap', 'Switch between brush and eraser', () => uiAction(tbToggleEraser), 'mbErase'); add(R1, 'eyedrop', 'Pick a colour', () => uiAction(() => tbPick('eyedrop')), 'mbPick');
+    add(R1, 'mbSave', 'Save to the gallery', () => uiAction(tbSaveGallery), 'mbSave'); add(R1, 'mbFlip', 'Flip layer', () => uiAction(flipActiveLayerH), 'mbFlip');
+    add(R1, 'mbNoRot', 'Reset rotation', () => { uiAction(resetCanvasRotation); pnSync(); }, 'mbNoRot');
+    let clearAt = 0; add(R1, 'mbClear', 'Clear layer', () => { if (Date.now() - clearAt < 3000) { clearAt = 0; uiAction(executeClear); } else { clearAt = Date.now(); showAppToast('Tap again to clear this layer.', 2500); } }, 'mbClear');
+    add(R1, 'mbHelp', 'Search everything', () => uiAction(openGlobalCommandPalette), 'mbHelp');
+    add(R2, 'menu', 'Menu', b => menu(b, 'all'), 'mbMenu').dataset.menu = 'all';
+    const popBtn = k => add(R2, TB_POPS[k][0], TB_POPS[k][1], () => tbOpen('mbPop:' + k), 'mb-' + k); ['edit', 'sel', 'view', 'ruler'].forEach(popBtn);
+    add(R2, '', 'Colours', () => tbPanel('colors'), 'mbColour', pnIcon('mbPal') + '<i id="mbChip" class="pn-chip"></i>'); add(R2, 'skLayers', 'Layers', () => tbPanel('layers'), 'mbLayers');
+    popBtn('mat').classList.add('mb-mat');
+    pnEl('mbFull').innerHTML = pnIcon('mbFull'); pnEl('mbFull').onclick = () => tbFull(true); pnEl('mbTabR').onclick = () => tbPanel(openPanelName === 'colors' || openPanelName === 'layers' ? openPanelName : tbDockPanel);
+    const opt = document.createElement('div'); opt.id = 'mbOpt'; opt.innerHTML = '<button id="mbPickBrush">Select</button><b id="mbName"></b><button id="mbEditBrush">Edit</button>'; pnEl('pnOpts').insertBefore(opt, pnEl('pnMore'));
+    pnEl('mbPickBrush').onclick = () => { tbLibTab = 'lib'; tbOpen('skLib'); }; pnEl('mbEditBrush').onclick = () => { tbLibTab = 'props'; tbOpen('skLib'); };
+    if (window.ResizeObserver) new ResizeObserver(() => { if (tbStyle() === 'medibang') tbDock(); }).observe(pnEl('panel-layers'));
+    const hint = k => () => tbHud(k + ': hold and drag up or down');
+    tbBrushDrag(pnEl('mbSize'), hint('Size'), 'size'); tbBrushDrag(pnEl('mbSoft'), hint('Opacity'), 'opacity');
+    document.querySelectorAll('.mb-strip').forEach(el => {
+        const k = el.dataset.ch, put = e => {
+            const r = el.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)); if (k === 'h') tbHsv.h = Math.min(359.9, f * 360); else tbHsv[k] = f;
+            if (k === 'h' && !tbDragging) return;
+            const hex = tbPutColour(false); tbHud(k === 'h' ? 'Hue ' + Math.round(tbHsv.h) + '°' : (k === 's' ? 'Saturation ' : 'Brightness ') + Math.round(tbHsv[k] * 100) + '%', { size: 90, colour: hex }); pnSyncNow();
+        };
+        tbDrag(el, { start(e) { tbReadColour(); put(e); }, move(a, x, y, e) { put(e); }, end() { tbPutColour(true); } });
+    });
+    pnEl('tbShade').addEventListener('pointerdown', e => { e.preventDefault(); tbClose(); pnSync(); });
+    window.addEventListener('resize', () => { if (tbOwn()) { tbClose(); tbLayout(); } });
+    window.addEventListener('keydown', e => { if (e.key === 'Escape' && tbPop) { e.preventDefault(); tbClose(); pnSync(); } });
+})();
 (function setupPaintnetToolbar() {
     pnBuildTop();
     pnEl('pnSwap').innerHTML = pnIcon('swap'); pnEl('pnSwap').title = 'Swap colours (X)';
     pnEl('pnPrimary').title = 'Primary colour'; pnEl('pnSecondary').title = 'Secondary colour';
     pnEl('pnPrimary').onclick = () => togglePanel('colors');
     pnEl('pnSecondary').onclick = pnEl('pnSwap').onclick = () => uiAction(pnSwapColours);
-    pnEl('pnToolChip').onclick = pnToggleTools;
+    pnEl('pnToolChip').onclick = tbChip;
     pnEl('pnMore').onclick = () => uiAction(() => openDrawer('tools'));
     pnEl('pnZoomIn').onclick = () => uiAction(zoomIn); pnEl('pnZoomOut').onclick = () => uiAction(zoomOut);
     pnEl('pnZoom').onclick = () => uiAction(pnFitWindow); pnEl('pnZoom').title = 'Fit to window (Ctrl+B)';
@@ -19228,7 +19884,7 @@ function pnPasteEvent(e) {
     const uz = window.updateZoomLabel; if (typeof uz === 'function') window.updateZoomLabel = function () { const r = uz.apply(this, arguments); pnSyncZoom(); return r; };
     const rf = window.updateRotationFab; if (typeof rf === 'function') window.updateRotationFab = function () {
         const r = rf.apply(this, arguments), fab = pnEl('rotationResetFab');
-        if (pnPrefs.on && fab && fab.style.display !== 'none') fab.style.top = Math.min(parseFloat(fab.style.top) || 0, pnEl(pnIsPhone() ? 'pnOpts' : 'pnStatus').getBoundingClientRect().top - 46) + 'px';
+        if (pnPrefs.on && fab && fab.style.display !== 'none') fab.style.top = Math.min(parseFloat(fab.style.top) || 0, (tbOwn() ? window.innerHeight - tbLayout().bottom - 10 : pnEl(pnIsPhone() ? 'pnOpts' : 'pnStatus').getBoundingClientRect().top) - 46) + 'px';
         return r;
     };
     pnReady = true;
