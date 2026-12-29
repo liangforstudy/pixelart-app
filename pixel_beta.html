@@ -2389,7 +2389,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_12_0';
+const BUILD_VERSION = 'V2_12_1';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -19516,8 +19516,8 @@ const tbHsv = { h: 0, s: 0, v: 0, hex: '' };
 let tbPop = null, tbLibTab = 'lib', tbPrevTool = 'hardEraser', tbNowTool = null, tbDragging = false, tbPalKey = '', tbLibKey = '', tbHudTimer = 0, tbMarkArm = false;
 Object.assign(PN_ICONS, {
     skMenu: '<rect x="2.500" y="4" width="19" height="16" rx="1.500"/><path d="M9.500 8.500h9M9.500 12h9M9.500 15.500h9"/><path d="M5.500 8.500h1M5.500 12h1M5.500 15.500h1" stroke-width="2.200"/>',
-    skUndo: '<path d="M2 12l8-6v4c5 0 9-1 12-5 0 6-4 10-12 10v3.500z" fill="currentColor" stroke="none"/>',
-    skRedo: '<path d="M22 12l-8-6v4c-5 0-9-1-12-5 0 6 4 10 12 10v3.500z" fill="currentColor" stroke="none"/>',
+    skUndo: '<path d="M2 12l8 6v-4c5 0 9 1 12 5 0-6-4-10-12-10v-3.500z" fill="currentColor" stroke="none"/>',
+    skRedo: '<path d="M22 12l-8 6v-4c-5 0-9 1-12 5 0-6 4-10 12-10v-3.500z" fill="currentColor" stroke="none"/>',
     skTools: '<path d="M3 3h4.500v4.500H3zM9.750 3h4.500v4.500h-4.500zM16.500 3H21v4.500h-4.500zM3 9.750h4.500v4.500H3zM9.750 9.750h4.500v4.500h-4.500zM16.500 9.750H21v4.500h-4.500zM3 16.500h4.500V21H3zM9.750 16.500h4.500V21h-4.500zM16.500 16.500H21V21h-4.500z" stroke-width="1.300"/>',
     skBrush: '<path d="M3 21v-9l3.500-8L10 12v9z"/><path d="M5.200 7h2.600L6.500 4z" fill="currentColor"/><path d="M3 13.500l1.800-1.300 1.700 1.300 1.700-1.300 1.800 1.300"/><path d="M14.500 21v-6.500C14.500 11 16 9 17.500 4c1.500 5 3 7 3 10.500V21M14 17.500h7"/>',
     skLayers: '<path d="M12 4l9 4.700-9 4.700-9-4.700z"/><path d="M3 14.500L7 12.500l5 2.600 5-2.600 4 2-9 4.800z" fill="currentColor"/>',
