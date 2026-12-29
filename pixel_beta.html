@@ -1348,10 +1348,13 @@
         .mb-drag i { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 50%; } .mb-drag i.sq { border-radius: 0; }
         .mb-drag span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; white-space: pre; font-size: 11px; line-height: 1.1; font-weight: 700; color: #000; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
         body.mb #pnRoot .mb-drag[aria-disabled="true"] { opacity: .45; }
-        body.mb #pnRoot #mbTabL, body.mb #pnRoot #mbTabR { position: fixed; z-index: 943; display: flex; align-items: center; width: 26px; height: 64px; top: 40%; border: 0; }
+        body.mb #pnRoot #mbTabL, body.mb #pnRoot #mbTabR { position: fixed; z-index: 942; display: flex; align-items: center; width: 26px; height: 64px; top: 40%; border: 0; }
         #mbTabL::before, #mbTabR::before { content: ''; width: 14px; height: 64px; background: repeating-linear-gradient(90deg, transparent 0 3px, #fff 3px 4px) 0 50% / 13px 44px no-repeat, #8b8b8d; }
         body.mb #mbTabL { left: calc(var(--mb-w) + var(--pn-sal)); justify-content: flex-start; } body.mb.pn-tools-hidden #pnRoot #mbTabL { left: 0; }
-        body.mb #mbTabR { right: var(--mb-dock, 0px); justify-content: flex-end; transition: right .25s ease; } body.mb:has(#panel-layers.stroke-hidden) #pnRoot #mbTabR { right: 0; }
+        /* Right handle (V2_12_2): swipe or tap opens the side panel. It slides off under the panel, and back in when the panel goes (also while drawing hides Layers). The button is wider than the grey handle so a swipe from just beside it counts. */
+        body.mb #pnRoot #mbTabR { right: 0; width: 40px; height: 100px; margin-top: -18px; justify-content: flex-end; touch-action: none; transition: transform .3s cubic-bezier(.32,.72,0,1) .2s, opacity .2s linear .2s, visibility 0s; }
+        body.mb.mb-docked:not(:has(#panel-layers.stroke-hidden)) #pnRoot #mbTabR { transform: translateX(100%); opacity: 0; visibility: hidden; transition: transform .25s cubic-bezier(.32,.72,0,1), opacity .2s linear .05s, visibility 0s linear .25s; }
+        @media (prefers-reduced-motion: reduce) { body.mb #pnRoot #mbTabR { transition-duration: .01s !important; transition-delay: 0s !important; } }
         body.mb.tb-pop-open #mbTabL, body.mb.tb-pop-open #mbTabR { visibility: hidden; }
 
         body.mb #mbBar { position: fixed; z-index: 942; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; padding: 2px max(2px, env(safe-area-inset-right, 0px)) var(--pn-sab) max(2px, var(--pn-sal)); height: calc(var(--pn-bottom) + var(--pn-sab)); background: var(--mb-box); border-top: 2px solid var(--mb-gut); }
@@ -1370,7 +1373,7 @@
         body.mb #pnRoot #skLibTabs button { background: #4a4b4e; border-radius: 0; } body.mb #pnRoot #skLibTabs button.on { background: var(--pn-on); }
         body.mb #skLibBody h4, body.mb #pnRoot .sk-libgrid button { color: #f1f1f1; } body.mb #pnRoot .sk-libgrid button.on { background: #55585d; border-color: var(--mb-on); } body.mb .sk-libgrid .tb-px { background: #e9e9ea; border-radius: 5px; padding: 1px 4px; }
         body.pn.mb #panel-colors.floating-panel { left: auto; right: 0; margin: 0; width: min(270px, calc(100vw - 112px)); max-width: none; top: calc(46px + var(--pn-sat)); bottom: calc(var(--pn-bottom) + var(--pn-sab)); max-height: none; border-radius: 0; border-width: 0 0 0 1px; background: rgba(72,72,73,.96); transform: translateX(102%); }
-        body.pn.mb #panel-colors.floating-panel.open { transform: none; }
+        body.pn.mb #panel-colors.floating-panel.open { transform: none; } body.pn.mb :is(#panel-colors, #panel-layers, #layersListPane, #layersTopPane, #layerSettingsPane) { touch-action: pan-y; }
         body.mb #panel-colors .panel-subtitle, body.mb #panel-colors .panel-title { color: #c4c4c6; } body.mb #panel-colors .row { flex-wrap: wrap; }
         body.pn.mb #panel-layers.layers-drawer { right: 0; top: calc(46px + var(--pn-sat)); bottom: calc(var(--pn-bottom) + var(--pn-sab)); border-radius: 0; background: rgba(66,66,68,.96); }
         body.mb.sk-full #mbSide, body.mb.sk-full #pnRoot :is(#pnOpts, #mbFull, #mbTabL, #mbTabR), body.mb.sk-full #mbBar { display: none !important; }
@@ -2857,7 +2860,7 @@ let scale = 10;
 // Below 1x, multiple grid pixels share one screen pixel -- no longer
 // perfectly crisp, but needed to see a large canvas (e.g. 500px+) as a
 // whole. 1x and above stay integer-only so those remain pixel-perfect.
-// Presets for +/-, the wheel and fit. A pinch can stop at any zoom between the first and last.
+// Presets for +/-, the wheel and fit. A pinch can stop at any zoom between minZoom() and the last.
 const ZOOM_STEPS = [0.1,0.16,0.25,0.35,0.5,0.75,1,2,3,4,5,6,8,10,12,16,20,24,32,40,50,64];
 
 let viewport, container, pixelCursor;
@@ -8215,8 +8218,8 @@ function keepCanvasView(v){
 // A new canvas opens at the preset nearest the resize screen's zoom, gliding there from it.
 function rsKeepViewAfterNew(keep){
     if(!keep) return;
-    let best=0; ZOOM_STEPS.forEach((z,i)=>{ if(Math.abs(Math.log(z/keep.s))<Math.abs(Math.log(ZOOM_STEPS[best]/keep.s))) best=i; });
-    const from={ ...viewCam, zoom:keep.s }, to={ ...viewCam, zoom:ZOOM_STEPS[best] };
+    const steps=zoomPresets(); let best=0; steps.forEach((z,i)=>{ if(Math.abs(Math.log(z/keep.s))<Math.abs(Math.log(steps[best]/keep.s))) best=i; });
+    const from={ ...viewCam, zoom:keep.s }, to={ ...viewCam, zoom:steps[best] };
     [from,to].forEach(c=>Object.assign(c, camAnchored(c, gridW/2, gridH/2, keep.cx, keep.cy)));
     if(Math.abs(keep.s/to.zoom-1)<0.01 || uiReducedMotion()) setCamera(to);
     else glideCamera(from, to, 320, RS.closing?340:0);
@@ -8364,11 +8367,17 @@ function setupResizeScreen(){
    never saved in undo, never touches the drawing.
    ============================================================ */
 let viewCam = { x: 0, y: 0, zoom: 10, rot: 0 }; // rot: degrees, 0..360
-const CAMERA_PEEK = 40; // screen px of canvas that always stay in view
+const CAMERA_PEEK = 14; // screen px of canvas that always poke out past the screen edges and the bars (V2_12_2), like MediBang
 // How close to a multiple of 90 degrees a two-finger twist has to get
 // before it snaps square, in degrees. Applied live during the gesture.
 const ROTATION_SNAP_DEGREES = 3;
-function clampZoom(z) { return Math.max(ZOOM_STEPS[0], Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], z)); }
+// Any canvas can shrink until its longer side is this many screen px (V2_12_2), like MediBang.
+const MIN_CANVAS_SCREEN_PX = 32;
+const LOW_ZOOM_STEPS = [0.004, 0.006, 0.01, 0.016, 0.025, 0.04, 0.063]; // extra presets big canvases get below ZOOM_STEPS
+function minZoom() { return Math.min(ZOOM_STEPS[0], MIN_CANVAS_SCREEN_PX / Math.max(1, gridW, gridH)); }
+// Every preset this canvas size can use, smallest first.
+function zoomPresets() { const lo = minZoom(); return lo < ZOOM_STEPS[0] ? [lo, ...LOW_ZOOM_STEPS.filter(z => z > lo * 1.1), ...ZOOM_STEPS] : ZOOM_STEPS; }
+function clampZoom(z) { return Math.max(minZoom(), Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], z)); }
 function camViewSize() { return { w: (viewport && viewport.clientWidth) || window.innerWidth, h: (viewport && viewport.clientHeight) || window.innerHeight }; }
 function camTrig(rot) {
     if (rot % 90 === 0) { const q = ((rot / 90) % 4 + 4) % 4; return [[1, 0, -1, 0][q], [0, 1, 0, -1][q]]; }
@@ -8405,18 +8414,37 @@ function camAnchored(cam, gx, gy, sx, sy) {
     const { w, h } = camViewSize(), [c, s] = camTrig(cam.rot), dx = (sx - w / 2) / cam.zoom, dy = (sy - h / 2) / cam.zoom;
     return { ...cam, x: gx - (dx * c + dy * s), y: gy - (dy * c - dx * s) };
 }
-// Moves cam as little as needed for the canvas to reach CAMERA_PEEK px inside the viewport.
+// The part of the viewport no bar covers, as { l, t, r, b }. See-through bars count too. Measured, so it
+// follows every toolbar style, hidden tools, full screen and the panels docked to a side.
+const CAMERA_BARS = ['pnTop', 'pnOpts', 'pnTools', 'pnStatus', 'skBar', 'skPal', 'mbSide', 'mbBar', 'floatingBar', 'panel-layers', 'panel-colors'];
+function camFreeRect() {
+    const { w, h } = camViewSize(), css = getComputedStyle(document.body), safe = n => parseFloat(css.getPropertyValue(n)) || 0;
+    const f = { l: safe('--pn-sal'), t: safe('--pn-sat'), r: w, b: h - safe('--pn-sab') };
+    for (const id of CAMERA_BARS) {
+        const e = document.getElementById(id), q = e && e.getBoundingClientRect();
+        if (!q || !q.width || !q.height || q.right <= 0 || q.bottom <= 0 || q.left >= w || q.top >= h) continue;
+        if (id.startsWith('panel-') && (openPanelName !== id.slice(6) || q.height < q.width || q.right < w - 12 || q.width > w * .85)) continue; // only panels docked to the right side, not sheets over the whole width
+        if (q.width >= q.height) { if (q.top + q.bottom < h) f.t = Math.max(f.t, q.bottom); else f.b = Math.min(f.b, q.top); }
+        else if (q.left + q.right < w) f.l = Math.max(f.l, q.right); else f.r = Math.min(f.r, q.left);
+    }
+    // Hardly any room left (tiny window): use the whole viewport.
+    return f.r - f.l < CAMERA_PEEK * 3 || f.b - f.t < CAMERA_PEEK * 3 ? { l: 0, t: 0, r: w, b: h } : f;
+}
+// Bars appeared or moved: bring the canvas back out if they now hide it.
+function camKeepOut() { if (pnEditorShown() && container && gridW && layers.length) setCamera({}); }
+// Moves cam as little as needed for the canvas to reach CAMERA_PEEK px inside the free part of the viewport (or all of it, with wholeScreen).
 // Two rectangles overlap when they overlap along each one's own axes, so check both pairs.
-function clampedCamera(cam) {
-    const { w, h } = camViewSize(), [c, s] = camTrig(cam.rot), k = cam.zoom, ac = Math.abs(c), as = Math.abs(s);
-    const vw = Math.max(0, w / 2 - CAMERA_PEEK), vh = Math.max(0, h / 2 - CAMERA_PEEK), gw = gridW * k / 2, gh = gridH * k / 2;
+function clampedCamera(cam, wholeScreen) {
+    const { w, h } = camViewSize(), f = wholeScreen ? { l: 0, t: 0, r: w, b: h } : camFreeRect(), [c, s] = camTrig(cam.rot), k = cam.zoom, ac = Math.abs(c), as = Math.abs(s);
+    const vw = Math.max(0, (f.r - f.l) / 2 - CAMERA_PEEK), vh = Math.max(0, (f.b - f.t) / 2 - CAMERA_PEEK), gw = gridW * k / 2, gh = gridH * k / 2;
     const lim = (v, m) => Math.max(-m, Math.min(m, v));
-    let u = (gridW / 2 - cam.x) * k, v = (gridH / 2 - cam.y) * k; // canvas centre from view centre, along the canvas's axes
+    const ox = (f.l + f.r - w) / 2, oy = (f.t + f.b - h) / 2, ou = ox * c + oy * s, ov = oy * c - ox * s; // free part's middle from view centre
+    let u = (gridW / 2 - cam.x) * k - ou, v = (gridH / 2 - cam.y) * k - ov; // canvas centre from there, along the canvas's axes
     for (let i = 0; i < 8; i++) {
         const X = lim(u * c - v * s, vw + gw * ac + gh * as), Y = lim(u * s + v * c, vh + gw * as + gh * ac);
         u = lim(X * c + Y * s, gw + vw * ac + vh * as); v = lim(Y * c - X * s, gh + vw * as + vh * ac);
     }
-    return { ...cam, x: gridW / 2 - u / k, y: gridH / 2 - v / k };
+    return { ...cam, x: gridW / 2 - (u + ou) / k, y: gridH / 2 - (v + ov) / k };
 }
 // When the canvas changes size, its middle stays where it was on screen.
 let camGridW = 0, camGridH = 0;
@@ -8424,6 +8452,7 @@ function syncCameraToCanvasSize() {
     if (camGridW === gridW && camGridH === gridH) return;
     viewCam.x += (gridW - camGridW) / 2; viewCam.y += (gridH - camGridH) / 2;
     camGridW = gridW; camGridH = gridH;
+    viewCam.zoom = clampZoom(viewCam.zoom); // a smaller canvas can't be zoomed out as far
 }
 // The one way to move the view. to: any of { x, y, zoom, rot }. live = mid-gesture: the
 // layout is left alone and only the transform follows, until the zoom has drifted far
@@ -8445,7 +8474,7 @@ function setCamera(to, live) {
 function fitCamera(rot) {
     if (camGlide) { cancelAnimationFrame(camGlide); camGlide = 0; }
     camGridW = gridW; camGridH = gridH;
-    viewCam = { x: gridW / 2, y: gridH / 2, zoom: ZOOM_STEPS[computeFitToScreenZoomIndex(gridW, gridH)], rot };
+    viewCam = { x: gridW / 2, y: gridH / 2, zoom: computeFitToScreenZoom(gridW, gridH), rot };
 }
 // Moves smoothly between two cameras. Any other camera move takes over.
 function glideCamera(from, to, ms, delay) {
@@ -8554,15 +8583,23 @@ function restoreSavedView(v) {
     }
     if (!cam) return;
     cam.zoom = clampZoom(cam.zoom); cam.rot = ((cam.rot % 360) + 360) % 360;
-    const seen = clampedCamera(cam);
+    const seen = clampedCamera(cam, true); // on screen at all; setCamera then brings it out from behind the bars
     if (Math.hypot(seen.x - cam.x, seen.y - cam.y) * cam.zoom < 1) setCamera(cam);
 }
-function computeFitToScreenZoomIndex(w, h) {
+// Canvases too big for the smallest preset get the exact zoom that fits.
+function computeFitToScreenZoom(w, h) {
+    const ideal = fitIdealZoom(w, h);
+    return ideal < ZOOM_STEPS[0] ? clampZoom(ideal) : ZOOM_STEPS[computeFitToScreenZoomIndex(w, h)];
+}
+function fitIdealZoom(w, h) {
     const { w: vw, h: vh } = getViewportSize();
     const inset = pnFitInsets();
     const availW = Math.max(1, vw - (FIT_TO_SCREEN_MARGIN + inset.x) * 2);
     const availH = Math.max(1, vh - (FIT_TO_SCREEN_MARGIN + inset.y) * 2);
-    const idealScale = Math.min(availW / w, availH / h);
+    return Math.min(availW / w, availH / h);
+}
+function computeFitToScreenZoomIndex(w, h) {
+    const idealScale = fitIdealZoom(w, h);
     let bestIdx = 0, bestDiff = Infinity;
     ZOOM_STEPS.forEach((z, i) => {
         if (pnPrefs.on && i > 0 && z > idealScale) return;
@@ -8888,7 +8925,7 @@ function updateRotationLabel() {
 
 // The next preset above (dir 1) or below (dir -1) the current zoom, which can be between two after a pinch.
 function nextZoomStep(dir) {
-    const z = viewCam.zoom, list = ZOOM_STEPS.filter(s => dir > 0 ? s > z * 1.001 : s < z * 0.999);
+    const z = viewCam.zoom, list = zoomPresets().filter(s => dir > 0 ? s > z * 1.001 : s < z * 0.999);
     return list.length ? (dir > 0 ? list[0] : list[list.length - 1]) : z;
 }
 // Wheel zoom (V2_6): one preset, keeping the canvas point under the mouse in place.
@@ -8902,6 +8939,7 @@ function zoomIn() { setCamera({ zoom: nextZoomStep(1) }); }
 function zoomOut() { setCamera({ zoom: nextZoomStep(-1) }); }
 // Updates the "Nx" readout in the View panel to match the current scale.
 function formatZoom(z) {
+    if (z < 0.0995) return +(z * 100).toFixed(1) + '%';
     if (z < 1) return Math.round(z * 100) + '%';
     return (Math.abs(z - Math.round(z)) < 0.05 ? Math.round(z) : z.toFixed(1)) + 'x';
 }
@@ -19281,7 +19319,7 @@ function pnApply() {
     if (!pnPrefs.on) pnCloseMenu();
     document.querySelectorAll('#toolsDrawer .panel-title').forEach(e => { e.textContent = pnPrefs.on ? 'More tool options' : 'Tools'; });
     tbApply();
-    pnOptKey = ''; pnGridKey = ''; pnSync();
+    pnOptKey = ''; pnGridKey = ''; pnSync(); camKeepOut();
 }
 function pnCycle(ids) { const i = ids.indexOf(currentTool); handleToolBtn(ids[(i + 1) % ids.length]); pnSync(); }
 function pnNudgeWidth(n) {
@@ -19647,6 +19685,34 @@ function tbOpen(which) {
     tbLibKey = ''; pnSyncNow(); if (which.startsWith('mbPop:')) tbPlacePop();
 }
 function tbPanel(name) { tbClose(); togglePanel(name); }
+// A side handle: a swipe of 20 px towards dir (-1 left, 1 right) or a tap runs open once.
+function tbSwipeTab(el, dir, open) {
+    let id = null, x0 = 0, y0 = 0, done = false;
+    el.addEventListener('pointerdown', e => { if (e.button > 0) return; id = e.pointerId; x0 = e.clientX; y0 = e.clientY; done = false; try { el.setPointerCapture(id); } catch (_) {} });
+    el.addEventListener('pointermove', e => {
+        if (e.pointerId !== id || done) return;
+        const dx = (e.clientX - x0) * dir;
+        if (Math.hypot(dx, e.clientY - y0) > 10 && dx < Math.abs(e.clientY - y0)) return;
+        if (dx > 20) { done = true; open(); pnSync(); }
+    });
+    const end = e => { if (e.pointerId === id) id = null; };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+    el.addEventListener('click', () => { if (done) { done = false; return; } open(); pnSync(); });
+}
+// MediBang's docked panels close with a swipe to the right (the handle is hidden under them). Sliders, colour areas, row drags and the full Layers header (swipe: back to the strip) keep their own drags.
+function tbSwipeAway(panel) {
+    let s = null;
+    panel.addEventListener('pointerdown', e => {
+        s = pnPrefs.on && tbStyle() === 'medibang' && !e.target.closest('input, canvas, select, #layersEdgeSlider, #layersSplitHandle, [role="slider"]') && !(e.target.closest('#layersDrawerHeader') && !isLayersStrip()) && !treeDragState ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+    }, true);
+    panel.addEventListener('pointermove', e => {
+        if (!s || e.pointerId !== s.id) return;
+        const dx = e.clientX - s.x, dy = Math.abs(e.clientY - s.y);
+        if (treeDragState || dy > 30) { s = null; return; }
+        if (dx > 45 && dx > dy * 2) { s = null; closePanel(); pnSync(); }
+    }, true);
+    ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, () => { s = null; }, true));
+}
 /* ---- drag controls ---- */
 function tbHud(text, dot) {
     const h = pnEl('tbHud'), i = h.firstElementChild; h.lastElementChild.textContent = text; h.classList.add('show');
@@ -19811,7 +19877,7 @@ function tbMarkTap(m, b) {
     if (m[0] !== 'undo' && m[0] !== 'redo') tbClose();
     uiAction(m[3]); pnSync();
 }
-function tbFull(on) { tbClose(); if (on) closePanel(); document.body.classList.toggle('sk-full', on); tbLayout(); pnSync(); }
+function tbFull(on) { tbClose(); if (on) closePanel(); document.body.classList.toggle('sk-full', on); tbLayout(); pnSync(); camKeepOut(); }
 /* ---- MediBang ---- */
 /* Selection masks, one tile at a time so big canvases never need a whole-picture array. */
 function tbBuildMask(fn) {
@@ -19874,7 +19940,7 @@ let tbDockPanel = 'layers';
 function tbDock() {
     if (openPanelName === 'colors' || openPanelName === 'layers') tbDockPanel = openPanelName;
     const w = openPanelName === 'colors' || openPanelName === 'layers' ? pnEl('panel-' + openPanelName).offsetWidth : 0;
-    document.body.style.setProperty('--mb-dock', w + 'px');
+    document.body.style.setProperty('--mb-dock', w + 'px'); document.body.classList.toggle('mb-docked', w > 0);
 }
 function tbChip() { if (pnPrefs.style === 'medibang') tbOpen('mbTools'); else pnToggleTools(); }
 /* ---- sync ---- */
@@ -19915,7 +19981,7 @@ function tbSync() {
 }
 function tbApply() {
     document.body.classList.toggle('sk', tbStyle() === 'sketchbook'); document.body.classList.toggle('mb', tbStyle() === 'medibang');
-    if (!tbOwn()) document.body.classList.remove('sk-full'); if (tbStyle() !== 'sketchbook') document.body.classList.remove('sk-opts'); if (tbStyle() !== 'medibang') { document.body.classList.remove('mb-brush'); document.body.style.removeProperty('--mb-dock'); }
+    if (!tbOwn()) document.body.classList.remove('sk-full'); if (tbStyle() !== 'sketchbook') document.body.classList.remove('sk-opts'); if (tbStyle() !== 'medibang') { document.body.classList.remove('mb-brush', 'mb-docked'); document.body.style.removeProperty('--mb-dock'); }
     tbLayout(); tbPalKey = tbLibKey = '';
     [['Paintnet', 'paintnet'], ['Sketchbook', 'sketchbook'], ['Medibang', 'medibang'], ['Classic', 'classic']].forEach(([id, n]) => { const b = pnEl('toolbarPref' + id); if (b) b.classList.toggle('active', tbStyle() === n); });
 }
@@ -19946,7 +20012,8 @@ function tbApply() {
     const popBtn = k => add(R2, TB_POPS[k][0], TB_POPS[k][1], () => tbOpen('mbPop:' + k), 'mb-' + k); ['edit', 'sel', 'view', 'ruler'].forEach(popBtn);
     add(R2, '', 'Colours', () => tbPanel('colors'), 'mbColour', pnIcon('mbPal') + '<i id="mbChip" class="pn-chip"></i>'); add(R2, 'skLayers', 'Layers', () => tbPanel('layers'), 'mbLayers');
     popBtn('mat').classList.add('mb-mat');
-    pnEl('mbFull').innerHTML = pnIcon('mbFull'); pnEl('mbFull').onclick = () => tbFull(true); pnEl('mbTabR').onclick = () => tbPanel(openPanelName === 'colors' || openPanelName === 'layers' ? openPanelName : tbDockPanel);
+    pnEl('mbFull').innerHTML = pnIcon('mbFull'); pnEl('mbFull').onclick = () => tbFull(true); tbSwipeTab(pnEl('mbTabR'), -1, () => { if (openPanelName !== tbDockPanel) tbPanel(tbDockPanel); });
+    tbSwipeAway(pnEl('panel-layers')); tbSwipeAway(pnEl('panel-colors'));
     const opt = document.createElement('div'); opt.id = 'mbOpt'; opt.innerHTML = '<button id="mbPickBrush">Select</button><b id="mbName"></b><button id="mbEditBrush">Edit</button>'; pnEl('pnOpts').insertBefore(opt, pnEl('pnMore'));
     pnEl('mbPickBrush').onclick = () => { tbLibTab = 'lib'; tbOpen('skLib'); }; pnEl('mbEditBrush').onclick = () => { tbLibTab = 'props'; tbOpen('skLib'); };
     if (window.ResizeObserver) new ResizeObserver(() => { if (tbStyle() === 'medibang') tbDock(); }).observe(pnEl('panel-layers'));
@@ -20467,7 +20534,7 @@ function txSyncSheet() {
     window.addEventListener('mouseup', pnRightUp);
     window.addEventListener('blur', pnRightUp);
     window.addEventListener('keydown', pnKeydown);
-    window.addEventListener('resize', () => { pnCloseMenu(); pnSync(); });
+    window.addEventListener('resize', () => { pnCloseMenu(); pnSync(); camKeepOut(); });
     ['updateUI', 'updateToolVisibility', 'updateUndoRedoFabs', 'updateSelectionToolsVisibility', 'updateSelectionBox', 'updateSelectionOverlay', 'setActiveLayer', 'layoutAll', 'openPanel', 'closePanel', 'openDrawer', 'closeDrawer', 'toggleGridLines', 'updateVectorHandles', 'switchFrame', 'xfClose', 'revealMainApp'].forEach(n => {
         const f = window[n]; if (typeof f !== 'function') return;
         window[n] = function () { const r = f.apply(this, arguments); pnSync(); return r; };

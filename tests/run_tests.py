@@ -48,7 +48,7 @@ GROUPS = {
     'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
                  ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
     'toolbars': ('SketchBook and MediBang style toolbars (body.sk / body.mb, pixel_beta.html only): setToolbarStyle, tbLayout, tbOpen, tbDrag, tbBrushDrag, tbColourDrag, tbPutColour, tbSync, #skBar, #skPal, #skLib, #skMark, #mbTools, #mbPop (TB_POPS), #mbSide, #mbBar, tbDock, selection helpers tbBuildMask / tbInvertSelection / tbSelectOpaque / tbGrowSelection.',
-                 ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes', 'test_tb_touch_toggle']),
+                 ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes', 'test_tb_touch_toggle', 'test_tb_handle_swipe']),
     'text': ('Text layers and the Text tool (pixel_beta V2_12_0): textSpec on PixelLayer, txRaster (pixel font, system fonts, outline), txRender, txStart/txMove/txEnd, the Text sheet (txOpenNew/txOpenEditor/txDone/txCancel), textEdit and textDrop undo, txNoteRasterized, save/load, canvas resize. pixel_beta.html only.',
         ['test_text_add_pixel_font', 'test_text_cancel', 'test_text_edit_move', 'test_text_turns_into_pixels', 'test_text_styles', 'test_text_save_and_canvas', 'test_text_profiles_and_toolbar']),
     'clipboard': ('Copy, cut and paste: pnClip, pnCopy, pnCut, pnPaste, pnPasteEvent, pnPasteFloating + xfSetupPaste (XF.paste in xfOpen), pnPasteNewLayer, pnClipFromBlob, pnPlacePaste.',
@@ -70,7 +70,7 @@ GROUPS = {
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
                   ['test_reference_layer']),
     'camera': ('The camera (V2_11_0, pixel_beta.html only): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
-               ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_saved_view', 'test_camera_overlays']),
+               ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_min_zoom', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_bars', 'test_camera_saved_view', 'test_camera_overlays']),
     'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
@@ -453,10 +453,14 @@ async def test_tb_medibang(pg):
     check('mb: left tab folds the colour column', not await pg.locator('#mbSide').is_visible())
     await pg.locator('#mbTabL').click()
     await pg.locator('#mbColour').click(); await pg.wait_for_timeout(400)
-    r = await pg.evaluate("() => { const p = document.getElementById('panel-colors').getBoundingClientRect(), t = document.getElementById('mbTabR').getBoundingClientRect(), o = document.getElementById('pnOpts').getBoundingClientRect(), b = document.getElementById('mbBar').getBoundingClientRect(); return [innerWidth - p.right, p.left - t.right, p.top - o.bottom, b.top - p.bottom]; }")
-    check('mb: colours dock between the bars with the tab on their edge', all(abs(v) <= 1.5 for v in r), r)
-    await pg.locator('#mbTabR').click(); await pg.wait_for_timeout(300)
-    check('mb: right tab closes them', await pg.evaluate("() => openPanelName") is None)
+    r = await pg.evaluate("() => { const p = document.getElementById('panel-colors').getBoundingClientRect(), t = p, o = document.getElementById('pnOpts').getBoundingClientRect(), b = document.getElementById('mbBar').getBoundingClientRect(); return [innerWidth - p.right, p.top - o.bottom, b.top - p.bottom]; }")
+    check('mb: colours dock between the bars', all(abs(v) <= 1.5 for v in r), r)
+    check('mb: the right handle is hidden while they are open', not await pg.locator('#mbTabR').is_visible())
+    await pg.locator('#mbColour').click(force=True); await pg.wait_for_timeout(500)
+    check('mb: colours button closes them and the handle is back', await pg.evaluate("() => openPanelName") is None and await pg.locator('#mbTabR').is_visible())
+    await pg.locator('#mbTabR').click(); await pg.wait_for_timeout(500)
+    check('mb: tapping the handle opens the last panel', await pg.evaluate("() => openPanelName") == 'colors')
+    await pg.evaluate("() => { closePanel(); pnSyncNow(); }"); await pg.wait_for_timeout(500)
     await pg.locator('#mbFull').click(); await pg.wait_for_timeout(100); hid = not await pg.locator('#mbBar').is_visible()
     await pg.locator('#skFullExit').click(); await pg.wait_for_timeout(100)
     check('mb: full screen and back', hid and await pg.locator('#mbBar').is_visible())
@@ -507,6 +511,38 @@ async def test_tb_touch_toggle(pg):
             if pops:
                 await tap_on(menu); a = await tap_on(pops[0]); b = await tap_on(pops[1]); c = await tap_on(menu); d = await tap_on(menu)
                 check(f'touch {style}: another button switches in one tap', a[0] is None and a[1] and b[1] and b[1] != a[1] and c == ['all', None] and d == [None, None], [a, b, c, d])
+    finally:
+        await ctx.close()
+
+async def test_tb_handle_swipe(pg):
+    # V2_12_2: swiping the right handle opens the side panel; the handle slides under it and comes back.
+    ctx = await pg.context.browser.new_context(viewport={'width': 393, 'height': 780}, has_touch=True, is_mobile=True)
+    await ctx.add_init_script(CLASSIC_INIT)
+    try:
+        p = await ctx.new_page(); await new_canvas(p); await tb_on(p, 'medibang', 393, 780)
+        cdp = await ctx.new_cdp_session(p)
+        async def swipe(x0, y0, x1, y1):
+            await cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x0, 'y': y0}]})
+            for i in range(1, 9): await cdp.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': x0 + (x1 - x0) * i / 8, 'y': y0 + (y1 - y0) * i / 8}]}); await p.wait_for_timeout(12)
+            await cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        ST = "() => { const t = document.getElementById('mbTabR'), c = getComputedStyle(t), r = t.getBoundingClientRect(); return { open: openPanelName, vis: c.visibility, x: r.left, w: innerWidth, dur: c.transitionDuration }; }"
+        y = await p.evaluate("() => { const r = document.getElementById('mbTabR').getBoundingClientRect(); return r.top + r.height / 2; }")
+        n = await p.evaluate("() => undoStack.length")
+        for name, x in (('on the handle', 388), ('just beside it', 358)):
+            await swipe(x, y, x - 90, y + 6); mid = await p.evaluate(ST); await p.wait_for_timeout(600); s = await p.evaluate(ST)
+            check(f'mb handle: a swipe starting {name} opens Layers', s['open'] == 'layers', s)
+            check(f'mb handle: it slides out under the panel ({name})', mid['vis'] == 'visible' and s['vis'] == 'hidden' and s['x'] >= s['w'] - 1, (mid, s))
+            await swipe(330, y + 150, 392, y + 152); await p.wait_for_timeout(700); s = await p.evaluate(ST)
+            check(f'mb handle: swiping the panel right closes it and the handle slides back ({name})', s['open'] is None and s['vis'] == 'visible' and abs(s['x'] - (s['w'] - 40)) < 1, s)
+        await swipe(388, y - 30, 386, y + 30); await p.wait_for_timeout(300)
+        check('mb handle: an up/down drag does nothing, and nothing was drawn', await p.evaluate("() => openPanelName") is None and await p.evaluate("() => undoStack.length") == n)
+        await p.locator('#mbLayers').click(); await p.wait_for_timeout(600); s = await p.evaluate(ST)
+        check('mb handle: hidden too when the Layers button opens it', s['open'] == 'layers' and s['vis'] == 'hidden', s)
+        await p.locator('#mbLayers').click(); await p.wait_for_timeout(700); s = await p.evaluate(ST)
+        check('mb handle: back when the Layers button closes it', s['open'] is None and s['vis'] == 'visible', s)
+        await p.evaluate("() => { openPanel('customisation'); pnSyncNow(); }"); await p.wait_for_timeout(600)
+        r = await p.evaluate("""() => { const q = document.getElementById('panel-customisation'), a = q.getBoundingClientRect(); return ['mbTabL', 'mbTabR'].map(i => { const b = document.getElementById(i).getBoundingClientRect(); return q.contains(document.elementFromPoint(Math.max(a.left, b.left) + 4, b.top + b.height / 2)); }); }""")
+        check('mb handle: both handles go behind an open panel', r == [True, True], r)
     finally:
         await ctx.close()
 
@@ -1028,6 +1064,21 @@ async def test_camera_zoom_steps(pg):
     await pg.evaluate("() => { for (let i = 0; i < 40; i++) zoomOut(); }"); lo = await pg.evaluate("() => viewCam.zoom")
     check('camera: zoom stops at 64x and 0.1x', [hi, lo] == [64, 0.1], [hi, lo])
 
+async def test_camera_min_zoom(pg):
+    # V2_12_2: any canvas shrinks until its longer side is 32 screen px (small ones keep 0.1x).
+    if not CAMERA: return
+    await pg.set_viewport_size({'width': 390, 'height': 780})
+    for w, h in [(1024, 1024), (4096, 1000), (11000, 11000)]:
+        await open_tiles(pg, w, h)
+        r = await pg.evaluate("""() => {
+          const long = () => Math.max(gridW, gridH) * viewCam.zoom; pnFitWindow(); const fit = [gridW * viewCam.zoom, gridH * viewCam.zoom];
+          setCamera({ zoom: 1e-9 }); const pinch = long(), label = document.getElementById('zoomLabel').innerText;
+          setCamera({ zoom: 1 }); let n = 0, falls = true; for (let z = viewCam.zoom; n < 40; n++) { zoomOut(); if (viewCam.zoom === z) break; falls = falls && viewCam.zoom < z; z = viewCam.zoom; }
+          const step = long(), p = canvasToScreen(gridW / 3, gridH / 4), q = screenToCanvas(p[0], p[1]);
+          return { fit, pinch, step, n, falls, label, back: [q[0] / gridW, q[1] / gridH] }; }""")
+        check(f'camera: {w}x{h} shrinks to 32 px by pinch and by -', abs(r['pinch'] - 32) < .01 and abs(r['step'] - 32) < .01 and r['falls'] and r['n'] < 20, r)
+        check(f'camera: {w}x{h} fits the screen, label is not 0%, points still map', r['fit'][0] <= 391 and r['fit'][1] <= 781 and not r['label'].startswith('0%') and near(r['back'], [1 / 3, .25], .001), r)
+
 async def test_camera_reset_rotation(pg):
     if not CAMERA: return
     await pg.evaluate("() => { tZoom(20); tRot(130); tPan(150, 60); }")
@@ -1041,12 +1092,40 @@ async def test_camera_limits(pg):
       for (const zoom of [0.1, 3, 7.3, 40]) for (const rot of [0, 30, 45, 90, 135, 250]) for (const [x, y] of [[9e4, 0], [-9e4, 0], [0, 9e4], [9e4, 9e4], [-9e4, 9e4], [9e4, -9e4]]) {
         setCamera({ zoom, rot, x, y });
         let seen = false;
-        for (let i = 0; i <= 200 && !seen; i++) for (let j = 0; j <= 200; j++) { const p = canvasToScreen(gridW * i / 200, gridH * j / 200); if (p[0] >= 34 && p[1] >= 34 && p[0] <= W - 34 && p[1] <= H - 34) { seen = true; break; } }
+        for (let i = 0; i <= 200 && !seen; i++) for (let j = 0; j <= 200; j++) { const p = canvasToScreen(gridW * i / 200, gridH * j / 200); const f = camFreeRect(); if (p[0] >= f.l + 11 && p[1] >= f.t + 11 && p[0] <= f.r - 11 && p[1] <= f.b - 11) { seen = true; break; } }
         if (!seen) bad.push([zoom, rot, x, y]);
       } return bad; }""")
     check('camera: the canvas can never leave the screen, at any zoom or angle', bad == [], bad[:5])
     await pg.evaluate("() => { tZoom(10); tRot(0); setCamera({ x: NaN, zoom: Infinity }); }")
     check('camera: bad numbers are ignored', await pg.evaluate("() => viewCam.zoom === 10 && viewCam.x === 16"), await pg.evaluate("() => ({ ...viewCam })"))
+
+async def test_camera_bars(pg):
+    # V2_12_2: 14 px of canvas always poke out past every edge and bar, see-through ones too.
+    if not CAMERA: return
+    for w, h in [(393, 852), (844, 390), (1000, 800)]:
+        await pg.set_viewport_size({'width': w, 'height': h})
+        for style in ('classic', 'paintnet', 'sketchbook', 'medibang'):
+            for state in ('bars', 'tools hidden', 'full screen', 'layers', 'colors'):
+                if style == 'classic' and state != 'bars' or style == 'paintnet' and state == 'full screen': continue
+                await pg.evaluate("s => { setToolbarStyle(s); pnPrefs.tools = true; pnApply(); }", style)
+                await pg.evaluate("s => { if (s === 'tools hidden') pnToggleTools(); else if (s === 'full screen') tbFull(true); else if (s !== 'bars') openPanel(s); }", state); await pg.wait_for_timeout(420)
+                r = await pg.evaluate("""() => { const f = camFreeRect(), out = [];
+                  // the canvas edge must be exactly 14 px inside the free part, and the pixels just past the bars must be the canvas's, not a bar's
+                  for (const zoom of [0.1, 10, 40]) { const k = 32 * zoom, peek = 14, mx = (f.l + f.r) / 2, my = (f.t + f.b) / 2;
+                    const go = (sx, sy) => { setCamera({ rot: 0, zoom }); setCamera(camAnchored({ ...viewCam }, 16, 16, sx, sy)); const a = canvasToScreen(0, 0), b = canvasToScreen(32, 32); return { l: a[0], t: a[1], r: b[0], b: b[1] }; };
+                    out.push(go(-9e3, my).r - f.l - peek, go(9e3, my).l - f.r + peek, go(mx, -9e3).b - f.t - peek, go(mx, 9e3).t - f.b + peek); }
+                  const bar = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && !!e.closest('#pnTop,#pnOpts,#pnTools,#pnStatus,#skBar,#skPal,#mbSide,#mbBar,#floatingBar'); };
+                  const hid = []; for (let i = 1; i < 10; i++) { const x = f.l + (f.r - f.l) * i / 10, y = f.t + (f.b - f.t) * i / 10; [[x, f.t + 2], [x, f.b - 2], [f.l + 2, y], [f.r - 2, y]].forEach(p => { if (bar(...p)) hid.push(p); }); }
+                  return { f, worst: Math.max(...out.map(Math.abs)), hid }; }""")
+                check(f'camera bars {w}x{h} {style}, {state}: 14 px stay out on every side', r['worst'] <= 1 and not r['hid'], r)
+                await pg.evaluate("() => { document.body.classList.remove('sk-full'); closePanel(); }")
+    await pg.set_viewport_size({'width': 393, 'height': 852})
+    await pg.evaluate("() => { setToolbarStyle('medibang'); tbFull(true); setCamera({ zoom: 10, rot: 0 }); setCamera(camAnchored({ ...viewCam }, 16, 16, 200, -9e3)); tbFull(false); }")
+    r = await pg.evaluate("() => [canvasToScreen(32, 32)[1], camFreeRect().t]")
+    check('camera bars: leaving full screen brings the canvas out from behind the bars', abs(r[0] - r[1] - 14) <= 1, r)
+    await pg.evaluate("() => { fitCamera(0); layoutAll(); }"); a = await pg.evaluate("() => ({ ...viewCam })")
+    await pg.evaluate("() => { openPanel('layers'); closePanel(); pnToggleTools(); pnToggleTools(); }")
+    check('camera bars: a canvas in view is not moved by bars', await pg.evaluate("() => ({ ...viewCam })") == a)
 
 async def test_camera_saved_view(pg):
     if not CAMERA: return
