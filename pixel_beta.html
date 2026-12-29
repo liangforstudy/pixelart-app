@@ -2389,7 +2389,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_12_1';
+const BUILD_VERSION = 'V2_12_2';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -19110,12 +19110,17 @@ function pnMenus() {
             { t: 'Use the classic toolbar', f: () => { setPaintnetToolbar(false); showAppToast('Classic toolbar on. Switch back in Customise.', 3500); } } ] }
     ];
 }
+// A touch closes the open menu/popup on its shade (pointerdown), then the same tap's click lands on the button underneath.
+// pnShadeClosed remembers what that tap closed so its own button doesn't open it again (V2_12_2); other buttons still switch in one tap.
+let pnShadeClosed = null;
+['pointerdown', 'keydown'].forEach(t => window.addEventListener(t, () => { pnShadeClosed = null; }, true));
+window.addEventListener('click', () => { pnShadeClosed = null; });
 function pnCloseMenu() {
     document.body.classList.remove('pn-menu-open'); pnOpenMenu = null;
     document.querySelectorAll('#pnRoot [data-menu]').forEach(b => { b.classList.remove('on'); b.setAttribute('aria-expanded', 'false'); });
 }
 function pnShowMenu(which, btn) {
-    if (pnOpenMenu === which) { pnCloseMenu(); return; }
+    if (pnOpenMenu === which || pnShadeClosed === 'menu:' + which) { pnCloseMenu(); return; }
     pnCloseMenu();
     if (openPanelName && openPanelName !== 'layers') closePanel();
     const m = pnEl('pnMenu'); m.innerHTML = ''; m.scrollTop = 0;
@@ -19635,7 +19640,7 @@ function tbClose() {
 }
 function tbOpen(which) {
     const was = tbPop; tbClose(); pnCloseMenu();
-    if (was === which) { pnSync(); return; }
+    if (was === which || pnShadeClosed === which) { pnSync(); return; }
     if (openPanelName && openPanelName !== 'layers') closePanel();
     tbPop = which; document.body.classList.add('tb-pop-open');
     if (which === 'skMark') { document.body.classList.add('sk-mark'); tbPlaceMark(); } else pnEl(which.split(':')[0]).classList.add('open');
@@ -19955,7 +19960,7 @@ function tbApply() {
         };
         tbDrag(el, { start(e) { tbReadColour(); put(e); }, move(a, x, y, e) { put(e); }, end() { tbPutColour(true); } });
     });
-    pnEl('tbShade').addEventListener('pointerdown', e => { e.preventDefault(); tbClose(); pnSync(); });
+    pnEl('tbShade').addEventListener('pointerdown', e => { e.preventDefault(); pnShadeClosed = tbPop; tbClose(); pnSync(); });
     window.addEventListener('resize', () => { if (tbOwn()) { tbClose(); tbLayout(); } });
     window.addEventListener('keydown', e => { if (e.key === 'Escape' && tbPop) { e.preventDefault(); tbClose(); pnSync(); } });
 })();
@@ -20450,7 +20455,7 @@ function txSyncSheet() {
     pnEl('pnMore').onclick = () => uiAction(() => openDrawer('tools'));
     pnEl('pnZoomIn').onclick = () => uiAction(zoomIn); pnEl('pnZoomOut').onclick = () => uiAction(zoomOut);
     pnEl('pnZoom').onclick = () => uiAction(pnFitWindow); pnEl('pnZoom').title = 'Fit to window (Ctrl+B)';
-    pnEl('pnMenuShade').addEventListener('pointerdown', e => { e.preventDefault(); pnCloseMenu(); });
+    pnEl('pnMenuShade').addEventListener('pointerdown', e => { e.preventDefault(); pnShadeClosed = 'menu:' + pnOpenMenu; pnCloseMenu(); });
     ['toolRow-utility', 'toolRow-raster1', 'toolRow-raster2', 'toolRow-bucket', 'toolRow-wandLasso', 'toolRow-shapes', 'toolRow-gradient', 'toolRow-vector', 'pixelToolControls'].forEach(id => { const el = pnEl(id); if (el) el.classList.add('pn-hide'); });
     const gr = pnEl('toolRow-gradient'); if (gr && gr.previousElementSibling) gr.previousElementSibling.classList.add('pn-hide');
     const vr = pnEl('toolRow-vector'); if (vr && vr.previousElementSibling) vr.previousElementSibling.classList.add('pn-hide');

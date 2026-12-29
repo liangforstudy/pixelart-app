@@ -48,7 +48,7 @@ GROUPS = {
     'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
                  ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
     'toolbars': ('SketchBook and MediBang style toolbars (body.sk / body.mb, pixel_beta.html only): setToolbarStyle, tbLayout, tbOpen, tbDrag, tbBrushDrag, tbColourDrag, tbPutColour, tbSync, #skBar, #skPal, #skLib, #skMark, #mbTools, #mbPop (TB_POPS), #mbSide, #mbBar, tbDock, selection helpers tbBuildMask / tbInvertSelection / tbSelectOpaque / tbGrowSelection.',
-                 ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes']),
+                 ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes', 'test_tb_touch_toggle']),
     'text': ('Text layers and the Text tool (pixel_beta V2_12_0): textSpec on PixelLayer, txRaster (pixel font, system fonts, outline), txRender, txStart/txMove/txEnd, the Text sheet (txOpenNew/txOpenEditor/txDone/txCancel), textEdit and textDrop undo, txNoteRasterized, save/load, canvas resize. pixel_beta.html only.',
         ['test_text_add_pixel_font', 'test_text_cancel', 'test_text_edit_move', 'test_text_turns_into_pixels', 'test_text_styles', 'test_text_save_and_canvas', 'test_text_profiles_and_toolbar']),
     'clipboard': ('Copy, cut and paste: pnClip, pnCopy, pnCut, pnPaste, pnPasteEvent, pnPasteFloating + xfSetupPaste (XF.paste in xfOpen), pnPasteNewLayer, pnClipFromBlob, pnPlacePaste.',
@@ -488,6 +488,27 @@ async def test_tb_layer_kinds(pg):
     check('sk mapart: no soft brushes', 'softBrush' not in ids and 'softEraser' not in ids, ids)
     await pg.evaluate("() => { handleToolBtn('brush'); handleSwatchClick(mapartSnapColor('#C04020')); }"); await pg.locator('#skRing').click(); await tb_drag(pg, '#skCol', 0, 40)
     check('sk mapart: a dragged colour is still a map colour', await pg.evaluate("() => mapartSnapColor(selectedColor) === selectedColor"))
+
+async def test_tb_touch_toggle(pg):
+    # V2_12_2: with touch, the tap that closed a menu on its shade also clicked the button underneath and opened it again.
+    ctx = await pg.context.browser.new_context(viewport={'width': 390, 'height': 780}, has_touch=True, is_mobile=True)
+    await ctx.add_init_script(CLASSIC_INIT)
+    try:
+        p = await ctx.new_page(); await new_canvas(p)
+        async def tap_on(sel):
+            r = await p.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }", sel)
+            await p.touchscreen.tap(*r); await p.wait_for_timeout(350)
+            return await p.evaluate("() => [pnOpenMenu, tbPop]")
+        for style, menu, pops in [('paintnet', '#pnMenuBtn', []), ('sketchbook', '#skMenu', ['#skToolsBtn', '#skLibBtn']), ('medibang', '#mbMenu', ['#mb-edit', '#mb-view'])]:
+            await tb_on(p, style, 390, 780)
+            for sel in [menu] + pops:
+                got = [any(await tap_on(sel)) for _ in range(4)]
+                check(f'touch {style}: {sel} opens, closes, opens, closes', got == [True, False, True, False], got)
+            if pops:
+                await tap_on(menu); a = await tap_on(pops[0]); b = await tap_on(pops[1]); c = await tap_on(menu); d = await tap_on(menu)
+                check(f'touch {style}: another button switches in one tap', a[0] is None and a[1] and b[1] and b[1] != a[1] and c == ['all', None] and d == [None, None], [a, b, c, d])
+    finally:
+        await ctx.close()
 
 async def test_tb_sizes(pg):
     for style in ('sketchbook', 'medibang'):
