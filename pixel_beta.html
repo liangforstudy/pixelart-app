@@ -657,6 +657,14 @@
         .tx-sw.on { border-color: #0a84ff; box-shadow: 0 0 0 2px #0a84ff inset; }
         .layer-text-row { display: flex; gap: 8px; margin-top: 8px; }
         .layer-text-btn { flex: 1; min-height: 44px; border-radius: 10px; border: 1px solid #3a3a3a; background: #2a2a2a; color: #eee; font-weight: 700; font-size: 13px; }
+        #export-modal { position: fixed; inset: 0; z-index: 1850; display: none; align-items: flex-end; justify-content: center; background: rgba(0,0,0,0.55); }
+        #export-modal.open { display: flex; }
+        #export-sheet { width: 100%; max-width: 440px; max-height: 88vh; overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; background: #1c1c1e; border-radius: 20px 20px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px)); }
+        #export-sheet .sheet-hint { font-size: 13px; color: #a5a5aa; }
+        .export-choice { min-height: 60px; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.07); color: #fff; text-align: left; font-size: 16px; font-weight: 600; cursor: pointer; }
+        .export-choice small { display: block; margin-top: 3px; font-size: 13px; font-weight: 400; color: #a5a5aa; }
+        .export-choice:active { background: rgba(255,255,255,0.14); }
+        .export-cancel { min-height: 48px; border: none; border-radius: 14px; background: transparent; color: #4da3ff; font-size: 16px; font-weight: 600; cursor: pointer; }
         #resize-canvas-modal {
             position: fixed; inset: 0; z-index: 1850; display: none; align-items: flex-end; justify-content: center;
             background: rgba(0,0,0,.72);
@@ -1710,6 +1718,14 @@
         </div>
     </div>
 
+    <div id="export-modal" role="dialog" aria-labelledby="export-title">
+        <div id="export-sheet">
+            <div class="sheet-title" id="export-title">Export PNG</div>
+            <div class="sheet-hint">This picture has reference layers. Choose how to export them.</div>
+            <div id="export-choices" style="display:flex;flex-direction:column;gap:8px;"></div>
+            <button class="export-cancel" id="export-cancel-btn">Cancel</button>
+        </div>
+    </div>
     <div id="resize-canvas-modal">
         <div id="resize-canvas-sheet">
             <div class="sheet-title">Resize Canvas</div>
@@ -2402,7 +2418,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_12_4';
+const BUILD_VERSION = 'V2_13_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -5662,7 +5678,7 @@ function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs,
         if (!l.visible || opacity <= 0) continue;
         octx.globalAlpha = opacity;
         octx.globalCompositeOperation = l.blendMode || 'source-over';
-        if (l.type === 'reference' && includeRefs) { l.drawInto(octx, smoothing); continue; }
+        if (l.type === 'reference' && includeRefs) { l.drawInto(octx, smoothing, includeRefs === 'export' ? k : 0); continue; }
         if (l.type !== 'pixel' && l.type !== 'vector') continue;
         const next = nodes[i + 1];
         const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
@@ -5740,12 +5756,12 @@ async function encodePngStrips(w, h, getRows, onProgress) {
     parts.push(...pngChunk('IEND', new Uint8Array(0)));
     return new Blob(parts, { type: 'image/png' });
 }
-async function exportTreePngBlob(tree, w, h, bg, includeRefs) {
-    const STRIP = TILE_SIZE;
-    return encodePngStrips(w, h, y => {
-        const n = Math.min(STRIP, h - y);
-        const c = flattenTreeRegion(tree, 0, y, w, n, 1, false, bg, includeRefs, false, w, h);
-        return new Uint8Array(c.getContext('2d').getImageData(0, 0, w, n).data.buffer);
+async function exportTreePngBlob(tree, w, h, bg, includeRefs, k = 1) {
+    const STRIP = Math.max(1, Math.floor(TILE_SIZE / k));
+    return encodePngStrips(w * k, h * k, yk => {
+        const y = yk / k, n = Math.min(STRIP, h - y);
+        const c = flattenTreeRegion(tree, 0, y, w, n, k, false, bg, includeRefs, false, w, h);
+        return new Uint8Array(c.getContext('2d').getImageData(0, 0, w * k, n * k).data.buffer);
     });
 }
 function treeThumbnailCanvas(tree, gW, gH, bg, size) {
@@ -6278,7 +6294,15 @@ class ReferenceLayer extends Layer {
     }
     // Draws this layer into a grid-sized 2D context (gallery thumbnails,
     // eyedropper composite). Caller sets globalAlpha.
-    drawInto(ctx, smoothing) {
+    sourceDensity() {
+        const k = this.is3D || this.mapartMatchActive() ? 0 : Math.min(1, REFERENCE_MAX_DIM / Math.max(this.image.naturalWidth || 1, this.image.naturalHeight || 1));
+        return k ? Math.max((this.image.naturalWidth || 1) * k / Math.max(1e-6, Math.abs(this.gw)), (this.image.naturalHeight || 1) * k / Math.max(1e-6, Math.abs(this.gh))) : 1;
+    }
+    smoothAt(k) {
+        if (this.is3D) return !this.isPixelated();
+        return this.sampling === 'smooth' || (this.sampling !== 'pixel' && k < this.sourceDensity() * 0.999);
+    }
+    drawInto(ctx, smoothing, k) {
         if (this.mapartMatchActive()) {
             ctx.save(); ctx.imageSmoothingEnabled = false;
             try { ctx.drawImage(this.mapartMatched(), 0, 0); } catch (e) {}
@@ -6289,7 +6313,8 @@ class ReferenceLayer extends Layer {
         ctx.translate(this.gx + this.gw / 2, this.gy + this.gh / 2);
         ctx.rotate((this.rotation || 0) * Math.PI / 180);
         ctx.scale(this.flipH ? -1 : 1, this.flipV ? -1 : 1);
-        ctx.imageSmoothingEnabled = smoothing !== false && !this.isPixelated();
+        ctx.imageSmoothingEnabled = k ? this.smoothAt(k) : smoothing !== false && !this.isPixelated();
+        ctx.imageSmoothingQuality = 'high';
         try { ctx.drawImage(this.el, -this.gw / 2, -this.gh / 2, this.gw, this.gh); } catch (e) {}
         ctx.restore();
     }
@@ -6758,7 +6783,7 @@ function m3CloneLayer(l, fresh) {
     if (fresh) { ph = document.createElement('canvas'); ph.width = Math.max(1, l.el.width); ph.height = Math.max(1, l.el.height); try { ph.getContext('2d').drawImage(l.el, 0, 0); } catch (e) {} }
     const nl = new Model3DLayer(l.name, l.image.naturalWidth, l.image.naturalHeight, ph);
     nl.gx = l.gx; nl.gy = l.gy; nl.gw = l.gw; nl.gh = l.gh; nl.rotation = l.rotation || 0; nl.flipH = !!l.flipH; nl.flipV = !!l.flipV;
-    nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null;
+    nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null; nl.blendMode = l.blendMode || 'source-over';
     nl.m3Src = l.m3Src;
     if (fresh) nl.m3Pending = m3SaveState(l);
     else { nl.m3 = l.m3; nl.m3Pending = l.m3Pending; nl.m3Failed = l.m3Failed; }
@@ -7576,7 +7601,7 @@ function cloneLayer(l, fresh) {
     const nl = new ReferenceLayer(l.name, l.image);
     nl.gx = l.gx; nl.gy = l.gy; nl.gw = l.gw; nl.gh = l.gh;
     nl.rotation = l.rotation; nl.flipH = l.flipH; nl.flipV = l.flipV; nl.sampling = l.sampling || 'auto'; nl.mapartMatch = !!l.mapartMatch; nl.mapartScaling = l.mapartScaling || 'pixel'; nl.mapartMethod = l.mapartMethod || null;
-    nl.visible = l.visible; nl.opacity = l.opacity;
+    nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null; nl.blendMode = l.blendMode || 'source-over';
     return nl;
 }
 
@@ -9280,7 +9305,7 @@ function addVectorLayer() {
         const l = new VectorLayer('Vector ' + (layers.length + 1));
         addLayer(l);
         reindexDom();
-        setActiveLayer(layers.length - 1);
+        setActiveLayer(layers.indexOf(l));
         pushTreeOperation('Add vector layer',before);
         renderLayersPanel();
     } catch (err) {
@@ -9359,7 +9384,7 @@ function addPixelLayer() {
         const l = new PixelLayer('Layer ' + (layers.length + 1), gridW, gridH);
         addLayer(l);
         reindexDom();
-        setActiveLayer(layers.length - 1);
+        setActiveLayer(layers.indexOf(l));
         pushTreeOperation('Add pixel layer',before);
         renderLayersPanel();
         traceLog('addPixelLayer() done, layers after: ' + layers.length);
@@ -9383,7 +9408,7 @@ function setupLayerFileInputs() {
                 const l = new ReferenceLayer(file.name.replace(/\.[^.]+$/, '') || 'Reference', img);
                 addLayer(l);
                 reindexDom();
-                setActiveLayer(layers.length - 1);
+                setActiveLayer(layers.indexOf(l));
                 pushTreeOperation('Add reference layer',before);
                 renderLayersPanel();
                 traceLog('Reference layer added: ' + l.name + ' (' + img.naturalWidth + '\u00D7' + img.naturalHeight + ')');
@@ -9842,7 +9867,7 @@ function renderLayersPanel() {
             // excluded from compositing/export elsewhere in this file
             // (flattenLayersToCanvas, flattenGroupSubtreeToCanvas), so a
             // blend mode on either wouldn't have a coherent meaning.
-            if(layer.type==='pixel'||layer.type==='vector'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
+            if(layer.type==='pixel'||layer.type==='vector'||layer.type==='reference'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
             settings.append(opRow,acts);
             if(layer.textSpec)settings.appendChild(txBuildLayerRow(layer));if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
     };
@@ -14435,8 +14460,52 @@ function setupImportImageInput() {
 
 // goToMainMenu is defined in the gallery section above (saves state to store, shows gallery).
 
+const EXPORT_MAX_SIDE = 8192, EXPORT_MAX_AREA = 8192 * 4096;
+function exportableReferences(nodes) {
+    return (nodes || []).flatMap(n => n.kind === 'group' ? (n.visible && n.opacity > 0 ? exportableReferences(n.children) : []) : n.layer && n.layer.type === 'reference' && n.layer.visible && n.layer.opacity > 0 ? [n.layer] : []);
+}
+function exportFullScale(refs) {
+    const ideal = Math.max(1, Math.ceil(Math.max(1, ...refs.map(l => l.sourceDensity())) - 0.001));
+    const most = Math.max(1, Math.floor(Math.min(EXPORT_MAX_SIDE / Math.max(gridW, gridH), Math.sqrt(EXPORT_MAX_AREA / (gridW * gridH)))));
+    return { k: Math.min(ideal, most), ideal };
+}
+function closeExportSheet() { document.getElementById('export-modal').classList.remove('open'); }
+function openExportSheet(kind) {
+    const refs = exportableReferences(frames[activeFrameIndex].layerTree), full = exportFullScale(refs), box = document.getElementById('export-choices');
+    document.getElementById('export-title').textContent = kind === 'copy' ? 'Copy Picture' : 'Export PNG';
+    box.innerHTML = '';
+    const size = k => (gridW * k) + ' \u00D7 ' + (gridH * k) + ' px';
+    const add = (id, label, note, withRefs, k) => {
+        const b = document.createElement('button'); b.className = 'export-choice'; b.dataset.export = id; b.textContent = label;
+        const sm = document.createElement('small'); sm.textContent = note; b.append(sm);
+        b.onclick = () => { closeExportSheet(); runExport(kind, withRefs, k); };
+        box.append(b);
+    };
+    if (full.k > 1) add('full', 'Full detail, with references', size(full.k) + '. ' + (full.k < full.ideal ? 'The largest size that\u2019s safe on a phone.' : 'References stay sharp, pixels become ' + full.k + '\u00D7' + full.k + ' blocks.'), true, full.k);
+    add('canvas', 'Canvas size, with references', size(1) + '.' + (full.ideal > 1 ? ' References shrink to fit.' : ''), true, 1);
+    add('none', 'Without references', size(1) + '. Only your own layers.', false, 1);
+    document.getElementById('export-modal').classList.add('open');
+}
+function exportPngBlob(withRefs, k) { return exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, withRefs ? 'export' : false, k); }
+async function runExport(kind, withRefs, k) {
+    try {
+        if (kind === 'copy') {
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportPngBlob(withRefs, k) })]);
+            showAppToast('Copied ' + (gridW * k) + ' \u00D7 ' + (gridH * k) + ' picture', 2500);
+            return;
+        }
+        showAppToast('Saving PNG\u2026');
+        const blob = await exportPngBlob(withRefs, k), link = document.createElement('a');
+        link.download = ((currentProjectName || 'pixel').trim() || 'pixel') + '.png';
+        link.href = URL.createObjectURL(blob); link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch (err) { showAppToast((kind === 'copy' ? 'Copy' : 'PNG export') + ' failed: ' + (err && err.message), 5000); }
+}
+document.getElementById('export-cancel-btn').addEventListener('click', closeExportSheet);
+document.getElementById('export-modal').addEventListener('click', e => { if (e.target.id === 'export-modal') closeExportSheet(); });
 // Flattens the current frame to PNG and triggers a file download.
 function saveImage() {
+    if (exportableReferences(frames[activeFrameIndex].layerTree).length) { openExportSheet('png'); return; }
     const link = document.createElement('a');
     link.download = ((currentProjectName || 'pixel').trim() || 'pixel') + '.png';
     if (needsBigPath()) {
@@ -14453,6 +14522,7 @@ function saveImage() {
 }
 
 async function copyToClipboard() {
+    if (exportableReferences(frames[activeFrameIndex].layerTree).length) { openExportSheet('copy'); return; }
     try {
         const withBlob = fn => needsBigPath() ? exportTreePngBlob(frames[activeFrameIndex].layerTree, gridW, gridH, backgroundColor, false).then(fn) : flattenLayersToCanvas(frames[activeFrameIndex].layerTree, backgroundColor).toBlob(fn);
         withBlob(async (blob) => {
@@ -14479,7 +14549,7 @@ function serializeLayerCore(l) {
     if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...(l.textSpec ? { text: txCloneSpec(l.textSpec) } : {}), ...px(l) };
     if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), hookedTo: l.hookedTo };
     if (l.type === 'vector') return { type: 'vector', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', splines: l.splines, gradientHostFor: l.gradientHostFor || null };
-    const ref = { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
+    const ref = { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
     if (l.is3D) { const m = m3Serialize(l); ref.dataURL = m.snap; ref.model3d = m.model3d; }
     return ref;
 }
@@ -14588,7 +14658,7 @@ function buildFramesFromSaveData(data, onDone) {
     const done = () => { if (--remaining === 0) finish(); };
     const common = (l, ld) => {
         l.color = ld.color || null;
-        if (ld.type === 'pixel' || ld.type === 'image' || ld.type === 'vector') l.blendMode = ld.blendMode || 'source-over';
+        if (ld.type === 'pixel' || ld.type === 'image' || ld.type === 'vector' || ld.type === 'reference') l.blendMode = ld.blendMode || 'source-over';
         if (ld.type === 'pixel' && ld.text && typeof ld.text === 'object' && l instanceof PixelLayer) l.textSpec = txSanitizeSpec(ld.text);
         l.visible = ld.visible; l.opacity = ld.opacity;
         if (typeof ld.thumbOpacity === 'number') l.thumbOpacity = ld.thumbOpacity;

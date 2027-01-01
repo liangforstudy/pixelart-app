@@ -27,7 +27,7 @@ GROUPS = {
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
-                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
+                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_new_layer_selected', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
     'colour-triangle': ('Colour triangle in the Colours panel (V2_9): krt state, krtHsvToRgb/krtRgbToHsv, krtBuildRing/krtBuildTriangle/krtDraw, krtPointerDown/Move/End, krtEmit, krtSyncFromSelected, krtRefreshUI, krtAddSwatch, krtMapPoints/krtDrawMapPoints/krtDrawSnapMarker (map dots, hue ticks, snap marker, DOTS toggle), krtNearest/krtRenderSuggest/krtPickSuggestion (6 suggested map colours), #krtCanvas, #krtReadout, #krtAddBtn; snaps to the map colours in Mapart via mapartSnapColor.',
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
@@ -39,7 +39,7 @@ GROUPS = {
     'space-pan': ('Hold Space to pan: spacePanHeld, setSpacePanHeld, keyTargetIsTextField, setupKeyboardShortcuts keydown/keyup, onStart viaSpace manualPan, window mousemove forwarding manualPan.',
                   ['test_space_pan', 'test_wheel_zoom_anchor', 'test_mouse_cursor_visibility']),
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
-                  ['test_reference_layer']),
+                  ['test_reference_layer', 'test_reference_blend', 'test_reference_export']),
     'camera': ('The camera (V2_11_0): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
                ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_min_zoom', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_bars', 'test_camera_saved_view', 'test_camera_overlays']),
     'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
@@ -2049,6 +2049,10 @@ async def test_layers_mask_attach(pg):
     r = await pg.evaluate("() => { performTreeDrop([__n('RM')], __n('B'), 'after'); const t = maskTargetNode(__n('RM')); return t && t.layer.name; }")
     check('mask attach: that mask attaches once dragged above a pixel layer', r == 'B', r)
 
+async def test_layers_new_layer_selected(pg):
+    r = await pg.evaluate("() => { const a = activeLayer(); addPixelLayer(); setActiveLayer(0); const out = []; for (const add of [addPixelLayer, addVectorLayer]) { const had = new Set(layers); add(); const n = layers.find(l => !had.has(l)); out.push(activeLayer() === n, layers.indexOf(n)); setActiveLayer(0); } return out; }")
+    check('new layer: one added in the middle is the one selected', r == [True, 1, True, 1], r)
+
 async def test_layers_type_labels(pg):
     await pg.evaluate(MASK_SCENE); await pg.wait_for_timeout(350)
     for w in (340, 281, 200, 150):
@@ -3359,6 +3363,45 @@ async def test_space_pan(pg):
 REF_PNG = """() => { const c = document.createElement('canvas'); c.width = 64; c.height = 48; const x = c.getContext('2d');
     for (let by = 0; by < 6; by++) for (let bx = 0; bx < 8; bx++) { x.fillStyle = ((bx + by) % 2) ? '#123456' : '#ABCDEF'; x.fillRect(bx * 8, by * 8, 8, 8); }
     return c.toDataURL('image/png').split(',')[1]; }"""
+
+MAKE_REF = """async (o) => { const c = document.createElement('canvas'); c.width = o.w; c.height = o.h; const g = c.getContext('2d');
+    for (let y = 0; y < o.h; y += o.b) for (let x = 0; x < o.w; x += o.b) { g.fillStyle = ((x + y) / o.b) % 2 ? '#0000ff' : '#ff0000'; g.fillRect(x, y, o.b, o.b); }
+    const img = new Image(); img.src = c.toDataURL(); await img.decode(); const l = new ReferenceLayer(o.name || 'Ref', img); addLayer(l); reindexDom(); setActiveLayer(layers.indexOf(l));
+    Object.assign(l, o.at || {}); l.layoutCSS(); window.__ref = l; }"""
+READ_PNG = """async (o) => { const b = await exportPngBlob(o.refs, o.k), img = new Image(); img.src = URL.createObjectURL(b); await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [img.width, img.height, ...o.at.map(p => [...g.getImageData(p[0], p[1], 1, 1).data])]; }"""
+
+async def test_reference_blend(pg):
+    await pg.evaluate("() => { const l = activeLayer(); bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) l.setU32(x, y, packRGBA(x*8, 255-y*8, 128, 255)); }); l.redrawFromData(); }")
+    await pg.evaluate(MAKE_REF, {'w': 64, 'h': 64, 'b': 8})
+    await pg.evaluate("() => { openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }"); await pg.wait_for_timeout(300)
+    await pg.locator('#layerSettingsPane .layer-main-row select').select_option('multiply')
+    check('ref blend: the blend menu sets it', await pg.evaluate("() => __ref.blendMode") == 'multiply')
+    await pg.evaluate("() => closePanel()"); await pg.wait_for_timeout(300)
+    on, d = await stage_vs_dom(pg)
+    check('ref blend: multiply draws on the stage and matches', on and d <= 12, [on, d])
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('r'))); buildFramesFromSaveData(d, b => res([b[0].layers[1].blendMode, cloneLayer(__ref).blendMode])); })""")
+    check('ref blend: kept by save, load and copies', r == ['multiply', 'multiply'], r)
+
+async def test_reference_export(pg):
+    await pg.evaluate("() => { selectedColor = '#00ff00'; plot(0, 0); window.__clicks = 0; HTMLAnchorElement.prototype.click = function () { window.__clicks++; }; saveImage(); }")
+    check('export: no references, no questions', await pg.evaluate("() => [__clicks, document.getElementById('export-modal').classList.contains('open')]") == [1, False])
+    await pg.evaluate(MAKE_REF, {'w': 160, 'h': 160, 'b': 10, 'at': {'gx': 8, 'gy': 8, 'gw': 16, 'gh': 16}})
+    await pg.evaluate("() => saveImage()")
+    r = await pg.evaluate("() => [...document.querySelectorAll('.export-choice')].map(b => b.dataset.export)")
+    check('export: with references it offers full detail, canvas size and without', r == ['full', 'canvas', 'none'], r)
+    await pg.locator('.export-choice[data-export="full"]').click(); await pg.wait_for_function("() => __clicks === 2")
+    check('export: choosing saves and closes', not await pg.evaluate("() => document.getElementById('export-modal').classList.contains('open')"))
+    r = await pg.evaluate(READ_PNG, {'refs': True, 'k': 10, 'at': [[5, 5], [9, 9], [10, 10], [85, 85], [95, 85], [89, 89], [90, 89]]})
+    check('export: full detail is 320 px, pixels are even blocks and the reference is sharp', r == [320, 320, [0, 255, 0, 255], [0, 255, 0, 255], [0, 0, 0, 0], [255, 0, 0, 255], [0, 0, 255, 255], [255, 0, 0, 255], [0, 0, 255, 255]], r)
+    r = await pg.evaluate(READ_PNG, {'refs': True, 'k': 1, 'at': [[0, 0], [10, 10]]})
+    check('export: canvas size includes the reference', r[:3] == [32, 32, [0, 255, 0, 255]] and r[3][3] == 255, r)
+    r = await pg.evaluate(READ_PNG, {'refs': False, 'k': 1, 'at': [[0, 0], [10, 10]]})
+    check('export: without references leaves it out', r == [32, 32, [0, 255, 0, 255], [0, 0, 0, 0]], r)
+    r = await pg.evaluate("() => { const f = exportFullScale([{ sourceDensity: () => 9999 }]); return [f.k, gridW * f.k <= EXPORT_MAX_SIDE, f.ideal]; }")
+    check('export: full detail is capped', r[1] and r[0] < r[2], r)
+    await pg.evaluate("() => { __ref.visible = false; saveImage(); }")
+    check('export: hidden references are ignored', await pg.evaluate("() => __clicks") == 3)
 
 async def test_reference_layer(pg):
     import base64
