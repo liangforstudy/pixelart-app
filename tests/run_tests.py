@@ -91,7 +91,7 @@ GROUPS = {
                ['test_resize_anchor_top_left', 'test_resize_anchor_centre', 'test_resize_crop', 'test_resize_sheet', 'test_resize_offset_engine']),
     'resize-screen': ('The resize screen: RS, enterResizeScreen, rs* functions, #resizeScreen, openResizeFor, NUMBERS (sheet with target rect).',
                       ['test_resize_screen_grow_edge', 'test_resize_screen_draw_outside', 'test_resize_screen_move_inside',
-                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_resets_rotation', 'test_resize_hint_clear_of_debug', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_resize_screen_lock_ratio',
+                       'test_resize_screen_crop_two_taps', 'test_resize_screen_discard', 'test_resize_screen_keeps_view', 'test_resize_screen_resets_rotation', 'test_resize_hint_clear_of_debug', 'test_resize_from_view_panel', 'test_resize_screen_animations', 'test_checker_stays_put', 'test_resize_screen_lock_ratio',
                        'test_resize_screen_snap', 'test_resize_screen_second_finger_guard', 'test_resize_screen_numbers_button',
                        'test_resize_portrait_sprite_use_sheet']),
     'settings': ('Customise panel settings and saved preferences: resizePrefs, #customisationSection-*, localStorage prefs.',
@@ -2547,6 +2547,37 @@ async def test_resize_screen_animations(pg):
     r = await pg.evaluate("() => { const v = RS.view, a = RS.rect; return [v.ox, v.oy, RS.cssW - v.ox - a.w * v.s, RS.cssH - v.oy - a.h * v.s, v.s]; }")
     check('rs anim: when the canvas does not fit, it glides out from your view until every handle is reachable', abs(start - 14) < 0.1 and min(r[:4]) > 43 and r[4] < 14, (start, r))
 
+RS_GREY = "([x, y]) => { const d = window.devicePixelRatio || 1, v = RS.view; return document.getElementById('rsCanvas').getContext('2d').getImageData(Math.floor((v.ox + x * v.s) * d), Math.floor((v.oy + y * v.s) * d), 1, 1).data[0]; }"
+
+async def test_checker_stays_put(pg):
+    if APP_FILE != 'pixel_beta.html': return
+    r = await pg.evaluate("() => [4, 1, 0.5, 0.49, 0.3, 0.2, 0.1, 0.01].map(z => [z, checkerSquare(z)])")
+    check('checker: squares double when zoomed out, never under 4 screen px', all(q * z >= 4 - 1e-6 and q % 8 == 0 for z, q in r) and [q for z, q in r[:4]] == [8, 8, 8, 16], r)
+    await pg.evaluate("() => { applyCanvasResizeOffset(1024, 1024, 0, 0); enterResizeScreen('editor'); }"); await pg.wait_for_timeout(900)
+    out = []
+    for z in (0.3, 0.33, 0.4, 0.45):
+        await pg.evaluate("(z) => { RS.view = { s: z, ox: RS.cssW / 2 - 600 * z, oy: RS.cssH / 2 - 600 * z }; rsDraw(); }", z)
+        out.append([await pg.evaluate(RS_GREY, [600 + dx, 600 + dy]) for dx, dy in ((0, 0), (16, 0), (0, 16), (16, 16))])
+    check('checker: the resize screen zoomed out keeps every square on the same part of the canvas', all(o == out[0] for o in out) and out[0][0] != out[0][1] and out[0][0] == out[0][3], out)
+    await pg.evaluate("() => exitResizeScreen(true)")
+    await pg.evaluate("() => { applyCanvasResizeOffset(64, 64, 0, 0); setCamera({ x: 32, y: 32, zoom: 5, rot: 0 }); }"); await pg.wait_for_timeout(150)
+    ca, cb = await checker_rgbs(pg)
+    look = lambda c: [near_rgb(q, ca) for q in c]
+    at = [(4, 4), (12, 4), (20, 12), (28, 28), (36, 20)]
+    before = look(await screen_px(pg, [await grid_screen(pg, x, y) for x, y in at]))
+    for dom in (False, True):
+        await pg.evaluate("(d) => { stageForceDom = d; applyCanvasResizeOffset(67, 69, 3, 5); stageKick(); }", dom); await pg.wait_for_timeout(200)
+        after = look(await screen_px(pg, [await grid_screen(pg, x + 3, y + 5) for x, y in at]))
+        check('checker: growing the top-left leaves it on the same part of the drawing' + (' (DOM layers)' if dom else ''), after == before and True in before and False in before, [before, after])
+        await pg.evaluate("() => { undo(); stageKick(); }"); await pg.wait_for_timeout(200)
+        r = await pg.evaluate("() => [checkerAt.x, checkerAt.y]")
+        check('checker: undoing the resize puts it back' + (' (DOM layers)' if dom else ''), r == [0, 0], r)
+    await pg.evaluate("() => { stageForceDom = false; applyCanvasResizeOffset(67, 69, 3, 5); enterResizeScreen('editor'); }"); await pg.wait_for_timeout(900)
+    r = await pg.evaluate("() => [RS.gridAt.x, RS.gridAt.y]")
+    check('checker: the resize screen opens with the same pattern as the editor', r == [3, 5], r)
+    await pg.evaluate("() => { exitResizeScreen(true); startNewProjectFromGallery(32, 32); }"); await pg.wait_for_timeout(200)
+    check('checker: a new project starts it at the corner', await pg.evaluate("() => checkerAt.x === 0 && checkerAt.y === 0"))
+
 async def test_resize_from_view_panel(pg):
     await pg.set_viewport_size({'width': 390, 'height': 700})
     await pg.evaluate("() => { window.__calls = []; const f = openResizeFor; openResizeFor = (...a) => { __calls.push(a.join()); return f(...a); }; }")
@@ -2967,8 +2998,8 @@ async def test_new_canvas_grid_follows_pinch(pg):
     await t('touchEnd', []); await pg.wait_for_timeout(80)
     check('new canvas grid: shrinks around the fingers, not the corner', seen[-1][3] < first[3] * 0.7 and all(abs(q[0]-first[0]) < 0.02 and abs(q[1]-first[1]) < 0.02 and q[2] == first[2] for q in seen), (first, seen))
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(420)
-    r = await pg.evaluate("() => { const o = []; const x = { fillRect: (a, b) => o.push([a, b]), set fillStyle(v) {} }; const v = RS.view, q = RS.rect, [rx, ry] = rsToScreen(q.x, q.y); if (!RS.closing) return null; RS.anim = {mode: 'out', hs: 0, ap: 1}; rsDrawGrid(x, rx, ry, q.w * v.s, q.h * v.s); const sq = rsGridSquare(v.s); return [(o[1][0] - rx) / sq, (o[1][1] - ry) / sq]; }")
-    check('new canvas grid: settles onto the canvas corner when confirmed', r is not None and abs(r[0] - 1) < 0.02 and abs(r[1]) < 0.02, r)
+    r = await pg.evaluate("() => [RS.gridAt.x - RS.rect.x, RS.gridAt.y - RS.rect.y, checkerAt.x, checkerAt.y]")
+    check('new canvas grid: stays where it was when confirmed (nearest whole pixel)', abs(r[0]-r[2]) <= 0.5 and abs(r[1]-r[3]) <= 0.5 and r[2] % 1 == 0 and r[3] % 1 == 0, r)
     await pg.wait_for_timeout(800)
     await pg.evaluate("() => enterResizeScreen('editor')"); await pg.wait_for_timeout(800)
     check('resize: the dotted outline is still there for an existing canvas', await pg.evaluate(DASHED) == 1)
