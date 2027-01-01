@@ -2049,7 +2049,7 @@
                         <button class="layers-icon-btn" onclick="uiAction(() => { traceLog('+ REFERENCE button pressed, opening file picker'); refInput.click(); })"><span>🌄</span>Reference</button>
                         <button class="layers-icon-btn" id="add3dLayerBtn" onclick="uiAction(() => document.getElementById('model3dInput').click())"><span>🧊</span>3D model</button>
                     </div>
-                    <div class="layers-menu-note">Mask and Clip attach to the selected layer.</div>
+                    <div class="layers-menu-note">Mask and Clip attach to the selected layer. Add as many as you like.</div>
                 </div>
                 <div id="layersMoreMenu" class="layers-menu" hidden>
                     <div class="layers-icon-grid">
@@ -2419,7 +2419,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_14_0';
+const BUILD_VERSION = 'V2_15_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -3728,19 +3728,40 @@ function getActiveParentGroup(){
 function isMaskNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip')); }
 function isMaskableNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector' || n.layer.type==='reference')); }
 function siblingsOfNode(node){ const f=frames[activeFrameIndex]; const found=f && findNode(f.layerTree,nodeId(node)); return found ? (found.parent ? found.parent.children : f.layerTree) : []; }
+function isHookLayer(l){ return !!l && (l.type==='mask' || l.type==='clip'); }
+function hookStack(list, i){
+    const out=[], l=list[i];
+    if(l && !isHookLayer(l)) for(let j=i+1;j<list.length && isHookLayer(list[j]);j++) if(list[j].hookedTo===l.id && list[j].visible) out.push(list[j]);
+    return out;
+}
+function hookStackNodes(nodes, i){ return hookStack(nodes.map(n=>n && n.kind==='layer' ? n.layer : null), i); }
+function layerBelowStack(arr, i){ let j=i-1; while(isMaskNode(arr[j])) j--; return isMaskableNode(arr[j]) ? arr[j] : null; }
 function maskTargetNode(node){
     if(!isMaskNode(node)) return null;
-    const arr=siblingsOfNode(node), below=arr[arr.indexOf(node)-1];
-    return isMaskableNode(below) && node.layer.hookedTo===below.layer.id ? below : null;
+    const arr=siblingsOfNode(node), below=layerBelowStack(arr,arr.indexOf(node));
+    return below && node.layer.hookedTo===below.layer.id ? below : null;
 }
-function attachedMaskNode(node){
-    const arr=siblingsOfNode(node), above=arr[arr.indexOf(node)+1];
-    return isMaskNode(above) && maskTargetNode(above)===node ? above : null;
+function attachedMaskNodes(node, arr){
+    if(!isMaskableNode(node)) return [];
+    arr=arr||siblingsOfNode(node);
+    const i=arr.indexOf(node); let end=i;
+    for(let j=i+1;isMaskNode(arr[j]);j++) if(arr[j].layer.hookedTo===node.layer.id) end=j;
+    return arr.slice(i+1,end+1);
 }
 function rehookMaskNodes(nodes){
-    nodes.filter(isMaskNode).forEach(n=>{ const arr=siblingsOfNode(n), below=arr[arr.indexOf(n)-1]; hookMaskLayer(n.layer, isMaskableNode(below) ? below.layer : null); });
+    nodes.filter(isMaskNode).forEach(n=>{ const arr=siblingsOfNode(n), below=layerBelowStack(arr,arr.indexOf(n)); hookMaskLayer(n.layer, below ? below.layer : null); });
 }
-function skipAttachedMask(arr,at){ return isMaskNode(arr[at]) && maskTargetNode(arr[at]) ? at+1 : at; }
+function skipAttachedMask(arr,at){
+    let out=at;
+    for(let j=at;isMaskNode(arr[j]);j++){ const t=layerBelowStack(arr,j); if(t && arr[j].layer.hookedTo===t.layer.id) out=j+1; }
+    return out;
+}
+function maskCanMove(arr, from, direction){
+    const to=from+direction;
+    if(to<0 || to>=arr.length || isRefFolderNode(arr[to])) return false;
+    const next=arr.slice(), [n]=next.splice(from,1); next.splice(to,0,n);
+    return !!layerBelowStack(next,to);
+}
 function insertNodeForActive(node){
     const f=frames[activeFrameIndex]; if(!f)return;
     const parent=getActiveParentGroup();
@@ -3863,15 +3884,13 @@ function reorderLayerTreeNode(node, direction){
     const arr=found.parent?found.parent.children:f.layerTree;
     const from=found.index;
     const isMaskOrClip = node.kind==='layer' && node.layer && (node.layer.type==='mask' || node.layer.type==='clip');
-    const isMaskable = isMaskableNode;
-    const isMaskType = n => n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip');
 
     if (isMaskOrClip && !maskTargetNode(node)) {
-        const inPlace = direction < 0 && isMaskable(arr[from - 1]);
+        const inPlace = direction < 0 && !!layerBelowStack(arr, from);
         const to = inPlace ? from : from + direction;
         if (to < 0 || to >= arr.length || isRefFolderNode(arr[to])) return;
         const before = captureTreeState();
-        if (!inPlace) { arr.splice(from, 1); arr.splice(direction > 0 ? skipAttachedMask(arr, to) : to, 0, node); }
+        if (!inPlace) { arr.splice(from, 1); arr.splice(to, 0, node); }
         rehookMaskNodes([node]);
         syncActiveLayersFromTree(); reindexDom(); refreshHookedComposites();
         pushTreeOperation('Move layer', before);
@@ -3879,70 +3898,29 @@ function reorderLayerTreeNode(node, direction){
         return;
     }
     if (isMaskOrClip) {
-        // Case 1: moving the mask/clip itself.
-        const candidate = direction > 0 ? arr[from + 1] : arr[from - 2];
-        if (!isMaskable(candidate)) return; // nothing valid to land on in that direction
-        const to = direction > 0 ? from + 1 : from - 1; // see the from-2-vs-from-1 note in the Move Down comment below
-        if (to < 0 || to >= arr.length) return;
+        if (!maskCanMove(arr, from, direction)) return;
         const before = captureTreeState();
-        const [item] = arr.splice(from, 1);
-        arr.splice(to, 0, item);
-        hookMaskLayer(node.layer, candidate.layer);
+        arr.splice(from, 1);
+        arr.splice(from + direction, 0, node);
+        rehookMaskNodes([node]);
         syncActiveLayersFromTree(); reindexDom(); refreshHookedComposites();
         pushTreeOperation('Move layer', before);
         renderLayersPanel();
         return;
     }
 
-    // Case 2/3: moving a plain layer (or a group) -- check whether a
-    // mask/clip is currently attached directly above this node (its
-    // "carry partner"), found before anything moves since positions shift
-    // once the splice happens below.
-    let carryMaskNode = null;
-    if (node.kind==='layer' && node.layer) {
-        const above = arr[from + 1];
-        if (isMaskType(above) && above.layer.hookedTo === node.layer.id) carryMaskNode = above;
-    }
-    if (carryMaskNode) {
-        // The pair needs real room to move -- arr[from+2] (going up) or
-        // arr[from-1] (going down) must actually exist, or there's
-        // nothing to skip past and the move should be blocked entirely
-        // rather than silently relocating the pair to whichever end of
-        // the array insertAt's clamping would otherwise push it to.
-        const skipTarget = direction > 0 ? arr[from + 2] : arr[from - 1];
-        if (!skipTarget) return;
-    }
-    const to = from + direction;
-    if (to < 0 || to >= arr.length) return;
-    const adjacent = arr[to];
+    const block = [node, ...attachedMaskNodes(node, arr)];
+    const adjacent = direction > 0 ? arr[from + block.length] : arr[from - 1];
+    if (!adjacent) return;
     const before = captureTreeState();
-    if (carryMaskNode) {
-        // Move the [target, mask] pair together as a rigid two-slot unit,
-        // preserving their relative order (mask directly above target)
-        // throughout. Find the node that will become the pair's new
-        // immediate neighbor BEFORE removing anything (arr[from+2] going
-        // up -- skipping over both the mask and one more slot; arr[from-1]
-        // going down), then remove both pair members and reinsert them
-        // immediately adjacent to that neighbor once its own index has
-        // shifted in the now-shorter array. This is far less error-prone
-        // than computing a destination index up front and trying to
-        // adjust it for however many of the removed pair fell on either
-        // side of it.
-        const skipTarget = direction > 0 ? arr[from + 2] : arr[from - 1];
-        const maskIdx = arr.indexOf(carryMaskNode);
-        arr.splice(maskIdx, 1);
-        const targetIdx = arr.indexOf(node);
-        arr.splice(targetIdx, 1);
-        const skipIdx = skipTarget ? arr.indexOf(skipTarget) : (direction > 0 ? -1 : arr.length);
-        let insertAt = direction > 0 ? skipIdx + 1 : skipIdx;
-        insertAt = Math.max(0, Math.min(insertAt, arr.length));
-        arr.splice(insertAt, 0, node);
-        arr.splice(insertAt + 1, 0, carryMaskNode);
-    } else if(node.kind==='layer' && adjacent && adjacent.kind==='group'){
-        arr.splice(from,1); adjacent.collapsed=false;
-        if(direction>0) adjacent.children.push(node); else adjacent.children.unshift(node);
+    if (block.length === 1 && node.kind === 'layer' && adjacent.kind === 'group') {
+        arr.splice(from, 1); adjacent.collapsed = false;
+        if (direction > 0) adjacent.children.push(node); else adjacent.children.unshift(node);
     } else {
-        const [item]=arr.splice(from,1); arr.splice(to,0,item);
+        const owner = direction < 0 && isMaskNode(adjacent) ? maskTargetNode(adjacent) || adjacent : adjacent;
+        arr.splice(from, block.length);
+        const at = arr.indexOf(owner);
+        arr.splice(direction > 0 ? skipAttachedMask(arr, at + 1) : at, 0, ...block);
     }
     syncActiveLayersFromTree(); reindexDom(); refreshHookedComposites();
     pushTreeOperation(node.kind === 'group' ? 'Move group' : 'Move layer', before);
@@ -4957,8 +4935,7 @@ function stageAllPixelLayers() {
     return out;
 }
 function pixelLayerPreview(layer, maxSide) {
-    const i = layers.indexOf(layer), above = i >= 0 ? layers[i + 1] : null;
-    const eff = layer.type === 'pixel' && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === layer.id && above.visible ? above : null;
+    const i = layers.indexOf(layer), eff = i >= 0 && layer.type === 'pixel' ? hookStack(layers, i) : [];
     const k = Math.min(1, Math.max(1, maxSide) / Math.max(layer.gridW, layer.gridH));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.ceil(layer.gridW * k)); c.height = Math.max(1, Math.ceil(layer.gridH * k));
@@ -5443,12 +5420,11 @@ function stageLayerItem(l, i) {
     const op = l.opacity * (l._groupOpacity == null ? 1 : l._groupOpacity);
     const blend = STAGE_BLEND_IDS[l.blendMode || 'source-over'];
     if (blend == null) return { bad: 'blend ' + l.blendMode };
-    const above = layers[i + 1];
-    const effect = (l.type === 'pixel' || l.type === 'vector') && above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === l.id && above.visible ? above : null;
-    if (l.type === 'pixel' || (l.type === 'vector' && !debugUnrestrictedVector)) return { kind: 'pixel', l, op, blend, effect };
+    const stack = l.type === 'pixel' || l.type === 'vector' ? hookStack(layers, i) : [], effect = stack[0] || null;
+    if (l.type === 'pixel' || (l.type === 'vector' && !debugUnrestrictedVector)) return { kind: 'pixel', l, op, blend, effect, stack };
     if (l.type === 'vector' || l.type === 'reference') {
         if (effect) return { bad: 'hooked ' + l.type };
-        return { kind: 'el', l, op, blend, clip: l.type === 'reference' ? l.clipLayer() : null };
+        return { kind: 'el', l, op, blend, clips: l.type === 'reference' ? l.clipLayers() : [] };
     }
     return { bad: 'type ' + l.type };
 }
@@ -5518,19 +5494,36 @@ function stageElMatrix(el) {
     const a = c * sx * gw, b = -s * sy * gh, d = s * sx * gw, e = c * sy * gh;
     return [a, b, cx - a * 0.5 - b * 0.5, d, e, cy - d * 0.5 - e * 0.5];
 }
+function stageStackTile(st, l, effs, L, kk, t, more) {
+    const cache = l._stackTiles || (l._stackTiles = new Map()), key = L * STAGE_P32 + kk, tiles = effs.map(e => e._mip.levels[L].map.get(kk) || null);
+    const sig = t.ver + '|' + effs.map((e, i) => e.id + ',' + e.type + ',' + e.opacity + ',' + (tiles[i] ? tiles[i].ver : 'x')).join('|');
+    let c = cache.get(key);
+    if (c && c.sig === sig) return c.t;
+    if (st.stacked >= 12) { more.v = true; return c ? c.t : null; }
+    st.stacked++;
+    const img = regionHookedImage(t, tiles, effs);
+    c = { sig, t: { px: new Uint32Array(img.data.buffer), ver: ++stageTileVer } };
+    cache.delete(key); cache.set(key, c);
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    return c.t;
+}
 function stageDrawPixel(st, R, it, view, more) {
-    const l = it.l, mp = stageSyncLayer(l), eff = it.effect, ep = eff ? stageSyncLayer(eff) : null;
+    const many = it.stack && it.stack.length > 1 ? it.stack : null;
+    if (many) many.forEach(stageSyncLayer); else if (it.l._stackTiles) it.l._stackTiles = null;
+    const l = it.l, mp = stageSyncLayer(l), eff = many ? null : it.effect, ep = eff ? stageSyncLayer(eff) : null;
     const L = view.zEff >= 1 ? 0 : Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(1 / view.zEff))));
     st.level = L;
     if (L > 0 && stageFlushMips(mp, L, performance.now() + 8)) more.v = true;
     if (ep && L > 0 && stageFlushMips(ep, L, performance.now() + 8)) more.v = true;
+    if (many && L > 0) for (const e of many) if (stageFlushMips(e._mip, L, performance.now() + 8)) more.v = true;
     const S = TILE_SIZE << L, lv = mp.levels[L], elv = ep ? ep.levels[L] : null;
     const tx0 = Math.max(0, Math.floor(view.ixa / S)), ty0 = Math.max(0, Math.floor(view.iya / S));
     const tx1 = Math.min(lv.tw - 1, Math.floor(view.ixb / S)), ty1 = Math.min(lv.th - 1, Math.floor(view.iyb / S));
     const idBase = l.id * STAGE_P36, eidBase = eff ? eff.id * STAGE_P36 : 0, mode = eff ? (eff.type === 'mask' ? 1 : 2) : 0;
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-        const kk = tileKey(tx, ty), t = lv.map.get(kk);
+        const kk = tileKey(tx, ty); let t = lv.map.get(kk);
         if (!t) continue;
+        if (many) { t = stageStackTile(st, l, many, L, kk, t, more); if (!t) { st.blanks++; continue; } }
         const x = tx * S, y = ty * S, cw = Math.min(S, gridW - x), ch = Math.min(S, gridH - y), fu = cw / S, fv = ch / S;
         const e = R.layerTex(idBase + L * STAGE_P32 + kk, t);
         if (mode) {
@@ -5559,10 +5552,10 @@ function stageDrawItem(st, R, it, view, more) {
     const mag = Math.hypot(m[0], m[3]) / Math.max(1, el.width);
     view.elIds.add(it.l.id);
     const draw = op => { if (!R.drawEl(it.l.id, el, it.l._elVer || 0, m, pixelated && mag >= 1, op, it.l)) st.elFail = true; };
-    if (!it.clip) { draw(it.op); return; }
+    if (!it.clips || !it.clips.length) { draw(it.op); return; }
     const back = R.current(), s = R.surface('clip');
     R.use(s); R.clear(); draw(1);
-    R.atop(true); stageDrawPixel(st, R, { l: it.clip, op: it.clip.opacity }, view, more); R.atop(false);
+    R.atop(true); for (const c of it.clips) stageDrawPixel(st, R, { l: c, op: c.opacity }, view, more); R.atop(false);
     R.use(back); R.blit(s, it.op);
 }
 function stageDrawList(st, R, list, view, more, acc) {
@@ -5609,7 +5602,7 @@ function stageRender(st) {
     const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([a, b]) => stageToGrid(m, a, b));
     const view = { m, zEff, near: zEff >= 1, elIds: new Set(),
         ixa: Math.min(...corners.map(c => c[0])), iya: Math.min(...corners.map(c => c[1])), ixb: Math.max(...corners.map(c => c[0])), iyb: Math.max(...corners.map(c => c[1])) };
-    st.drawn = 0; st.blanks = 0; st.elFail = false; st.level = 0;
+    st.drawn = 0; st.stacked = 0; st.blanks = 0; st.elFail = false; st.level = 0;
     const more = { v: false };
     let acc = null;
     if (scene.needOff) { acc = [R.surface('A'), R.surface('B')]; R.use(acc[0]); }
@@ -5628,10 +5621,14 @@ function stageRender(st) {
 
 const REGION_CHUNK_TILES = 8;
 function regionTileImage(t) { return new ImageData(new Uint8ClampedArray(stageTilePixels(t, stageScratch)), TILE_SIZE, TILE_SIZE); }
-function regionHookedImage(t, ft, eff) {
-    const img = regionTileImage(t), d = img.data, src = ft ? stageTilePixels(ft, stageScratch2) : null;
+function regionHookedImage(t, fts, effs) {
+    const img = regionTileImage(t);
+    effs.forEach((eff, i) => applyHookPixels(img.data, fts[i] ? stageTilePixels(fts[i], stageScratch2) : null, eff));
+    return img;
+}
+function applyHookPixels(d, src, eff) {
     if (eff.type === 'clip') {
-        if (!src) return img;
+        if (!src) return;
         for (let i = 0; i < d.length; i += 4) {
             const ba = d[i + 3] / 255, ca = src[i + 3] / 255 * eff.opacity * ba;
             if (ca <= 0) continue;
@@ -5639,21 +5636,20 @@ function regionHookedImage(t, ft, eff) {
             for (let c = 0; c < 3; c++) d[i + c] = Math.round((src[i + c] * ca + d[i + c] * ba * (1 - ca)) / oa);
             d[i + 3] = Math.round(oa * 255);
         }
-        return img;
+        return;
     }
     for (let i = 0; i < d.length; i += 4) {
         const al = src ? src[i + 3] / 255 : 0;
         const lum = al ? (0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2]) * al + 255 * (1 - al) : 255;
         d[i + 3] = Math.round(d[i + 3] * lum / 255 * eff.opacity);
     }
-    return img;
 }
 function settleCanvas(ctx) { try { ctx.getImageData(0, 0, 1, 1); } catch (e) {} }
 function regionDrawPixelLayer(octx, l, eff, rx, ry, rw, rh, k) {
-    const mp = stageSyncLayer(l), ep = eff ? stageSyncLayer(eff) : null;
+    const effs = eff ? [].concat(eff) : [], mp = stageSyncLayer(l), eps = effs.map(stageSyncLayer);
     const L = k >= 1 ? 0 : Math.min(mp.maxL, Math.max(0, Math.floor(Math.log2(1 / k))));
-    if (L > 0) { stageFlushMips(mp, L, Infinity); if (ep) stageFlushMips(ep, L, Infinity); }
-    const S = TILE_SIZE << L, lv = mp.levels[L], elv = ep ? ep.levels[L] : null;
+    if (L > 0) { stageFlushMips(mp, L, Infinity); eps.forEach(ep => stageFlushMips(ep, L, Infinity)); }
+    const S = TILE_SIZE << L, lv = mp.levels[L];
     const tx0 = Math.max(0, Math.floor(rx / S)), ty0 = Math.max(0, Math.floor(ry / S));
     const tx1 = Math.min(lv.tw - 1, Math.floor((rx + rw - 1) / S)), ty1 = Math.min(lv.th - 1, Math.floor((ry + rh - 1) / S));
     const used = [];
@@ -5667,7 +5663,7 @@ function regionDrawPixelLayer(octx, l, eff, rx, ry, rw, rh, k) {
         const g = cv.getContext('2d');
         for (const [tx, ty] of found) {
             const kk = tileKey(tx, ty), t = lv.map.get(kk);
-            g.putImageData(eff ? regionHookedImage(t, elv.map.get(kk), eff) : regionTileImage(t), (tx - ax) * TILE_SIZE, (ty - ay) * TILE_SIZE);
+            g.putImageData(effs.length ? regionHookedImage(t, eps.map(ep => ep.levels[L].map.get(kk)), effs) : regionTileImage(t), (tx - ax) * TILE_SIZE, (ty - ay) * TILE_SIZE);
         }
         octx.drawImage(cv, ax * S, ay * S, nx * S, ny * S);
         used.push(cv);
@@ -5707,29 +5703,27 @@ function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs,
         octx.globalAlpha = opacity;
         octx.globalCompositeOperation = l.blendMode || 'source-over';
         if (l.type === 'reference' && includeRefs) {
-            const q = includeRefs === 'export' ? k : 0, up = nodes[i + 1], clip = up && up.kind === 'layer' && up.layer.type === 'clip' && up.layer.hookedTo === l.id && up.layer.visible && up.layer.opacity > 0 ? up.layer : null;
-            if (!clip) { l.drawInto(octx, smoothing, q); continue; }
+            const q = includeRefs === 'export' ? k : 0, clips = hookStackNodes(nodes, i).filter(c => c.type === 'clip' && c.opacity > 0);
+            if (!clips.length) { l.drawInto(octx, smoothing, q); continue; }
             const cv = document.createElement('canvas'); cv.width = out.width; cv.height = out.height;
             const g = cv.getContext('2d'); g.setTransform(k, 0, 0, k, -rx * k, -ry * k);
             l.drawInto(g, smoothing, q);
-            g.globalCompositeOperation = 'source-atop'; g.globalAlpha = clip.opacity; g.imageSmoothingEnabled = smoothing !== false;
-            regionDrawPixelLayer(g, clip, null, rx, ry, rw, rh, k);
+            g.globalCompositeOperation = 'source-atop'; g.imageSmoothingEnabled = smoothing !== false;
+            for (const clip of clips) { g.globalAlpha = clip.opacity; regionDrawPixelLayer(g, clip, null, rx, ry, rw, rh, k); }
             octx.setTransform(1, 0, 0, 1, 0, 0); octx.drawImage(cv, 0, 0); T();
             continue;
         }
         if (l.type !== 'pixel' && l.type !== 'vector') continue;
-        const next = nodes[i + 1];
-        const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
         if (l.type === 'vector' && debugUnrestrictedVector) { octx.drawImage(l.el, 0, 0, gW, gH); continue; }
-        const hooked = aboveLayer && aboveLayer.visible && (aboveLayer.type === 'mask' || aboveLayer.type === 'clip') && aboveLayer.hookedTo === l.id ? aboveLayer : null;
-        const ov = xfPreviewOverride, overridden = ov && (ov.layer === l || (hooked && ov.layer === hooked));
+        const hooked = hookStackNodes(nodes, i);
+        const ov = xfPreviewOverride, overridden = ov && (ov.layer === l || hooked.includes(ov.layer));
         if (overridden && ov.tmp) {
-            const drawE = hooked && ov.layer === hooked ? Object.assign(ov.tmp, { type: hooked.type, opacity: hooked.opacity }) : hooked;
+            const drawE = hooked.map(h => h === ov.layer ? Object.assign(ov.tmp, { type: h.type, opacity: h.opacity }) : h);
             regionDrawPixelLayer(octx, ov.layer === l ? ov.tmp : l, drawE, rx, ry, rw, rh, k); continue;
         }
-        if (overridden && ov.draw) { if (ov.layer === l) ov.draw(octx, rx, ry, rw, rh, k); else regionDrawPixelLayer(octx, l, null, rx, ry, rw, rh, k); continue; }
+        if (overridden && ov.draw) { if (ov.layer === l) ov.draw(octx, rx, ry, rw, rh, k); else regionDrawPixelLayer(octx, l, hooked.filter(h => h !== ov.layer), rx, ry, rw, rh, k); continue; }
         if (l.type === 'pixel' || l.type === 'vector') { regionDrawPixelLayer(octx, l, hooked, rx, ry, rw, rh, k); continue; }
-        if (hooked) {
+        if (hooked.length) {
             try { octx.drawImage(compositeMaskOrClip(l, hooked), 0, 0); } catch (e) { octx.drawImage(xfSourceFor(l), 0, 0); }
         } else {
             octx.drawImage(xfSourceFor(l), 0, 0);
@@ -6269,7 +6263,8 @@ function hookMaskLayer(l, target) {
 function referenceById(id) { if (id == null) return null; for (const f of frames) { const l = (f.layers || []).find(x => x.id === id); if (l) return l.type === 'reference' ? l : null; } return null; }
 function refMaskOwner(l) {
     if (!l || !l.refSpace) return null;
-    const ref = layers[layers.indexOf(l) - 1];
+    let j = layers.indexOf(l) - 1; while (isHookLayer(layers[j])) j--;
+    const ref = layers[j];
     return ref && ref.type === 'reference' && ref.id === l.hookedTo ? ref : null;
 }
 function refreshReferenceMasks() { (layers || []).forEach(l => { if (l && l.type === 'reference') l.syncMask(true); }); }
@@ -6371,20 +6366,19 @@ class ReferenceLayer extends Layer {
         const nw = this.image.naturalWidth || 1, nh = this.image.naturalHeight || 1, k = Math.min(1, REFERENCE_MAX_DIM / Math.max(nw, nh));
         return [Math.max(1, Math.round(nw * k)), Math.max(1, Math.round(nh * k))];
     }
-    maskLayer() {
+    maskLayers() {
         for (const f of frames) {
             const i = f.layers ? f.layers.indexOf(this) : -1;
-            if (i < 0) continue;
-            const m = f.layers[i + 1];
-            return m && m.type === 'mask' && m.refSpace && m.hookedTo === this.id && m.visible ? m : null;
+            if (i >= 0) return hookStack(f.layers, i).filter(m => m.type === 'mask' && m.refSpace);
         }
-        return null;
+        return [];
     }
-    clipLayer() {
-        const i = layers.indexOf(this), c = i < 0 ? null : layers[i + 1];
-        return c && c.type === 'clip' && c.hookedTo === this.id && c.visible && c.opacity > 0 ? c : null;
+    clipLayers() {
+        const i = layers.indexOf(this);
+        return i < 0 ? [] : hookStack(layers, i).filter(c => c.type === 'clip' && c.opacity > 0);
     }
-    maskKeyOf(m) { return m ? m.id + ':' + m.refToken + ':' + m.opacity : ''; }
+    maskKeyOf(ms) { return ms.map(m => m.id + ':' + m.refToken + ':' + m.opacity).join('|'); }
+    takeMaskDirty(ms) { const out = new Set(); ms.forEach(m => m.takeRefDirty().forEach(k => out.add(k))); return out; }
     maskTilesInto(ctx, m, keys) {
         const W = m.gridW, H = m.gridH;
         for (const k of keys) {
@@ -6403,40 +6397,40 @@ class ReferenceLayer extends Layer {
         return out;
     }
     maskedSource() {
-        const m = this.maskLayer();
-        if (!m) return this.image;
+        const ms = this.maskLayers();
+        if (!ms.length) return this.image;
         const c = document.createElement('canvas'); [c.width, c.height] = this.maskSize();
         const g = c.getContext('2d'); g.drawImage(this.image, 0, 0, c.width, c.height);
-        this.maskTilesInto(g, m, this.allMaskTiles(m));
+        ms.forEach(m => this.maskTilesInto(g, m, this.allMaskTiles(m)));
         return c;
     }
     syncMask(settled) {
-        const m = this.maskLayer(), key = this.maskKeyOf(m);
-        if (m) m.refGeom = refGeomOf(this);
-        if (key === this._maskKey && !(m && m.refDirty.size)) return;
+        const ms = this.maskLayers(), key = this.maskKeyOf(ms);
+        ms.forEach(m => { m.refGeom = refGeomOf(this); });
+        if (key === this._maskKey && !ms.some(m => m.refDirty.size)) return;
         if (this.mapartMatchActive()) {
             if (isDrawing && !settled) return;
-            if (m) m.takeRefDirty();
+            this.takeMaskDirty(ms);
             this._maskKey = key; this._maskVer++;
             if (!this._inLayout) this.layoutCSS();
             return;
         }
-        const dirty = m ? m.takeRefDirty() : null;
-        if (key !== this._maskKey || !m) {
+        const dirty = this.takeMaskDirty(ms);
+        if (key !== this._maskKey) {
             this.drawSource();
-            if (m) this.maskTilesInto(this.ctx, m, this.allMaskTiles(m));
+            ms.forEach(m => this.maskTilesInto(this.ctx, m, this.allMaskTiles(m)));
             this._maskKey = key;
             return;
         }
         this._patching = true;
         this.ctx.imageSmoothingEnabled = this.el.width < (this.image.naturalWidth || 1);
         for (const k of dirty) {
-            const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE, w = Math.min(TILE_SIZE, m.gridW - x), h = Math.min(TILE_SIZE, m.gridH - y);
+            const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE, w = Math.min(TILE_SIZE, ms[0].gridW - x), h = Math.min(TILE_SIZE, ms[0].gridH - y);
             this.ctx.save(); this.ctx.beginPath(); this.ctx.rect(x, y, w, h); this.ctx.clip();
             this.ctx.clearRect(x, y, w, h);
             this.ctx.drawImage(this.image, 0, 0, this.el.width, this.el.height);
             this.ctx.restore();
-            this.maskTilesInto(this.ctx, m, [k]);
+            ms.forEach(m => this.maskTilesInto(this.ctx, m, [k]));
             if (this._elPatch) this._elPatch.push([x, y, w, h]);
         }
         this._patching = false;
@@ -6662,15 +6656,15 @@ class Model3DLayer extends ReferenceLayer {
         return [Math.max(1, Math.round(nw * q)), Math.max(1, Math.round(nh * q))];
     }
     syncMask() {
-        const m = this.maskLayer(), key = this.maskKeyOf(m);
-        if (m) m.refGeom = refGeomOf(this);
-        if (key === this._maskKey && !(m && m.refDirty.size)) return;
-        const full = key !== this._maskKey, dirty = m ? m.takeRefDirty() : null;
+        const ms = this.maskLayers(), key = this.maskKeyOf(ms);
+        ms.forEach(m => { m.refGeom = refGeomOf(this); });
+        if (key === this._maskKey && !ms.some(m => m.refDirty.size)) return;
+        const full = key !== this._maskKey, dirty = this.takeMaskDirty(ms);
         this._maskKey = key;
-        if (!m) this._alpha = null;
+        if (!ms.length) this._alpha = null;
         else {
-            if (full || !this._alpha) { const c = document.createElement('canvas'); c.width = m.gridW; c.height = m.gridH; this._alpha = c; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); this.maskTilesInto(g, m, this.allMaskTiles(m)); }
-            else { const g = this._alpha.getContext('2d'); g.fillStyle = '#000'; for (const k of dirty) { const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE; g.fillRect(x, y, TILE_SIZE, TILE_SIZE); this.maskTilesInto(g, m, [k]); } }
+            if (full || !this._alpha) { const c = document.createElement('canvas'); c.width = ms[0].gridW; c.height = ms[0].gridH; this._alpha = c; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); ms.forEach(m => this.maskTilesInto(g, m, this.allMaskTiles(m))); }
+            else { const g = this._alpha.getContext('2d'); g.fillStyle = '#000'; for (const k of dirty) { const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE; g.fillRect(x, y, TILE_SIZE, TILE_SIZE); ms.forEach(m => this.maskTilesInto(g, m, [k])); } }
         }
         if (this.m3) m3Touch(this); else this.drawSource();
     }
@@ -9622,7 +9616,9 @@ function createGradientHolderLayer(pixelLayer) {
 // renderRawPixelLayer()/compositeMaskOrClip(), which support all three).
 function addHookedLayer(kind) {
     const before=captureTreeState();
-    const target = activeLayer();
+    const chosen = activeLayer(), f0 = frames[activeFrameIndex], chosenNode = chosen && findLayerNode(f0.layerTree, chosen.id);
+    const under = isHookLayer(chosen) && chosenNode ? maskTargetNode(chosenNode.node) : null;
+    const target = under ? under.layer : chosen;
     if (!target || !['pixel', 'vector', 'reference'].includes(target.type)) {
         showAppToast('Select the layer you want it to affect first, then add the ' + kind + '.', 5000);
         return;
@@ -9634,7 +9630,7 @@ function addHookedLayer(kind) {
         const found=findLayerNode(frames[activeFrameIndex].layerTree,target.id);
         const parent=found && found.parent ? found.parent : null;
         const arr=parent ? parent.children : frames[activeFrameIndex].layerTree;
-        const idx=found ? found.index+1 : arr.length;
+        const idx=under ? arr.indexOf(chosenNode.node)+1 : found ? skipAttachedMask(arr,found.index+1) : arr.length;
         arr.splice(idx,0,makeLayerNode(l));
         container.appendChild(l.el);
         syncActiveLayersFromTree();
@@ -9964,7 +9960,7 @@ function isNodeInside(node,possibleAncestor){return node!==possibleAncestor && p
 function canDropNodes(nodes,target,mode){if(!target)return false;return !nodes.some(n=>n===target||isNodeInside(target,n));}
 function performTreeDrop(nodes,target,mode){
     const f=frames[activeFrameIndex];if(!f||!nodes.length||!target||!canDropNodes(nodes,target,mode))return;
-    nodes=nodes.flatMap(n=>{const m=isMaskableNode(n)?attachedMaskNode(n):null;return m&&!nodes.includes(m)?[n,m]:[n];});
+    nodes=nodes.flatMap(n=>{return [n,...attachedMaskNodes(n).filter(m=>!nodes.includes(m))];});
     if(nodes.includes(target))return;
     const before=captureTreeState();
     // Remove selected roots from their current parents first.
@@ -10118,28 +10114,23 @@ function renderLayersPanel() {
         const arr=parent?parent.children:f.layerTree;
         const pos=arr.indexOf(node);
         const isMaskOrClip = layer.type==='mask' || layer.type==='clip';
-        const isMaskable = isMaskableNode;
         const up=mkLayerIconBtn('\u2B06\uFE0F',e=>{e.stopPropagation();if(!(isMaskOrClip && up.classList.contains('soft-disabled')))reorderLayerTreeNode(node,1);});
-        const upTarget=pos<arr.length-1?arr[pos+1]:null;
-        const upTargetIsMaskable = isMaskable(upTarget);
-        if (isMaskOrClip) { up.classList.toggle('soft-disabled', !upTargetIsMaskable); const upTip = upTargetIsMaskable ? ('Move up onto ' + upTarget.layer.name) : 'Nothing valid above to move onto'; attachLongPressTooltip(up, upTip); }
-        else up.disabled=pos>=arr.length-1;
+        if (isMaskOrClip) { const ok=maskCanMove(arr,pos,1); up.classList.toggle('soft-disabled', !ok); attachLongPressTooltip(up, ok?'Move up':'Nothing valid above to move onto'); }
+        else up.disabled=pos+attachedMaskNodes(node,arr).length>=arr.length-1;
         if (loose) { up.classList.toggle('soft-disabled', pos>=arr.length-1); up.title='Move up'; }
         const down=mkLayerIconBtn('\u2B07\uFE0F',e=>{e.stopPropagation();if(!(isMaskOrClip && down.classList.contains('soft-disabled')))reorderLayerTreeNode(node,-1);});
         // Mask/clip Move Down needs a valid pixel/image/vector layer two
         // positions below it -- one slot down is its own CURRENT target,
         // which is what it's skipping past (see reorderLayerTreeNode's
         // Case 1 comment), not the thing being checked here.
-        const downSkipTarget = pos>=2 ? arr[pos-2] : null;
-        const downTargetIsMaskable = isMaskable(downSkipTarget);
-        if (isMaskOrClip) { down.classList.toggle('soft-disabled', !downTargetIsMaskable); const downTip = downTargetIsMaskable ? ('Move down onto ' + downSkipTarget.layer.name) : 'Nothing valid below to move onto'; attachLongPressTooltip(down, downTip); }
+        if (isMaskOrClip) { const ok=maskCanMove(arr,pos,-1); down.classList.toggle('soft-disabled', !ok); attachLongPressTooltip(down, ok?'Move down':'Nothing valid below to move onto'); }
         else down.disabled=pos<=0||(layer.type!=='reference'&&isRefFolderNode(arr[pos-1]));
-        if (loose) { const canAttach=isMaskable(arr[pos-1]); down.classList.toggle('soft-disabled', !canAttach&&(pos<=0||isRefFolderNode(arr[pos-1]))); down.title=canAttach?'Attach to '+arr[pos-1].layer.name:'Move down'; }
+        if (loose) { const canAttach=layerBelowStack(arr,pos); down.classList.toggle('soft-disabled', !canAttach&&(pos<=0||isRefFolderNode(arr[pos-1]))); down.title=canAttach?'Attach to '+canAttach.layer.name:'Move down'; }
         const clr=mkLayerIconBtn('\u{1F9F9}',e=>{e.stopPropagation();clearLayerAt(i);}); clr.style.display=layer.type!=='reference'?'flex':'none';
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
         row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(label); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);if(loose){const note=document.createElement('div');note.className='layer-loose-note';note.textContent='Not attached, so it has no effect. Put it directly above the layer it should affect.';settings.append(note);}const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,loose&&isMaskable(arr[pos-1])?'Attach below':'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);if(loose){const note=document.createElement('div');note.className='layer-loose-note';note.textContent='Not attached, so it has no effect. Put it directly above the layer it should affect.';settings.append(note);}const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,loose&&layerBelowStack(arr,pos)?'Attach below':'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -14346,8 +14337,8 @@ function renderRawPixelLayer(layer) {
 }
 
 // Combines a pixel layer with the mask/clip layer hooked directly above it into a single composited canvas -- used both for live on-canvas preview and for PNG export.
-function compositeMaskOrClip(base, effect) {
-    const baseRaw = renderRawPixelLayer(base);
+function compositeMaskOrClip(base, effect) { return [].concat(effect).reduce((raw, e) => compositeOneHook(raw, e), renderRawPixelLayer(base)); }
+function compositeOneHook(baseRaw, effect) {
     if (effect.type === 'clip') {
         // "source-in" keeps only the parts of the clip layer that overlap
         // the base's own alpha shape -- i.e. the clip layer's content,
@@ -14407,9 +14398,9 @@ function refreshHookedComposites() {
     for (let i = 0; i < layers.length; i++) {
         const l = layers[i];
         if (l.type !== 'pixel' && l.type !== 'vector') continue;
-        const above = layers[i + 1];
-        if (above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === l.id && above.visible) {
-            const composited = compositeMaskOrClip(l, above);
+        const stack = hookStack(layers, i);
+        if (stack.length) {
+            const composited = compositeMaskOrClip(l, stack);
             // Sizing bug fixed (V1_39): l.gridW/l.gridH is undefined for a
             // VectorLayer (only PixelLayer/MaskLayer/ClipLayer actually set
             // it) -- clearRect(0,0,undefined,undefined) doesn't throw, but
@@ -14450,8 +14441,7 @@ function activeLayerHasLiveHook() {
     if (!layer) return false;
     if (layer.type === 'mask' || layer.type === 'clip') return true;
     if (layer.type !== 'pixel' && layer.type !== 'vector') return false;
-    const above = layers[layers.indexOf(layer) + 1];
-    return !!(above && (above.type === 'mask' || above.type === 'clip') && above.hookedTo === layer.id);
+    return hookStack(layers, layers.indexOf(layer)).length > 0;
 }
 
 // Composites a frame's layer tree (bottom to top, respecting visibility/opacity/blendMode -- including group blendMode/nesting -- with mask/clip effects applied) into one flat offscreen canvas. Reference layers are intentionally excluded -- they are guides, not final art.
@@ -15251,7 +15241,7 @@ function enforceRefFolders(tree) {
     const folders = [], evicted = [];
     const pull = nodes => { for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i]; if (n.kind !== 'group') continue; if (n.refFolder) { nodes.splice(i, 1); folders.unshift(n); } else pull(n.children || (n.children = [])); } };
     pull(tree);
-    for (let i = 0; i < folders.length; i++) { const fd = folders[i]; let kept = null; fd.children = (fd.children || []).filter(ch => { if (ch.kind === 'layer' && ch.layer && ch.layer.type === 'reference') { kept = ch.layer; return true; } if (kept && isMaskNode(ch) && ch.layer.hookedTo === kept.id) { kept = null; return true; } if (isRefFolderNode(ch)) folders.push(ch); else evicted.push(ch); return false; }); }
+    for (let i = 0; i < folders.length; i++) { const fd = folders[i]; let kept = null; fd.children = (fd.children || []).filter(ch => { if (ch.kind === 'layer' && ch.layer && ch.layer.type === 'reference') { kept = ch.layer; return true; } if (kept && isMaskNode(ch) && ch.layer.hookedTo === kept.id) return true; if (isRefFolderNode(ch)) folders.push(ch); else evicted.push(ch); return false; }); }
     tree.splice(0, 0, ...folders, ...evicted);
 }
 function buildReferenceCopyAsRow(layer) {
@@ -15318,7 +15308,7 @@ function copyReferencesAs(refs, type) {
             g.children.splice(at, 0, node);
         } else {
             const arr = found.parent ? found.parent.children : f.layerTree;
-            arr.splice(arr.indexOf(found.node) + 1, 0, node);
+            arr.splice(skipAttachedMask(arr, arr.indexOf(found.node) + 1), 0, node);
         }
         made.push(l);
     }

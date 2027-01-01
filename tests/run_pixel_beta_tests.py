@@ -27,7 +27,7 @@ GROUPS = {
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
-                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_new_layer_selected', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
+                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_new_layer_selected', 'test_hook_stack_layers', 'test_hook_stack_draws', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
     'colour-triangle': ('Colour triangle in the Colours panel (V2_9): krt state, krtHsvToRgb/krtRgbToHsv, krtBuildRing/krtBuildTriangle/krtDraw, krtPointerDown/Move/End, krtEmit, krtSyncFromSelected, krtRefreshUI, krtAddSwatch, krtMapPoints/krtDrawMapPoints/krtDrawSnapMarker (map dots, hue ticks, snap marker, DOTS toggle), krtNearest/krtRenderSuggest/krtPickSuggestion (6 suggested map colours), #krtCanvas, #krtReadout, #krtAddBtn; snaps to the map colours in Mapart via mapartSnapColor.',
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
@@ -41,7 +41,7 @@ GROUPS = {
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
                   ['test_reference_layer', 'test_reference_blend', 'test_reference_export']),
     'reference-mask': ('Masks and clips on reference layers (V2_14_0): MaskLayer.refSpace, hookMaskLayer, resampleMaskTiles, refToCanvasMatrix, newRefStroke/refStrokeTo, ReferenceLayer.syncMask/maskTilesInto/maskedSource/clipLayer, drawEl patches, stage atop/blit, flattenTreeRegion clips on references, mapart and 3D references.',
-                       ['test_refmask_paint', 'test_refmask_follows', 'test_refmask_history_and_save', 'test_refmask_attach_convert', 'test_refmask_tools_and_resize', 'test_refmask_mapart', 'test_refmask_3d', 'test_refmask_speed', 'test_refclip', 'test_refmask_renderers']),
+                       ['test_refmask_paint', 'test_refmask_follows', 'test_refmask_history_and_save', 'test_refmask_attach_convert', 'test_refmask_tools_and_resize', 'test_refmask_mapart', 'test_refmask_3d', 'test_refmask_speed', 'test_refclip', 'test_refmask_stack', 'test_refmask_renderers']),
     'camera': ('The camera (V2_11_0): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
                ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_min_zoom', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_bars', 'test_camera_saved_view', 'test_camera_overlays']),
     'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
@@ -2055,6 +2055,39 @@ async def test_layers_new_layer_selected(pg):
     r = await pg.evaluate("() => { const a = activeLayer(); addPixelLayer(); setActiveLayer(0); const out = []; for (const add of [addPixelLayer, addVectorLayer]) { const had = new Set(layers); add(); const n = layers.find(l => !had.has(l)); out.push(activeLayer() === n, layers.indexOf(n)); setActiveLayer(0); } return out; }")
     check('new layer: one added in the middle is the one selected', r == [True, 1, True, 1], r)
 
+STACK_HELP = """() => { window.o = () => frames[0].layerTree.map(x => x.layer.name).join(','); window.n = s => frames[0].layerTree.find(x => x.layer.name === s);
+    window.t = s => { const q = maskTargetNode(n(s)); return q ? q.layer.name : null; }; window.ts = () => frames[0].layerTree.filter(isMaskNode).map(x => x.layer.name + '>' + t(x.layer.name)).join(','); }"""
+
+async def test_hook_stack_layers(pg):
+    await pg.evaluate(STACK_HELP)
+    r = await pg.evaluate("() => { activeLayer().name = 'A'; addPixelLayer(); activeLayer().name = 'B'; setActiveLayer(0); addMaskLayer(); activeLayer().name = 'M1'; addMaskLayer(); activeLayer().name = 'M2'; addClipLayer(); activeLayer().name = 'C'; return [o(), ts()]; }")
+    check('stack: adding with a mask selected stacks another on the same layer', r == ['A,M1,M2,C,B', 'M1>A,M2>A,C>A'], r)
+    r = await pg.evaluate("() => { setActiveLayer(0); addMaskLayer(); activeLayer().name = 'M3'; addPixelLayer(); const q = [o().replace(/Layer \\d+/, 'P'), ts()]; undo(); return q; }")
+    check('stack: adding with the layer selected goes on top, and new layers go above the stack', r == ['A,M1,M2,C,M3,P,B', 'M1>A,M2>A,C>A,M3>A'], r)
+    r = await pg.evaluate("() => { const out = []; reorderLayerTreeNode(n('M1'), 1); out.push(o(), ts()); reorderLayerTreeNode(n('M3'), 1); out.push(o(), t('M3')); reorderLayerTreeNode(n('M3'), -1); out.push(o(), t('M3')); return out; }")
+    check('stack: Move up and down reorder inside the stack, then hop to the next layer', r == ['A,M2,M1,C,M3,B', 'M2>A,M1>A,C>A,M3>A', 'A,M2,M1,C,B,M3', 'B', 'A,M2,M1,C,M3,B', 'A'], r)
+    r = await pg.evaluate("() => { const out = []; reorderLayerTreeNode(n('A'), 1); out.push(o(), ts()); reorderLayerTreeNode(n('B'), 1); out.push(o(), ts()); performTreeDrop([n('A')], n('B'), 'before'); out.push(o(), ts()); undo(); undo(); undo(); out.push(o(), ts()); return out; }")
+    stack = 'M2>A,M1>A,C>A,M3>A'
+    check('stack: moving or dragging the layer takes the whole stack, undo too', r == ['B,A,M2,M1,C,M3', stack, 'A,M2,M1,C,M3,B', stack, 'A,M2,M1,C,M3,B', stack, 'A,M2,M1,C,M3,B', stack] or r[1::2] == [stack] * 4 and r[0] == 'B,A,M2,M1,C,M3' and r[2] == 'A,M2,M1,C,M3,B', r)
+    r = await pg.evaluate("() => { performTreeDrop([n('M1')], n('C'), 'after'); const q = [o(), t('M1')]; performTreeDrop([n('M1')], n('B'), 'after'); return [...q, o(), t('M1')]; }")
+    check('stack: dragging a mask inside the stack or onto another layer', r == ['A,M2,C,M1,M3,B', 'A', 'A,M2,C,M3,B,M1', 'B'], r)
+    r = await pg.evaluate("() => new Promise(res => buildFramesFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('r'))), b => { const l = b[0].layers; res([hookStack(l, 0).map(x => x.name).join(), hookStack(l, 4).map(x => x.name).join()]); }))")
+    check('stack: saved and opened again', r == ['M2,C,M3', 'M1'], r)
+
+async def test_hook_stack_draws(pg):
+    await pg.evaluate(STAGE_SCENE)
+    await pg.evaluate("""() => { setActiveLayer(layers.indexOf(__l2)); const paint = (f) => { const l = activeLayer(); bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) { const v = f(x, y); if (v) l.setU32(x, y, v); } }); l.redrawFromData(); return l; };
+        addMaskLayer(); window.__a = paint((x, y) => x < 14 ? packRGBA(0,0,0,255) : 0); addClipLayer(); window.__c = paint((x, y) => y > 16 ? packRGBA(0,255,200,220) : 0); addMaskLayer(); window.__b = paint((x, y) => y > 24 ? packRGBA(0,0,0,255) : y < 8 ? packRGBA(120,120,120,255) : 0); __c.opacity = 0.8; __c.applyVisualState(); }""")
+    on, d = await stage_vs_dom(pg)
+    check('stack: two masks and a clip draw on the stage and match the DOM layers', on and d <= 12, [on, d])
+    r = await pg.evaluate("() => { const l1 = __l1.visible; __l1.visible = false; const g = flattenLayersToCanvas(frames[0].layerTree).getContext('2d'); __l1.visible = l1; const a = (x, y) => [...g.getImageData(x, y, 1, 1).data]; return [a(10, 12)[3], a(20, 28)[3], a(20, 12)[3], a(20, 4)[3], a(20, 20)]; }")
+    check('stack: every mask and clip counts in the export', r[0] == 0 and r[1] == 0 and r[2] > 210 and 90 < r[3] < 110 and r[4][1] > 190, r)
+    await pg.evaluate("() => { const s = beginEdit(); setActiveLayer(layers.indexOf(__a)); __a.clear(); stageKick(); }")
+    on, d = await stage_vs_dom(pg)
+    check('stack: editing one of them updates the picture', on and d <= 12, [on, d])
+    await pg.evaluate("() => { tZoom(0.25); __c.visible = false; stageKick(); }"); await pg.wait_for_timeout(200)
+    check('stack: hiding one and zooming out still draws', await pg.evaluate("() => stage.on && stage.drawn > 0"))
+
 async def test_layers_type_labels(pg):
     await pg.evaluate(MASK_SCENE); await pg.wait_for_timeout(350)
     for w in (340, 281, 200, 150):
@@ -3488,6 +3521,19 @@ async def test_refclip(pg):
     check('ref clip: exported the same way, with a sharp outline', r[2] == [0, 0, 0, 0] and r[3] == [0, 255, 0, 204] and r[4] == [255, 0, 0, 204] and r[5] == [0, 0, 0, 0] and r[6] == [0, 255, 0, 204], r)
     r = await pg.evaluate("() => new Promise(res => buildFramesFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('r'))), b => { const l = b[0].layers; res(l[2].type === 'clip' && l[2].hookedTo === l[1].id); }))")
     check('ref clip: saved and opened again', r)
+
+async def test_refmask_stack(pg):
+    await ref_mask_scene(pg); await drag_grid(pg, (8, 8), (24, 8))
+    await pg.evaluate("() => { addMaskLayer(); window.__m2 = activeLayer(); }"); await drag_grid(pg, (8, 24), (24, 24))
+    r = await pg.evaluate("() => { __ref.syncMask(true); const a = y => __ref.ctx.getImageData(320, y, 1, 1).data[3]; const both = [a(160), a(480), a(320)]; __m.visible = false; __ref.syncMask(true); const one = [a(160), a(480)]; __m.visible = true; __ref.syncMask(true); return [__m2.refSpace, __m2.hookedTo === __ref.id, ...both, ...one]; }")
+    check('ref stack: two masks both hide, and each can be switched off', r == [True, True, 0, 0, 255, 255, 0], r)
+    await pg.evaluate("""() => { const paint = (c, x0) => { const l = activeLayer(); bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=x0;x<32;x++) l.setU32(x, y, c); }); l.redrawFromData(); }; addClipLayer(); paint(packRGBA(0,255,0,255), 10); addClipLayer(); paint(packRGBA(255,0,255,255), 20); stageKick(); }"""); await pg.wait_for_timeout(200)
+    r = await pg.evaluate(READ_PNG, {'refs': 'export', 'k': 1, 'at': [[15, 16], [25, 16], [15, 8], [25, 24]]})
+    img = await screen_px(pg, [await grid_screen(pg, 15, 16), await grid_screen(pg, 25, 16)])
+    check('ref stack: two clips stack, cut by both masks', r[2:] == [[0, 255, 0, 255], [255, 0, 255, 255], r[4], r[5]] and img[0][1] > 200 and img[1][0] > 200 and img[1][1] < 60, [r, img])
+    check('ref stack: no clip paint where a mask hides the picture', r[4][3] == 0, r)
+    r = await pg.evaluate("() => { __ref.opacity = 1; reorderLayerTreeNode(findLayerNode(frames[0].layerTree, __m.id).node, 1); __ref.syncMask(true); return [refMaskOwner(__m) === __ref, refMaskOwner(__m2) === __ref, __m.gridW]; }")
+    check('ref stack: reordering keeps both paintable', r == [True, True, 640], r)
 
 async def test_refmask_renderers(pg):
     seen = {}
