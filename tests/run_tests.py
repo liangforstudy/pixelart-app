@@ -22,7 +22,7 @@ To add a test: write `async def test_something(pg):` below that uses
 check(...), and add its name to a group in GROUPS. Every test gets a fresh
 32x32 canvas. A test in no group, or a group naming a missing test, fails.
 """
-import asyncio, functools, http.server, os, re, shutil, subprocess, sys, threading, tempfile, time
+import ast, asyncio, contextvars, functools, http.server, os, re, shutil, subprocess, sys, threading, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_FILE = os.environ.get('APP', 'Pixel_Art_App.html')
@@ -38,9 +38,17 @@ def fmt(sec):
     m, r = divmod(int(round(sec)), 60)
     return f'{m}m {r:02d}s ({sec:.1f}s)'
 
+OUT = contextvars.ContextVar('out', default=None)
+
+def say(line):
+    """Prints, or keeps the line with its own test while tests run side by side."""
+    out = OUT.get()
+    if out is None: print(line, flush=True)
+    else: out.append(line)
+
 def check(name, ok, detail=''):
     results.append((name, bool(ok)))
-    print(('PASS  ' if ok else 'FAIL  ') + name + (('   -> ' + str(detail)) if (detail and not ok) else ''))
+    say(('PASS  ' if ok else 'FAIL  ') + name + (('   -> ' + str(detail)) if (detail and not ok) else ''))
 
 # ---------------------------------------------------------------- groups
 # group -> (what it covers in Pixel_Art_App.html, [test names])
@@ -174,15 +182,16 @@ window.tView = () => { const r = container.getBoundingClientRect(); return { k: 
 CLASSIC_INIT = """try { ['', 'pixelBeta:'].forEach(p => { const k = p + 'pixelart.paintnetToolbar'; if (localStorage.getItem(k) == null) localStorage.setItem(k, JSON.stringify({ on: false })); }); } catch (_) {}""" + VIEW_INIT
 
 async def new_canvas(pg):
+    await pg.emulate_media(reduced_motion='reduce')
     await pg.goto(BASE_URL + APP_FILE)
-    await pg.wait_for_timeout(1200)
     await pg.get_by_text('NEW CANVAS').click()
-    await pg.wait_for_timeout(600)
     await pg.get_by_role('button', name='Create Canvas', exact=True).click()
-    await pg.wait_for_timeout(400)
-    # V2_1: Pixel Art's Create Canvas opens the resize screen at 32x32; confirm it.
+    await pg.wait_for_function("() => RS.open")
     await pg.locator('#rsConfirmBtn').click()
-    await pg.wait_for_timeout(800)
+    await pg.wait_for_function("() => !RS.open && document.getElementById('resizeScreen').style.display === 'none' && layers.length === 1 && gridW === 32")
+    await pg.emulate_media(reduced_motion='no-preference')
+    await pg.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    await pg.wait_for_timeout(150)
 
 async def grid_point(pg, gx, gy):
     r = await pg.evaluate("() => { const r = container.getBoundingClientRect(); return {l:r.left, t:r.top, w:r.width/gridW, h:r.height/gridH}; }")
@@ -2998,8 +3007,12 @@ async def test_new_canvas_grid_follows_pinch(pg):
     await t('touchEnd', []); await pg.wait_for_timeout(80)
     check('new canvas grid: shrinks around the fingers, not the corner', seen[-1][3] < first[3] * 0.7 and all(abs(q[0]-first[0]) < 0.02 and abs(q[1]-first[1]) < 0.02 and q[2] == first[2] for q in seen), (first, seen))
     await pg.locator('#rsConfirmBtn').click(); await pg.wait_for_timeout(420)
-    r = await pg.evaluate("() => [RS.gridAt.x - RS.rect.x, RS.gridAt.y - RS.rect.y, checkerAt.x, checkerAt.y]")
-    check('new canvas grid: stays where it was when confirmed (nearest whole pixel)', abs(r[0]-r[2]) <= 0.5 and abs(r[1]-r[3]) <= 0.5 and r[2] % 1 == 0 and r[3] % 1 == 0, r)
+    if 'let checkerAt' in open(APP, encoding='utf-8').read():
+        r = await pg.evaluate("() => [RS.gridAt.x - RS.rect.x, RS.gridAt.y - RS.rect.y, checkerAt.x, checkerAt.y]")
+        check('new canvas grid: stays where it was when confirmed (nearest whole pixel)', abs(r[0]-r[2]) <= 0.5 and abs(r[1]-r[3]) <= 0.5 and r[2] % 1 == 0 and r[3] % 1 == 0, r)
+    else:
+        r = await pg.evaluate("() => { const o = []; const x = { fillRect: (a, b) => o.push([a, b]), set fillStyle(v) {} }; const v = RS.view, q = RS.rect, [rx, ry] = rsToScreen(q.x, q.y); if (!RS.closing) return null; RS.anim = {mode: 'out', hs: 0, ap: 1}; rsDrawGrid(x, rx, ry, q.w * v.s, q.h * v.s); const sq = rsGridSquare(v.s); return [(o[1][0] - rx) / sq, (o[1][1] - ry) / sq]; }")
+        check('new canvas grid: settles onto the canvas corner when confirmed', r is not None and abs(r[0] - 1) < 0.02 and abs(r[1]) < 0.02, r)
     await pg.wait_for_timeout(800)
     await pg.evaluate("() => enterResizeScreen('editor')"); await pg.wait_for_timeout(800)
     check('resize: the dotted outline is still there for an existing canvas', await pg.evaluate(DASHED) == 1)
@@ -4124,7 +4137,29 @@ async def test_pxtiles_open(pg):
 # ---------------------------------------------------------------- runner
 BASE_URL = ''
 SELECTED_GROUPS = list(GROUPS)
-group_time, test_time = {}, []
+KINDS = ['no-render', 'render']
+SELECTED_KINDS = list(KINDS)
+JOBS = max(1, int(os.environ.get('JOBS') or min(6, 2 * (os.cpu_count() or 2))))
+group_time, test_time, kind_time = {}, [], {}
+
+# Anything here in a test, or in a helper it calls, means it looks at what was drawn.
+RENDER_MARKS = re.compile(r"screenshot|getImageData|drawImage|toDataURL|readPixels|\bstage\b|stageKick|stageForceDom|requestAnimationFrame|getAnimations")
+RENDER_GROUPS = {'stage'}
+RENDER_TESTS = {'test_tb_handle_swipe', 'test_drawers_share_glass_and_motion', 'test_transform_intro_outro', 'test_gallery_canvas_flies_to_card'}
+
+def render_tests():
+    """Names of the tests that need the drawn picture. Worked out from the code, so a new test lands in the right half by itself."""
+    src = open(os.path.abspath(__file__), encoding='utf-8').read()
+    text, marks = {}, set()
+    for n in ast.parse(src).body:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)): text[n.name] = ast.get_source_segment(src, n)
+        elif isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id not in ('GROUPS', 'RENDER_MARKS', 'SHARED_CODE', 'FULL_SIZE_PATTERN'): text[n.targets[0].id] = ast.get_source_segment(src, n)
+    names = {k: set(re.findall(r'\w+', v)) & set(text) - {k, 'new_canvas', 'check'} for k, v in text.items()}
+    def needs(k, seen):
+        if k in seen: return False
+        seen.add(k)
+        return bool(RENDER_MARKS.search(text[k])) or any(needs(c, seen) for c in names[k])
+    return {t for g, (_, ts) in GROUPS.items() for t in ts if t in text and (g in RENDER_GROUPS or t in RENDER_TESTS or needs(t, set()))}
 
 def find_chrome():
     if os.environ.get('CHROME'): return os.environ['CHROME']
@@ -4143,20 +4178,20 @@ async def browser_checks():
     tests = [(g, n, all_tests[n]) for g in SELECTED_GROUPS if (TILED or g != 'tiles') and (STAGED or g not in ('toolbars', 'stage', 'big-canvas', 'tile-select', '3d', 'mem-probe', 'pxtiles', 'text')) for n in GROUPS[g][1] if n in all_tests]
     only = os.environ.get('ONLY')  # e.g. ONLY=snap runs just the tests whose name contains it
     if only: tests = [(g, n, f) for g, n, f in tests if only in n]
+    need = render_tests()
+    parts = [(k, [t for t in tests if (t[1] in need) == (k == 'render')]) for k in SELECTED_KINDS]
     async with async_playwright() as p:
         exe = find_chrome()
         b = await p.chromium.launch(executable_path=exe, args=['--no-sandbox']) if exe else await p.chromium.launch()
-        current = None
-        for grp, name, fn in tests:
-            if grp != current:
-                if current: print(f'== group {current} took {fmt(group_time[current])}')
-                current = grp; print(f'== group {grp}')
+        alone = asyncio.Lock()
+
+        async def run_one(grp, name, fn):
+            lines = []; OUT.set(lines)
             ctx = await b.new_context(viewport={'width': 1000, 'height': 800})
             await ctx.add_init_script(CLASSIC_INIT)
             pg = await ctx.new_page()
             errors = []
             pg.on('pageerror', lambda e: errors.append(str(e)))
-            print(f'-- {name}')
             t0 = time.perf_counter()
             try:
                 await route_three(pg)
@@ -4168,17 +4203,36 @@ async def browser_checks():
             took = time.perf_counter() - t0
             group_time[grp] = group_time.get(grp, 0) + took
             test_time.append((took, name))
-            print(f'   {name} took {fmt(took)}')
             await ctx.close()
-        if current: print(f'== group {current} took {fmt(group_time[current])}')
+            print(f'-- {name} ({grp})\n' + '\n'.join(lines) + f'\n   {name} took {fmt(took)}', flush=True)
+
+        for kind, todo in parts:
+            if not todo: continue
+            lanes = JOBS if kind == 'no-render' else 1
+            print(f'== {kind}: {len(todo)} tests, {lanes} at a time')
+            t0 = time.perf_counter()
+            queue = list(todo)
+            async def lane():
+                while queue:
+                    grp, name, fn = queue.pop(0)
+                    if grp == 'clipboard':
+                        async with alone: await asyncio.create_task(run_one(grp, name, fn))
+                    else: await asyncio.create_task(run_one(grp, name, fn))
+            await asyncio.gather(*(lane() for _ in range(lanes)))
+            kind_time[kind] = (len(todo), time.perf_counter() - t0)
+            print(f'== {kind} took {fmt(kind_time[kind][1])}')
         await b.close()
 
 def main():
-    global BASE_URL, SELECTED_GROUPS
+    global BASE_URL, SELECTED_GROUPS, SELECTED_KINDS
     args = sys.argv[1:]
+    kinds = [k for k in KINDS if k in args]
+    if kinds: SELECTED_KINDS = kinds; args = [a for a in args if a not in KINDS]
     if '--list' in args:
         print('Groups (run: python3 tests/run_tests.py <group> [<group> ...])\n')
-        for g, (what, ts) in GROUPS.items(): print(f'  {g:14} {len(ts):2} tests  {what}')
+        need = render_tests()
+        for g, (what, ts) in GROUPS.items(): print(f'  {g:14} {len(ts):2} tests ({sum(t in need for t in ts)} render)  {what}')
+        print(f'\nHalves (add to any command): render {len(need)} tests, no-render {sum(len(ts) for _, ts in GROUPS.values()) - len(need)} tests')
         print('\nShared code -- run everything after editing: ' + SHARED_CODE)
         return
     unknown = [a for a in args if a not in GROUPS and a != 'all']
@@ -4202,9 +4256,10 @@ def main():
     print(f'== browser checks took {fmt(time.perf_counter() - t0)}')
     srv.shutdown()
     failed = [n for n, ok in results if not ok]
-    print('\n== time per group: ' + ', '.join(f'{g} {fmt(group_time[g])}' for g in SELECTED_GROUPS if g in group_time))
+    print('\n== time per half: ' + ', '.join(f'{k} {fmt(t)} ({n} tests)' for k, (n, t) in kind_time.items()))
+    print('== time per group (added up; side-by-side tests overlap): ' + ', '.join(f'{g} {fmt(group_time[g])}' for g in SELECTED_GROUPS if g in group_time))
     print('== slowest tests: ' + ', '.join(f'{n} {fmt(t)}' for t, n in sorted(test_time, reverse=True)[:3]))
-    print(f'\n{len(results) - len(failed)} passed, {len(failed)} failed in {fmt(time.perf_counter() - t_all)}  (groups: {", ".join(SELECTED_GROUPS)})')
+    print(f'\n{len(results) - len(failed)} passed, {len(failed)} failed in {fmt(time.perf_counter() - t_all)}  ({" + ".join(SELECTED_KINDS)}; groups: {", ".join(SELECTED_GROUPS)})')
     sys.exit(1 if failed else 0)
 
 if __name__ == '__main__':

@@ -20,6 +20,16 @@ python3 tests/run_tests.py fill            # one group
 python3 tests/run_tests.py fill resize     # several
 ```
 
+Tests are also split into two halves, which you can add to any command:
+
+```
+python3 tests/run_tests.py no-render       # tests that only read the app's state and controls
+python3 tests/run_tests.py render          # tests that look at what was drawn, or time animations
+python3 tests/run_tests.py no-render fill  # one group, one half
+```
+
+Without either word both halves run, `no-render` first. `no-render` tests run several at a time (`JOBS=1` runs them one by one; the default is 2 per CPU core, up to 6), `render` tests always run one at a time because they depend on frames and timing. The renderer is on in both halves, so page errors are still caught. Which half a test is in is worked out from its code (`RENDER_MARKS`, including the helpers it calls); add a name to `RENDER_TESTS` to force it into `render`. A quick check while working is `no-render` for your groups; run both halves before pushing. `clipboard` tests never overlap, since they share one clipboard.
+
 The static checks always run (under a second). If you changed shared code (layer classes, `plot()`, history, camera/layout, boot, the canvas gesture handlers), run everything. To run single tests, give part of their name: `ONLY=snap python3 tests/run_tests.py resize-screen`.
 
 If you already have Chrome installed you can skip `playwright install chromium`; the script finds it. To point at a specific browser: `CHROME=/path/to/chrome python3 tests/run_tests.py`.
