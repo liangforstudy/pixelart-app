@@ -901,6 +901,7 @@
         #pixelToolsSection.ref-mode #wandDeleteBtn, #pixelToolsSection.ref-mode #moveSelBtn, #pixelToolsSection.ref-mode #deleteSelBtn,
         #pixelToolsSection.ref-mode #selectionTransformRow,
         #pixelToolsSection.ref-mode .tool-btn:not([data-tool="select"]):not([data-tool="wand"]):not([data-tool="lasso"]) { display: none !important; }
+        #pixelToolsSection.refmask-mode #bucketControls, #pixelToolsSection.refmask-mode #colorToAlphaControls, #pixelToolsSection.refmask-mode #wandControls, #pixelToolsSection.refmask-mode #selectionTransformRow, #pixelToolsSection.refmask-mode .tool-btn[data-tool]:not([data-tool="pencil"]):not([data-tool="brush"]):not([data-tool="softBrush"]):not([data-tool="hardEraser"]):not([data-tool="softEraser"]):not([data-tool="eyedrop"]):not([data-tool="pan"]) { display: none !important; }
         #panel-layers.strip #layersEdgeSlider { top: 108px; }
         #panel-layers.layers-drawer { container-type: inline-size; }
         /* Short screens (landscape phone): strip header goes side by side so the thumbnails get the height. */
@@ -2048,7 +2049,7 @@
                         <button class="layers-icon-btn" onclick="uiAction(() => { traceLog('+ REFERENCE button pressed, opening file picker'); refInput.click(); })"><span>🌄</span>Reference</button>
                         <button class="layers-icon-btn" id="add3dLayerBtn" onclick="uiAction(() => document.getElementById('model3dInput').click())"><span>🧊</span>3D model</button>
                     </div>
-                    <div class="layers-menu-note">Mask and Clip attach to the selected pixel layer.</div>
+                    <div class="layers-menu-note">Mask and Clip attach to the selected layer.</div>
                 </div>
                 <div id="layersMoreMenu" class="layers-menu" hidden>
                     <div class="layers-icon-grid">
@@ -2418,7 +2419,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_13_0';
+const BUILD_VERSION = 'V2_14_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -2807,7 +2808,7 @@ function escapeHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').rep
 function estimateMemoryBytes() {
     let bytes = 0;
     frames.forEach(f => f.layers.forEach(l => {
-        if (isPixelLike(l)) bytes += l.tiles.size * TILE_CELLS * 4 + l.gridW * l.gridH * 4;
+        if (isTileLayer(l)) bytes += l.tiles.size * TILE_CELLS * 4 + l.gridW * l.gridH * 4;
         else if (l.image) bytes += (l.image.naturalWidth || 0) * (l.image.naturalHeight || 0) * 4;
     }));
     return bytes;
@@ -3725,7 +3726,7 @@ function getActiveParentGroup(){
     return null;
 }
 function isMaskNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip')); }
-function isMaskableNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector')); }
+function isMaskableNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector' || n.layer.type==='reference')); }
 function siblingsOfNode(node){ const f=frames[activeFrameIndex]; const found=f && findNode(f.layerTree,nodeId(node)); return found ? (found.parent ? found.parent.children : f.layerTree) : []; }
 function maskTargetNode(node){
     if(!isMaskNode(node)) return null;
@@ -3737,7 +3738,7 @@ function attachedMaskNode(node){
     return isMaskNode(above) && maskTargetNode(above)===node ? above : null;
 }
 function rehookMaskNodes(nodes){
-    nodes.filter(isMaskNode).forEach(n=>{ const arr=siblingsOfNode(n), below=arr[arr.indexOf(n)-1]; n.layer.hookedTo=isMaskableNode(below) ? below.layer.id : null; });
+    nodes.filter(isMaskNode).forEach(n=>{ const arr=siblingsOfNode(n), below=arr[arr.indexOf(n)-1]; hookMaskLayer(n.layer, isMaskableNode(below) ? below.layer : null); });
 }
 function skipAttachedMask(arr,at){ return isMaskNode(arr[at]) && maskTargetNode(arr[at]) ? at+1 : at; }
 function insertNodeForActive(node){
@@ -3862,7 +3863,7 @@ function reorderLayerTreeNode(node, direction){
     const arr=found.parent?found.parent.children:f.layerTree;
     const from=found.index;
     const isMaskOrClip = node.kind==='layer' && node.layer && (node.layer.type==='mask' || node.layer.type==='clip');
-    const isMaskable = n => n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector');
+    const isMaskable = isMaskableNode;
     const isMaskType = n => n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip');
 
     if (isMaskOrClip && !maskTargetNode(node)) {
@@ -3886,7 +3887,7 @@ function reorderLayerTreeNode(node, direction){
         const before = captureTreeState();
         const [item] = arr.splice(from, 1);
         arr.splice(to, 0, item);
-        node.layer.hookedTo = candidate.layer.id;
+        hookMaskLayer(node.layer, candidate.layer);
         syncActiveLayersFromTree(); reindexDom(); refreshHookedComposites();
         pushTreeOperation('Move layer', before);
         renderLayersPanel();
@@ -3997,8 +3998,9 @@ function duplicateSelectedItems(){
     const f=frames[activeFrameIndex]; if(!f)return; const entries=collectSelectedRootsSorted(); if(!entries.length)return;
     const before=captureTreeState(); const created=[]; const maps=[];
     const byParent=new Map(); entries.forEach(e=>{const key=e.parent?e.parent.id:'__root__';if(!byParent.has(key))byParent.set(key,[]);byParent.get(key).push(e);});
-    byParent.forEach(es=>{const parent=es[0].parent,arr=parent?parent.children:f.layerTree; const copies=es.map(e=>{const map=new Map();const c=duplicateTreeWithRemap(e.node,map);maps.push(map);created.push(c);return c;}); const first=Math.min(...es.map(e=>arr.indexOf(e.node))); arr.splice(first+es.length,0,...copies);});
-    created.forEach((n,i)=>remapDuplicatedHooks(n,maps[i]));
+    byParent.forEach(es=>{const parent=es[0].parent,arr=parent?parent.children:f.layerTree; const copies=es.map(e=>{const map=new Map();const c=duplicateTreeWithRemap(e.node,map);maps.push(map);created.push(c);return c;}); const first=Math.min(...es.map(e=>arr.indexOf(e.node))); arr.splice(skipAttachedMask(arr,first+es.length),0,...copies);});
+    const allMaps=new Map(maps.flatMap(m=>[...m]));
+    created.forEach(n=>remapDuplicatedHooks(n,allMaps));
     syncActiveLayersFromTree(); layers.forEach(l=>{if(!l.el.parentNode)container.appendChild(l.el);l.applyVisualState();}); reindexDom(); refreshHookedComposites();
     clearLayerTreeSelection(); created.forEach(n=>selectTreeNode(n,true)); pushTreeOperation('Duplicate selected items',before); renderLayersPanel();
 }
@@ -4983,7 +4985,7 @@ function stageWatchCanvas(layer) {
     ['clearRect', 'fillRect', 'strokeRect', 'drawImage', 'putImageData', 'fill', 'stroke', 'fillText', 'strokeText'].forEach(n => {
         const f = ctx[n];
         if (typeof f !== 'function') return;
-        ctx[n] = function () { layer._elVer++; stageKick(); return f.apply(ctx, arguments); };
+        ctx[n] = function () { layer._elVer++; if (!layer._patching) layer._elPatch = null; stageKick(); return f.apply(ctx, arguments); };
     });
 }
 function stageMipState(l) {
@@ -5161,7 +5163,7 @@ function makeStageGL(kind, canvas, ctl) {
     init();
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
     canvas.addEventListener('webglcontextrestored', () => { lost = false; init(); ctl.kick(); });
-    let frameNo = 0, uploads = 0;
+    let frameNo = 0, uploads = 0, patched = 0, patchCv = null, patchG = null;
     function setFilter(e, near) {
         const f = near ? gl.NEAREST : gl.LINEAR;
         if (e.filt !== f) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); e.filt = f; }
@@ -5189,7 +5191,7 @@ function makeStageGL(kind, canvas, ctl) {
     return {
         name: kind === 'webgl2' ? 'WebGL2' : 'WebGL1',
         maxEl: maxTexSize,
-        stats() { return { tex: tex ? tex.size : 0, uploads, surfaces: surfaces ? surfaces.size : 0 }; },
+        stats() { return { tex: tex ? tex.size : 0, uploads, patched, surfaces: surfaces ? surfaces.size : 0 }; },
         clearCache() { if (!tex) return; for (const v of tex.values()) gl.deleteTexture(v.tex); tex.clear(); },
         begin(w, h) {
             if (lost) return false;
@@ -5239,13 +5241,30 @@ function makeStageGL(kind, canvas, ctl) {
             gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);
         },
-        drawEl(id, el, ver, m, near, op) {
+        current() { return bound; },
+        atop(on) { if (on) gl.blendFunc(gl.DST_ALPHA, gl.ONE_MINUS_SRC_ALPHA); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
+        blit(s, op) {
+            useProg(pTile, [1, 0, 0, 0, 1, 0]); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.tex);
+            gl.uniform4f(pTile.uR, 0, 0, W, H); gl.uniform4f(pTile.uT, 0, 1, 1, -1); gl.uniform1f(pTile.uO, op);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+        },
+        drawEl(id, el, ver, m, near, op, l) {
             if (!el.width || !el.height || el.width > maxTexSize || el.height > maxTexSize) return false;
             let e = els.get(id);
-            const sig = el.width + 'x' + el.height + ':' + ver;
+            const size = el.width + 'x' + el.height, sig = size + ':' + ver, patch = l && l._elPatch;
             if (!e) { e = { tex: gl.createTexture(), sig: '', filt: -1, f: 0 }; els.set(id, e); }
             gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, e.tex);
-            if (e.sig !== sig) {
+            if (e.sig !== sig && patch && e.size === size && patch.length) {
+                for (const [x, y, w, h] of patch) {
+                    if (!patchCv) { patchCv = document.createElement('canvas'); patchCv.width = patchCv.height = TILE_SIZE; patchG = patchCv.getContext('2d', { willReadFrequently: true }); }
+                    patchG.globalCompositeOperation = 'copy'; patchG.drawImage(el, x, y, w, h, 0, 0, w, h);
+                    gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, patchG.getImageData(0, 0, w, h));
+                }
+                e.sig = sig; l._elPatch = []; patched++;
+            } else if (e.sig !== sig) {
+                if (l) l._elPatch = [];
+                e.size = size;
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
                 e.filt = -1; e.sig = sig;
@@ -5279,7 +5298,7 @@ function makeStageC2D(canvas, ctl) {
     const screen = canvas.getContext('2d');
     if (!screen) return null;
     const tex = new Map(), els = new Map(), surfaces = new Map(), MAXTEX = 320, UPLOADS_PER_FRAME = 16;
-    let frameNo = 0, uploads = 0, M = [1, 0, 0, 0, 1, 0], W = 1, H = 1, ctx = screen;
+    let frameNo = 0, uploads = 0, M = [1, 0, 0, 0, 1, 0], W = 1, H = 1, ctx = screen, cur = null;
     const newCv = (w, h) => { const cv = document.createElement('canvas'); cv.width = w || TILE_SIZE; cv.height = h || TILE_SIZE; return { cv, g: cv.getContext('2d'), ver: -1, f: 0 }; };
     const setT = m => ctx.setTransform(m[0], m[3], m[1], m[4], m[2], m[5]);
     const OPS = Object.keys(STAGE_BLEND_IDS);
@@ -5290,7 +5309,7 @@ function makeStageC2D(canvas, ctl) {
         stats() { return { tex: tex.size, uploads, surfaces: surfaces.size }; },
         clearCache() { tex.clear(); hookCache.clear(); },
         begin(w, h) {
-            W = w; H = h; frameNo++; uploads = 0; ctx = screen;
+            W = w; H = h; frameNo++; uploads = 0; ctx = screen; cur = null;
             ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, W, H);
             return true;
         },
@@ -5299,7 +5318,7 @@ function makeStageC2D(canvas, ctl) {
             if (s && s.cv.width === W && s.cv.height === H) return s;
             s = newCv(W, H); s.name = name; surfaces.set(name, s); return s;
         },
-        use(s) { ctx = s ? s.g : screen; },
+        use(s) { cur = s || null; ctx = s ? s.g : screen; },
         clear() { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.clearRect(0, 0, W, H); },
         setM(m) { M = m; },
         bg(m, w, h, a, b, sq, fill, at) {
@@ -5355,6 +5374,9 @@ function makeStageC2D(canvas, ctl) {
             }
             this.draw(c, x, y, w, h, u, v, uw, uh, near, op);
         },
+        current() { return cur; },
+        atop(on) { ctx.globalCompositeOperation = on ? 'source-atop' : 'source-over'; },
+        blit(s, op) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = op; ctx.drawImage(s.cv, 0, 0); ctx.globalAlpha = 1; },
         drawEl(id, el, ver, m, near, op) {
             if (!el.width || !el.height) return false;
             els.set(id, true);
@@ -5415,6 +5437,7 @@ function stageObserve(st) {
     }
 }
 function stageLayerItem(l, i) {
+    if (l.type === 'reference') l.syncMask();
     const vis = l.visible && l._groupVisible !== false;
     if (!vis || l.type === 'mask' || l.type === 'clip') return null;
     const op = l.opacity * (l._groupOpacity == null ? 1 : l._groupOpacity);
@@ -5425,7 +5448,7 @@ function stageLayerItem(l, i) {
     if (l.type === 'pixel' || (l.type === 'vector' && !debugUnrestrictedVector)) return { kind: 'pixel', l, op, blend, effect };
     if (l.type === 'vector' || l.type === 'reference') {
         if (effect) return { bad: 'hooked ' + l.type };
-        return { kind: 'el', l, op, blend };
+        return { kind: 'el', l, op, blend, clip: l.type === 'reference' ? l.clipLayer() : null };
     }
     return { bad: 'type ' + l.type };
 }
@@ -5535,7 +5558,12 @@ function stageDrawItem(st, R, it, view, more) {
     const pixelated = (el.style.imageRendering || getComputedStyle(el).imageRendering) === 'pixelated';
     const mag = Math.hypot(m[0], m[3]) / Math.max(1, el.width);
     view.elIds.add(it.l.id);
-    if (!R.drawEl(it.l.id, el, it.l._elVer || 0, m, pixelated && mag >= 1, it.op)) st.elFail = true;
+    const draw = op => { if (!R.drawEl(it.l.id, el, it.l._elVer || 0, m, pixelated && mag >= 1, op, it.l)) st.elFail = true; };
+    if (!it.clip) { draw(it.op); return; }
+    const back = R.current(), s = R.surface('clip');
+    R.use(s); R.clear(); draw(1);
+    R.atop(true); stageDrawPixel(st, R, { l: it.clip, op: it.clip.opacity }, view, more); R.atop(false);
+    R.use(back); R.blit(s, it.op);
 }
 function stageDrawList(st, R, list, view, more, acc) {
     for (const it of list) {
@@ -5678,7 +5706,17 @@ function flattenTreeRegion(nodes, rx, ry, rw, rh, k, smoothing, bg, includeRefs,
         if (!l.visible || opacity <= 0) continue;
         octx.globalAlpha = opacity;
         octx.globalCompositeOperation = l.blendMode || 'source-over';
-        if (l.type === 'reference' && includeRefs) { l.drawInto(octx, smoothing, includeRefs === 'export' ? k : 0); continue; }
+        if (l.type === 'reference' && includeRefs) {
+            const q = includeRefs === 'export' ? k : 0, up = nodes[i + 1], clip = up && up.kind === 'layer' && up.layer.type === 'clip' && up.layer.hookedTo === l.id && up.layer.visible && up.layer.opacity > 0 ? up.layer : null;
+            if (!clip) { l.drawInto(octx, smoothing, q); continue; }
+            const cv = document.createElement('canvas'); cv.width = out.width; cv.height = out.height;
+            const g = cv.getContext('2d'); g.setTransform(k, 0, 0, k, -rx * k, -ry * k);
+            l.drawInto(g, smoothing, q);
+            g.globalCompositeOperation = 'source-atop'; g.globalAlpha = clip.opacity; g.imageSmoothingEnabled = smoothing !== false;
+            regionDrawPixelLayer(g, clip, null, rx, ry, rw, rh, k);
+            octx.setTransform(1, 0, 0, 1, 0, 0); octx.drawImage(cv, 0, 0); T();
+            continue;
+        }
         if (l.type !== 'pixel' && l.type !== 'vector') continue;
         const next = nodes[i + 1];
         const aboveLayer = next && next.kind === 'layer' ? next.layer : null;
@@ -5814,7 +5852,7 @@ function invalidateRenderer(layer, reason = 'document-state', immediate = true) 
 }
 function renderLayerFromDocumentState(layer) {
     if (!layer) return;
-    if (isPixelLike(layer)) layer.paintAll();
+    if (isTileLayer(layer)) layer.paintAll();
 }
 function flushRendererInvalidation() {
     if (rendererInvalidationFrame) { cancelAnimationFrame(rendererInvalidationFrame); rendererInvalidationFrame = 0; }
@@ -5903,6 +5941,7 @@ class PixelLayer extends Layer {
         if (!t) { t = newTile(); this.tiles.set(k, t); this.#forget(); }
         this.dirtyTiles.add(k);
         this.stageDirty.add(k);
+        if (this.refSpace) this.refDirty.add(k);
         return t;
     }
     dropTile(k) {
@@ -5913,7 +5952,14 @@ class PixelLayer extends Layer {
         this.tiles.delete(k);
         this.dirtyTiles.add(k);
         this.stageDirty.add(k);
+        if (this.refSpace) this.refDirty.add(k);
         this.#forget();
+    }
+    takeRefDirty() {
+        const d = this.refDirty;
+        this.refDirty = new Set();
+        this.#forget();
+        return d;
     }
     stageTakeDirty() {
         const d = this.stageDirty;
@@ -6091,12 +6137,24 @@ class PixelLayer extends Layer {
 // partial. Unpainted cells default to fully visible (white), matching
 // how a fresh layer mask behaves elsewhere. Paintable with every normal
 // pixel tool -- only how it's *used* during compositing differs.
+let refMaskTokens = 0;
 class MaskLayer extends PixelLayer {
     constructor(name, w, h) {
         super(name, w, h);
         this.type = 'mask';
+        this.refSpace = false; this.refDirty = new Set(); this.refGeom = null; this.refToken = ++refMaskTokens;
         this.hookedTo = null; // id of the pixel layer this mask affects -- automatically re-derived after every reorder to whatever's directly below it (see reattachMasksToLayerBelow()); not separately tracked/locked state
     }
+    makeRefSpace(w, h, geom) {
+        this.refSpace = true; this.refGeom = geom ? { ...geom } : null;
+        if (this.gridW !== w || this.gridH !== h) super.restoreTiles(w, h, new Map());
+        this.sizeEl(); this.refToken = ++refMaskTokens;
+    }
+    sizeEl() { if (this.refSpace) { this.el.width = this.el.height = 1; } else super.sizeEl(); }
+    paintAll() { if (this.refSpace) { this.dirtyTiles.clear(); stageKick(); } else super.paintAll(); }
+    redrawDirty() { if (this.refSpace) { this.dirtyTiles.clear(); stageKick(); } else super.redrawDirty(); }
+    resizeAnchored(w, h, dx, dy) { if (!this.refSpace) super.resizeAnchored(w, h, dx, dy); }
+    restoreTiles(w, h, snap) { super.restoreTiles(w, h, snap); this.refToken = ++refMaskTokens; }
 }
 
 // A layer that only shows through where the pixel layer directly below it
@@ -6164,6 +6222,114 @@ function lanczosResizeImage(img, tw, th) {
     c.getContext('2d').putImageData(out, 0, 0);
     return c;
 }
+function refGeomOf(l) { return { gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV }; }
+function refToCanvasMatrix(g, w, h) {
+    const t = (g.rotation || 0) * Math.PI / 180, c = Math.cos(t), n = Math.sin(t), sx = (g.flipH ? -1 : 1) * g.gw / w, sy = (g.flipV ? -1 : 1) * g.gh / h;
+    const a = c * sx, b = -n * sy, d = n * sx, e = c * sy;
+    return [a, b, g.gx + g.gw / 2 - a * w / 2 - b * h / 2, d, e, g.gy + g.gh / 2 - d * w / 2 - e * h / 2];
+}
+function invertAffine(m) {
+    const q = m[0] * m[4] - m[1] * m[3];
+    if (!q) return null;
+    return [m[4] / q, -m[1] / q, (m[1] * m[5] - m[4] * m[2]) / q, -m[3] / q, m[0] / q, (m[3] * m[2] - m[0] * m[5]) / q];
+}
+function resampleMaskTiles(mask, w, h, m) {
+    const out = new MaskLayer(mask.name, w, h);
+    if (!mask.tiles.size || !m) return out;
+    const sw = mask.gridW, sh = mask.gridH;
+    for (let y = 0; y < h; y++) {
+        let fx = m[0] * 0.5 + m[1] * (y + 0.5) + m[2], fy = m[3] * 0.5 + m[4] * (y + 0.5) + m[5];
+        for (let x = 0; x < w; x++, fx += m[0], fy += m[3]) {
+            const px = Math.floor(fx), py = Math.floor(fy);
+            if (px < 0 || py < 0 || px >= sw || py >= sh) continue;
+            const v = mask.getU32(px, py);
+            if (v) out.setU32(x, y, v);
+        }
+    }
+    return out;
+}
+function hookMaskLayer(l, target) {
+    if (!target) { l.hookedTo = null; return; }
+    if (l.type === 'mask') {
+        const toRef = target.type === 'reference', was = l.hookedTo;
+        if (toRef ? !(l.refSpace && was === target.id) : l.refSpace) {
+            const [w, h] = toRef ? target.maskSize() : [gridW, gridH], geom = toRef ? refGeomOf(target) : null;
+            const toCanvas = toRef ? refToCanvasMatrix(geom, w, h) : [1, 0, 0, 0, 1, 0];
+            const back = l.refSpace ? (l.refGeom ? invertAffine(refToCanvasMatrix(l.refGeom, l.gridW, l.gridH)) : [l.gridW / gridW, 0, 0, 0, l.gridH / gridH, 0]) : [1, 0, 0, 0, 1, 0];
+            const A = back, B = toCanvas;
+            const m = back && [A[0] * B[0] + A[1] * B[3], A[0] * B[1] + A[1] * B[4], A[0] * B[2] + A[1] * B[5] + A[2], A[3] * B[0] + A[4] * B[3], A[3] * B[1] + A[4] * B[4], A[3] * B[2] + A[4] * B[5] + A[5]];
+            const tmp = resampleMaskTiles(l, w, h, m);
+            l.refSpace = toRef; l.refGeom = geom; l.mirror = undefined;
+            l.restoreTiles(w, h, tmp.snapshotTiles());
+            if (!toRef) l.layoutCSS();
+        }
+    }
+    l.hookedTo = target.id;
+}
+function referenceById(id) { if (id == null) return null; for (const f of frames) { const l = (f.layers || []).find(x => x.id === id); if (l) return l.type === 'reference' ? l : null; } return null; }
+function refMaskOwner(l) {
+    if (!l || !l.refSpace) return null;
+    const ref = layers[layers.indexOf(l) - 1];
+    return ref && ref.type === 'reference' && ref.id === l.hookedTo ? ref : null;
+}
+function refreshReferenceMasks() { (layers || []).forEach(l => { if (l && l.type === 'reference') l.syncMask(true); }); }
+const REF_MASK_PAINT_TOOLS = ['pencil', 'brush', 'softBrush', 'hardEraser', 'softEraser'], REF_MASK_TOOLS = [...REF_MASK_PAINT_TOOLS, 'eyedrop', 'pan'];
+let refMaskScratch = null;
+function refMaskTileCanvas(t, opacity) {
+    if (!refMaskScratch) { const c = document.createElement('canvas'); c.width = c.height = TILE_SIZE; const g = c.getContext('2d'); refMaskScratch = { c, g, im: g.createImageData(TILE_SIZE, TILE_SIZE) }; refMaskScratch.u = new Uint32Array(refMaskScratch.im.data.buffer); }
+    const { c, g, im, u } = refMaskScratch, px = t.px;
+    for (let i = 0; i < TILE_CELLS; i++) {
+        const v = px[i], a = v >>> 24;
+        const lum = a ? (0.299 * (v & 255) + 0.587 * ((v >>> 8) & 255) + 0.114 * ((v >>> 16) & 255)) * a / 255 + 255 - a : 255;
+        u[i] = Math.round(lum * opacity) << 24;
+    }
+    g.putImageData(im, 0, 0);
+    return c;
+}
+function newRefStroke(layer, ref) {
+    const s = window.getPixelToolStroke(), col = s.erase ? null : portraitStrokeColor !== null ? portraitStrokeColor : selectedColor, p = parseStoredColor(col || '#000000') || { r: 0, g: 0, b: 0 };
+    const inv = invertAffine(refToCanvasMatrix(refGeomOf(ref), layer.gridW, layer.gridH));
+    if (!inv) return null;
+    const sx = layer.gridW / Math.max(1e-6, Math.abs(ref.gw)), sy = layer.gridH / Math.max(1e-6, Math.abs(ref.gh));
+    return { ref: true, layer, inv, sx, sy, r: Math.max(s.size / 2, 0.5 / Math.min(sx, sy)), op: s.opacity, soft: !!s.soft, edge: s.edge, aa: currentTool !== 'pencil' && ref.sampling !== 'pixel', erase: !!s.erase || col === null, cr: p.r, cg: p.g, cb: p.b, last: null, tiles: new Map() };
+}
+function refStrokeTo(st, cx, cy) {
+    const a = st.last || [cx, cy], b = [cx, cy], l = st.layer, m = st.inv;
+    st.last = b;
+    const ax = m[0] * a[0] + m[1] * a[1] + m[2], ay = m[3] * a[0] + m[4] * a[1] + m[5], bx = m[0] * b[0] + m[1] * b[1] + m[2], by = m[3] * b[0] + m[4] * b[1] + m[5];
+    const rx = st.r * st.sx + 1, ry = st.r * st.sy + 1;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - rx)), x1 = Math.min(l.gridW - 1, Math.ceil(Math.max(ax, bx) + rx)), y0 = Math.max(0, Math.floor(Math.min(ay, by) - ry)), y1 = Math.min(l.gridH - 1, Math.ceil(Math.max(ay, by) + ry));
+    if (x1 < x0 || y1 < y0) return;
+    const ux = ax / st.sx, uy = ay / st.sy, dx = bx / st.sx - ux, dy = by / st.sy - uy, len2 = dx * dx + dy * dy, r = st.r, r2 = (r + 1 / Math.min(st.sx, st.sy)) ** 2, top = Math.round(st.op * 255), aaS = Math.min(st.sx, st.sy);
+    const solid = packRGBA(st.cr, st.cg, st.cb, 255);
+    for (let ty = y0 >> TILE_SHIFT; ty <= y1 >> TILE_SHIFT; ty++) for (let tx = x0 >> TILE_SHIFT; tx <= x1 >> TILE_SHIFT; tx++) {
+        const k = tileKey(tx, ty), ox = tx * TILE_SIZE, oy = ty * TILE_SIZE;
+        let e = st.tiles.get(k), t = null;
+        for (let y = Math.max(y0, oy); y <= Math.min(y1, oy + TILE_MASK); y++) {
+            const py = (y + 0.5) / st.sy - uy;
+            for (let x = Math.max(x0, ox), i = (y - oy) * TILE_SIZE + x - ox; x <= Math.min(x1, ox + TILE_MASK); x++, i++) {
+                if (e && e.cov[i] >= top) continue;
+                const px = (x + 0.5) / st.sx - ux, q = len2 ? Math.max(0, Math.min(1, (px * dx + py * dy) / len2)) : 0, ex = px - q * dx, ey = py - q * dy, d2 = ex * ex + ey * ey;
+                if (d2 > r2) continue;
+                const d = Math.sqrt(d2);
+                let c = 1;
+                if (st.soft) { const n = d / r; if (n > 1) continue; if (st.edge > 0) { const f = Math.min(1, (1 - n) / st.edge); c = f * f; } }
+                else if (st.aa) c = Math.max(0, Math.min(1, (r - d) * aaS + 0.5));
+                else if (d > r) continue;
+                const cov = Math.round(c * top);
+                if (!cov || (e && cov <= e.cov[i])) continue;
+                if (!t) { t = l.tileForWrite(k); if (!e) { e = { cov: new Uint8Array(TILE_CELLS), base: t.px.slice() }; st.tiles.set(k, e); } }
+                e.cov[i] = cov;
+                if (cov === 255) { t.px[i] = st.erase ? 0 : solid; continue; }
+                const v = e.base[i], al = cov / 255, da = (v >>> 24) / 255;
+                if (st.erase) { const na = Math.round(da * (1 - al) * 255); t.px[i] = na ? ((v & 0xffffff) | na << 24) >>> 0 : 0; continue; }
+                const oa = al + da * (1 - al), w = da * (1 - al);
+                t.px[i] = packRGBA(Math.round((st.cr * al + (v & 255) * w) / oa), Math.round((st.cg * al + ((v >>> 8) & 255) * w) / oa), Math.round((st.cb * al + ((v >>> 16) & 255) * w) / oa), Math.round(oa * 255));
+            }
+        }
+    }
+    stageKick();
+}
 class ReferenceLayer extends Layer {
     constructor(name, img) {
         super('reference', name);
@@ -6183,6 +6349,7 @@ class ReferenceLayer extends Layer {
         this.mapartMethod = null; // null = follow the Customise default; else a MAPART_COLOUR_METHODS id (V2_8_10)
         this._mmJob = null;
         this._mmCanvas = null; this._mmKey = null; this._elShows = null; this._lzCanvas = null; this._lzKey = null;
+        this._maskKey = ''; this._maskVer = 0; this._inLayout = false;
         this.drawSource();
         traceLog('ReferenceLayer constructed: img=' + img.naturalWidth + '×' + img.naturalHeight + ' canvas=' + gridW + '×' + gridH + ' -> gx=' + this.gx.toFixed(2) + ' gy=' + this.gy.toFixed(2) + ' gw=' + this.gw.toFixed(2) + ' gh=' + this.gh.toFixed(2));
     }
@@ -6194,10 +6361,85 @@ class ReferenceLayer extends Layer {
         const k = Math.min(1, REFERENCE_MAX_DIM / Math.max(nw, nh));
         const w = Math.max(1, Math.round(nw * k)), h = Math.max(1, Math.round(nh * k));
         if (this.el.width !== w || this.el.height !== h) { this.el.width = w; this.el.height = h; }
+        this._maskKey = '';
         this.ctx.clearRect(0, 0, w, h);
         this.ctx.imageSmoothingEnabled = k < 1;
         try { this.ctx.drawImage(this.image, 0, 0, w, h); }
         catch (err) { console.error('ReferenceLayer drawImage failed:', err && err.message); }
+    }
+    maskSize() {
+        const nw = this.image.naturalWidth || 1, nh = this.image.naturalHeight || 1, k = Math.min(1, REFERENCE_MAX_DIM / Math.max(nw, nh));
+        return [Math.max(1, Math.round(nw * k)), Math.max(1, Math.round(nh * k))];
+    }
+    maskLayer() {
+        for (const f of frames) {
+            const i = f.layers ? f.layers.indexOf(this) : -1;
+            if (i < 0) continue;
+            const m = f.layers[i + 1];
+            return m && m.type === 'mask' && m.refSpace && m.hookedTo === this.id && m.visible ? m : null;
+        }
+        return null;
+    }
+    clipLayer() {
+        const i = layers.indexOf(this), c = i < 0 ? null : layers[i + 1];
+        return c && c.type === 'clip' && c.hookedTo === this.id && c.visible && c.opacity > 0 ? c : null;
+    }
+    maskKeyOf(m) { return m ? m.id + ':' + m.refToken + ':' + m.opacity : ''; }
+    maskTilesInto(ctx, m, keys) {
+        const W = m.gridW, H = m.gridH;
+        for (const k of keys) {
+            const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE, w = Math.min(TILE_SIZE, W - x), h = Math.min(TILE_SIZE, H - y), t = m.tiles.get(k);
+            if (w <= 0 || h <= 0 || (!t && m.opacity >= 1)) continue;
+            ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+            ctx.globalCompositeOperation = 'destination-in';
+            if (t) ctx.drawImage(refMaskTileCanvas(t, m.opacity), x, y); else { ctx.globalAlpha = m.opacity; ctx.fillStyle = '#000'; ctx.fillRect(x, y, w, h); }
+            ctx.restore();
+        }
+    }
+    allMaskTiles(m) {
+        if (m.opacity >= 1) return [...m.tiles.keys()];
+        const out = [];
+        for (let y = 0; y * TILE_SIZE < m.gridH; y++) for (let x = 0; x * TILE_SIZE < m.gridW; x++) out.push(tileKey(x, y));
+        return out;
+    }
+    maskedSource() {
+        const m = this.maskLayer();
+        if (!m) return this.image;
+        const c = document.createElement('canvas'); [c.width, c.height] = this.maskSize();
+        const g = c.getContext('2d'); g.drawImage(this.image, 0, 0, c.width, c.height);
+        this.maskTilesInto(g, m, this.allMaskTiles(m));
+        return c;
+    }
+    syncMask(settled) {
+        const m = this.maskLayer(), key = this.maskKeyOf(m);
+        if (m) m.refGeom = refGeomOf(this);
+        if (key === this._maskKey && !(m && m.refDirty.size)) return;
+        if (this.mapartMatchActive()) {
+            if (isDrawing && !settled) return;
+            if (m) m.takeRefDirty();
+            this._maskKey = key; this._maskVer++;
+            if (!this._inLayout) this.layoutCSS();
+            return;
+        }
+        const dirty = m ? m.takeRefDirty() : null;
+        if (key !== this._maskKey || !m) {
+            this.drawSource();
+            if (m) this.maskTilesInto(this.ctx, m, this.allMaskTiles(m));
+            this._maskKey = key;
+            return;
+        }
+        this._patching = true;
+        this.ctx.imageSmoothingEnabled = this.el.width < (this.image.naturalWidth || 1);
+        for (const k of dirty) {
+            const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE, w = Math.min(TILE_SIZE, m.gridW - x), h = Math.min(TILE_SIZE, m.gridH - y);
+            this.ctx.save(); this.ctx.beginPath(); this.ctx.rect(x, y, w, h); this.ctx.clip();
+            this.ctx.clearRect(x, y, w, h);
+            this.ctx.drawImage(this.image, 0, 0, this.el.width, this.el.height);
+            this.ctx.restore();
+            this.maskTilesInto(this.ctx, m, [k]);
+            if (this._elPatch) this._elPatch.push([x, y, w, h]);
+        }
+        this._patching = false;
     }
     mapartMatchActive() { return !!this.mapartMatch && selectedProfile === 'mapart'; }
     mapartEffectiveMethod() { return this.mapartMethod && MAPART_COLOUR_METHODS.some(m => m.id === this.mapartMethod) ? this.mapartMethod : mapartColourMethod; }
@@ -6206,16 +6448,16 @@ class ReferenceLayer extends Layer {
     mapartMatched(sync) {
         sync = sync !== false;
         const W = gridW, H = gridH, mode = MAPART_REF_SCALINGS.includes(this.mapartScaling) ? this.mapartScaling : 'pixel', method = this.mapartEffectiveMethod();
-        const key = [mapartPaletteVersion, method, mode, W, H, this.gx, this.gy, this.gw, this.gh, this.rotation || 0, this.flipH ? 1 : 0, this.flipV ? 1 : 0].join(',');
+        const key = [mapartPaletteVersion, method, mode, W, H, this.gx, this.gy, this.gw, this.gh, this.rotation || 0, this.flipH ? 1 : 0, this.flipV ? 1 : 0, this._maskVer].join(',');
         if (this._mmCanvas && this._mmKey === key) return this._mmCanvas;
         let job = this._mmJob;
         if (job && job.key !== key) { if (mapartMatchJobs.delete(job)) mapartMatchTotal -= job.data.length / 4; job = this._mmJob = null; updateMapartProgressToast(); }
         if (!job) {
-            let src = this.image;
+            let src = this.maskedSource();
             if (mode === 'lanczos') {
                 const iw = Math.max(1, Math.round(Math.abs(this.gw))), ih = Math.max(1, Math.round(Math.abs(this.gh)));
-                const lk = iw + 'x' + ih;
-                if (!this._lzCanvas || this._lzKey !== lk) { this._lzCanvas = lanczosResizeImage(this.image, iw, ih); this._lzKey = lk; }
+                const lk = iw + 'x' + ih + ':' + this._maskVer;
+                if (!this._lzCanvas || this._lzKey !== lk) { this._lzCanvas = lanczosResizeImage(src, iw, ih); this._lzKey = lk; }
                 src = this._lzCanvas;
             }
             const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
@@ -6261,6 +6503,8 @@ class ReferenceLayer extends Layer {
         return (this.gw * scale * dpr) / (this.image.naturalWidth || 1) >= 1;
     }
     layoutCSS() {
+        this._inLayout = true;
+        try { this.syncMask(); } finally { this._inLayout = false; }
         const c = this.mapartMatchActive() ? this.mapartMatched(false) : null;
         if (c) {
             if (this._elShows !== this._mmKey) {
@@ -6276,7 +6520,7 @@ class ReferenceLayer extends Layer {
             this.el.style.imageRendering = 'pixelated';
             return;
         }
-        if (this._elShows) { this._elShows = null; this.drawSource(); }
+        if (this._elShows) { this._elShows = null; this.drawSource(); this.syncMask(); }
         this.el.style.left = (this.gx * scale) + 'px';
         this.el.style.top = (this.gy * scale) + 'px';
         this.el.style.width = (this.gw * scale) + 'px';
@@ -6303,6 +6547,7 @@ class ReferenceLayer extends Layer {
         return this.sampling === 'smooth' || (this.sampling !== 'pixel' && k < this.sourceDensity() * 0.999);
     }
     drawInto(ctx, smoothing, k) {
+        this.syncMask(true);
         if (this.mapartMatchActive()) {
             ctx.save(); ctx.imageSmoothingEnabled = false;
             try { ctx.drawImage(this.mapartMatched(), 0, 0); } catch (e) {}
@@ -6321,6 +6566,7 @@ class ReferenceLayer extends Layer {
     // Colour [r,g,b,a] of the image under grid point (x+.5, y+.5), undoing
     // rotation/flip; null outside the image.
     sampleAt(x, y) {
+        this.syncMask(true);
         if (this.mapartMatchActive()) {
             if (x < 0 || y < 0 || x >= gridW || y >= gridH) return null;
             const d = this.mapartMatched().getContext('2d').getImageData(x, y, 1, 1).data;
@@ -6409,6 +6655,35 @@ class Model3DLayer extends ReferenceLayer {
         if (this.el.height !== phh) this.el.height = phh;
         this.ctx.clearRect(0, 0, pw, phh);
         try { this.ctx.drawImage(ph, 0, 0); } catch (e) {}
+        this.applyAlpha();
+    }
+    maskSize() {
+        const nw = this.image.naturalWidth, nh = this.image.naturalHeight, k = Math.max(1, 1024 / Math.max(nw, nh)), q = Math.min(k, REFERENCE_MAX_DIM / Math.max(nw, nh));
+        return [Math.max(1, Math.round(nw * q)), Math.max(1, Math.round(nh * q))];
+    }
+    syncMask() {
+        const m = this.maskLayer(), key = this.maskKeyOf(m);
+        if (m) m.refGeom = refGeomOf(this);
+        if (key === this._maskKey && !(m && m.refDirty.size)) return;
+        const full = key !== this._maskKey, dirty = m ? m.takeRefDirty() : null;
+        this._maskKey = key;
+        if (!m) this._alpha = null;
+        else {
+            if (full || !this._alpha) { const c = document.createElement('canvas'); c.width = m.gridW; c.height = m.gridH; this._alpha = c; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); this.maskTilesInto(g, m, this.allMaskTiles(m)); }
+            else { const g = this._alpha.getContext('2d'); g.fillStyle = '#000'; for (const k of dirty) { const x = tileKeyX(k) * TILE_SIZE, y = tileKeyY(k) * TILE_SIZE; g.fillRect(x, y, TILE_SIZE, TILE_SIZE); this.maskTilesInto(g, m, [k]); } }
+        }
+        if (this.m3) m3Touch(this); else this.drawSource();
+    }
+    applyAlpha() {
+        if (!this._alpha || this._plain) return;
+        const g = this.ctx; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.imageSmoothingEnabled = true; g.globalCompositeOperation = 'destination-in';
+        g.drawImage(this._alpha, 0, 0, this.el.width, this.el.height); g.restore();
+    }
+    plainView(fn) {
+        if (!this._alpha) return fn();
+        const again = () => { if (this.m3) m3Render(this, this.el.width, this.el.height, m3LayerLut(this), false); else this.drawSource(); };
+        this._plain = true;
+        try { again(); return fn(); } finally { this._plain = false; again(); }
     }
     m3State() { return this.m3 || this.m3Pending || {}; }
     mapartMatchActive() { return false; }
@@ -6483,6 +6758,7 @@ function m3Render(l, tw, th, lut, editing) {
     g.imageSmoothingEnabled = ss > 1; g.imageSmoothingQuality = 'high';
     g.drawImage(src, 0, 0, rw, rh, 0, 0, tw, th);
     if (lut && lut.ready) { const im = g.getImageData(0, 0, tw, th); m3ApplyLut(im.data, lut); g.putImageData(im, 0, 0); }
+    l.applyAlpha();
     l.el.style.imageRendering = l.isPixelated() ? 'pixelated' : 'auto';
     return true;
 }
@@ -6780,7 +7056,7 @@ async function m3PickedFile(f) {
 // fresh=true (Duplicate): an independent copy, loaded again from the same model file.
 function m3CloneLayer(l, fresh) {
     let ph = l._ph;
-    if (fresh) { ph = document.createElement('canvas'); ph.width = Math.max(1, l.el.width); ph.height = Math.max(1, l.el.height); try { ph.getContext('2d').drawImage(l.el, 0, 0); } catch (e) {} }
+    if (fresh) { ph = document.createElement('canvas'); ph.width = Math.max(1, l.el.width); ph.height = Math.max(1, l.el.height); try { l.plainView(() => ph.getContext('2d').drawImage(l.el, 0, 0)); } catch (e) {} }
     const nl = new Model3DLayer(l.name, l.image.naturalWidth, l.image.naturalHeight, ph);
     nl.gx = l.gx; nl.gy = l.gy; nl.gw = l.gw; nl.gh = l.gh; nl.rotation = l.rotation || 0; nl.flipH = !!l.flipH; nl.flipV = !!l.flipV;
     nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null; nl.blendMode = l.blendMode || 'source-over';
@@ -6797,7 +7073,7 @@ function m3ToB64(buf) {
 function m3FromB64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; }
 function m3Serialize(l) {
     let snap = '';
-    try { snap = l.el.toDataURL(); } catch (e) {}
+    try { snap = l.plainView(() => l.el.toDataURL()); } catch (e) {}
     const src = l.m3Src || {};
     return { snap, model3d: { size: [l.image.naturalWidth, l.image.naturalHeight], demo: !!src.demo, glb: src.glb ? m3ToB64(src.glb) : null, state: m3SaveState(l) } };
 }
@@ -7584,6 +7860,7 @@ function cloneLayer(l, fresh) {
                  : l.type === 'clip' ? new ClipLayer(l.name, l.gridW, l.gridH)
                  : new PixelLayer(l.name, l.gridW, l.gridH);
         nl.restoreTiles(l.gridW, l.gridH, l.snapshotTiles());
+        if (l.refSpace) nl.makeRefSpace(l.gridW, l.gridH, l.refGeom);
         nl.visible = l.visible; nl.opacity = l.opacity; nl.color = l.color || null;
         if (l.type === 'pixel') nl.blendMode = l.blendMode || 'source-over';
         if (l.type === 'pixel' && l.textSpec) nl.textSpec = txCloneSpec(l.textSpec);
@@ -7770,7 +8047,7 @@ function anchorOffset(oldW, oldH, newW, newH, ax, ay){
 function snapshotCanvasResizeState(){
     return {gridW,gridH,checkerAt:{...checkerAt},layers:frames.map(f=>({name:f.name,layers:f.layers.map(l=>{
         const o={id:l.id};
-        if(l instanceof PixelLayer) o.tiles=l.snapshotTiles();
+        if(l instanceof PixelLayer && !l.refSpace) o.tiles=l.snapshotTiles();
         if(l.textSpec) o.text={x:l.textSpec.x,y:l.textSpec.y};
         if(l.mirror) o.mirror={...l.mirror};
         if(l.type==='reference') o.ref={gx:l.gx,gy:l.gy};
@@ -9190,7 +9467,7 @@ function updateToolVisibility() {
 
     show('pixelToolsSection', type === 'pixel' || type === 'mask' || type === 'clip' || type === 'reference');
     // Reference layers get the selection tools only (Select/Wand/Lasso); the selection persists across layer switches.
-    { const pts = document.getElementById('pixelToolsSection'); if (pts) pts.classList.toggle('ref-mode', type === 'reference'); }
+    { const pts = document.getElementById('pixelToolsSection'); if (pts) { pts.classList.toggle('ref-mode', type === 'reference'); pts.classList.toggle('refmask-mode', !!(layer && layer.refSpace)); } }
     show('vectorToolsSection', type === 'vector');
     // A gradient's dedicated holder layer only ever has one purpose --
     // holding that one gradient spline -- so drawing new, arbitrary vector
@@ -9200,7 +9477,7 @@ function updateToolVisibility() {
     const isGradientLayer = type === 'vector' && layer.splines.some(sp => sp.stops);
     show('vpenToolBtn', !isGradientLayer);
     show('vshapeToolBtn', !isGradientLayer);
-    show('flipToolsSection', type === 'pixel' || type === 'mask' || type === 'clip' || type === 'reference');
+    show('flipToolsSection', type === 'pixel' || (type === 'mask' && !layer.refSpace) || type === 'clip' || type === 'reference');
     const wc = document.getElementById('wandControls'); if (wc) wc.style.display = ((currentTool === 'wand' || currentTool === 'lasso') && (isPixelLike(layer) || type === 'reference')) ? '' : 'none';
     const bc = document.getElementById('bucketControls'); if (bc) bc.style.display = (currentTool === 'bucket' && isPixelLike(layer)) ? '' : 'none';
     show('mirrorControls', isPixelLike(layer));
@@ -9214,7 +9491,8 @@ function updateToolVisibility() {
     // the eyedropper: brush<->pen mirror each other as each type's default
     // "just start drawing" tool. Reference layers have no drawing tool of
     // their own, so those still fall back to the eyedropper.
-    if (type === 'vector' && pixelOnlyTools.includes(currentTool)) handleToolBtn(lastVectorTool);
+    if (layer && layer.refSpace && !REF_MASK_TOOLS.includes(currentTool)) handleToolBtn(REF_MASK_PAINT_TOOLS.includes(lastPixelTool) ? lastPixelTool : 'pencil');
+    else if (type === 'vector' && pixelOnlyTools.includes(currentTool)) handleToolBtn(lastVectorTool);
     else if ((type === 'pixel' || type === 'mask' || type === 'clip') && vectorOnlyTools.includes(currentTool)) handleToolBtn(lastPixelTool);
     else if (type === 'reference' && !REF_SELECTION_TOOL_IDS.includes(currentTool) && (pixelOnlyTools.includes(currentTool) || vectorOnlyTools.includes(currentTool))) handleToolBtn('eyedrop');
     // A gradient layer hides Pen/Shape's buttons (see isGradientLayer
@@ -9295,7 +9573,8 @@ function activeLayer() {
 // only how they're combined with the layer below during compositing
 // differs from a plain pixel layer. Used everywhere a check used to be
 // pixel-only, so brush/bucket/select/shapes/undo/etc. all work on them too.
-function isPixelLike(layer) { return !!layer && (layer.type === 'pixel' || layer.type === 'mask' || layer.type === 'clip'); }
+function isTileLayer(layer) { return !!layer && (layer.type === 'pixel' || layer.type === 'mask' || layer.type === 'clip'); }
+function isPixelLike(layer) { return isTileLayer(layer) && !layer.refSpace; }
 
 // Creates a new blank pixel layer, makes it active, and records it on the undo stack.
 // Creates a new empty vector layer for splines.
@@ -9344,14 +9623,14 @@ function createGradientHolderLayer(pixelLayer) {
 function addHookedLayer(kind) {
     const before=captureTreeState();
     const target = activeLayer();
-    if (!target || (target.type !== 'pixel' && target.type !== 'vector')) {
-        showAppToast(target && target.type === 'reference' ? (kind === 'mask' ? 'Masks' : 'Clips') + ' can\u2019t attach to reference layers yet. Use copy as PIXEL on it first.' : 'Select a pixel or vector layer first, then add the ' + kind + '.', 5000);
+    if (!target || !['pixel', 'vector', 'reference'].includes(target.type)) {
+        showAppToast('Select the layer you want it to affect first, then add the ' + kind + '.', 5000);
         return;
     }
     try {
         const l = kind === 'mask' ? new MaskLayer((kind === 'mask' ? 'Mask' : 'Clip') + ' for ' + target.name, gridW, gridH)
                                    : new ClipLayer('Clip for ' + target.name, gridW, gridH);
-        l.hookedTo = target.id;
+        hookMaskLayer(l, target);
         const found=findLayerNode(frames[activeFrameIndex].layerTree,target.id);
         const parent=found && found.parent ? found.parent : null;
         const arr=parent ? parent.children : frames[activeFrameIndex].layerTree;
@@ -9363,6 +9642,7 @@ function addHookedLayer(kind) {
         l.layoutCSS();
         l.applyVisualState();
         setActiveLayer(layers.indexOf(l));
+        if (l.refSpace && !REF_MASK_PAINT_TOOLS.includes(currentTool)) handleToolBtn(REF_MASK_PAINT_TOOLS.includes(lastPixelTool) ? lastPixelTool : 'pencil');
         pushTreeOperation('Add '+kind+' layer',before);
         refreshHookedComposites();
         renderLayersPanel();
@@ -9498,9 +9778,9 @@ function makeThumbnail(layer, cssSize) {
         cx.fillStyle = '#4a4a4a';
         for (let yy = 0, r = 0; yy < size; yy += sq, r++) for (let xx = (r % 2) * sq; xx < size; xx += sq * 2) cx.fillRect(xx, yy, sq, sq);
         try {
-            if (isPixelLike(layer)) { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
+            if (isTileLayer(layer)) { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
             else if (layer.type === 'vector') { const pv = pixelLayerPreview(layer, size); drawImageFitted(cx, pv, pv.width, pv.height, 0, 0, size, size); }
-            else if (layer.type === 'reference') drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size);
+            else if (layer.type === 'reference') { layer.syncMask(true); drawImageFitted(cx, layer.el, layer.el.width, layer.el.height, 0, 0, size, size); }
         } catch (e) { console.warn('thumbnail draw skipped:', e && e.message); }
         return c.toDataURL();
     } catch (e) {
@@ -9526,7 +9806,7 @@ function clearLayerAt(i) {
         renderLayersPanel();
         return;
     }
-    if (!isPixelLike(layer)) return;
+    if (!isTileLayer(layer)) return;
     const wasActive = activeLayerIndex;
     activeLayerIndex = i;
     const snap = beginEdit();
@@ -9838,11 +10118,11 @@ function renderLayersPanel() {
         const arr=parent?parent.children:f.layerTree;
         const pos=arr.indexOf(node);
         const isMaskOrClip = layer.type==='mask' || layer.type==='clip';
-        const isMaskable = n => n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector');
+        const isMaskable = isMaskableNode;
         const up=mkLayerIconBtn('\u2B06\uFE0F',e=>{e.stopPropagation();if(!(isMaskOrClip && up.classList.contains('soft-disabled')))reorderLayerTreeNode(node,1);});
         const upTarget=pos<arr.length-1?arr[pos+1]:null;
         const upTargetIsMaskable = isMaskable(upTarget);
-        if (isMaskOrClip) { up.classList.toggle('soft-disabled', !upTargetIsMaskable); const upTip = upTargetIsMaskable ? ('Move up onto ' + upTarget.layer.name) : 'A mask/clip layer can only move up onto a pixel, image, or vector layer'; attachLongPressTooltip(up, upTip); }
+        if (isMaskOrClip) { up.classList.toggle('soft-disabled', !upTargetIsMaskable); const upTip = upTargetIsMaskable ? ('Move up onto ' + upTarget.layer.name) : 'Nothing valid above to move onto'; attachLongPressTooltip(up, upTip); }
         else up.disabled=pos>=arr.length-1;
         if (loose) { up.classList.toggle('soft-disabled', pos>=arr.length-1); up.title='Move up'; }
         const down=mkLayerIconBtn('\u2B07\uFE0F',e=>{e.stopPropagation();if(!(isMaskOrClip && down.classList.contains('soft-disabled')))reorderLayerTreeNode(node,-1);});
@@ -9859,7 +10139,7 @@ function renderLayersPanel() {
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
         row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(label); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);if(loose){const note=document.createElement('div');note.className='layer-loose-note';note.textContent='Not attached, so it has no effect. Put it directly above a pixel or vector layer.';settings.append(note);}const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,loose&&isMaskable(arr[pos-1])?'Attach below':'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);if(loose){const note=document.createElement('div');note.className='layer-loose-note';note.textContent='Not attached, so it has no effect. Put it directly above the layer it should affect.';settings.append(note);}const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,loose&&isMaskable(arr[pos-1])?'Attach below':'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -9869,7 +10149,7 @@ function renderLayersPanel() {
             // blend mode on either wouldn't have a coherent meaning.
             if(layer.type==='pixel'||layer.type==='vector'||layer.type==='reference'){const lbm=document.createElement('select');lbm.className='num-input';BLEND_MODE_OPTIONS.forEach(v=>{const o=document.createElement('option');o.value=v;o.innerText=blendModeLabel(v);if((layer.blendMode||'source-over')===v)o.selected=true;lbm.appendChild(o);});lbm.onchange=()=>{layer.blendMode=lbm.value;layer.applyVisualState();refreshHookedComposites();};opRow.append(lbm);}
             settings.append(opRow,acts);
-            if(layer.textSpec)settings.appendChild(txBuildLayerRow(layer));if(layer.type==='reference'){if(!layer.is3D)settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
+            if(layer.textSpec)settings.appendChild(txBuildLayerRow(layer));if(layer.type==='reference'){settings.appendChild(buildReferenceCopyAsRow(layer));settings.appendChild(layer.is3D?m3BuildUI(layer):buildReferenceTransformUI(layer));}}
     };
     const renderGroupRow=(node,depth)=>{
         const row=document.createElement('div'); row.className='layer-row group-row'+(activeGroupId===node.id?' active-layer':'')+(layerSelectionMode&&isNodeSelected(node)?' selected-layer':''); row.dataset.nodeId=nodeId(node); row.style.paddingLeft=(depth*18)+'px';
@@ -10381,7 +10661,7 @@ function endLayerCapture(layer, pending) {
 }
 function beginEdit() {
     const layer=activeLayer();
-    return isPixelLike(layer) ? beginLayerCapture(layer, activeFrameIndex) : null;
+    return isTileLayer(layer) ? beginLayerCapture(layer, activeFrameIndex) : null;
 }
 function commitEdit(pending) {
     if(!pending) return;
@@ -12978,7 +13258,7 @@ function cancelClear() {
 // Wipes the active pixel layer's content, recording the change on the undo stack.
 function executeClear() {
     const layer = activeLayer();
-    if (isPixelLike(layer)) {
+    if (isTileLayer(layer)) {
         const snap = beginEdit();
         clearLayerContent(layer);
         commitEdit(snap);
@@ -13629,6 +13909,16 @@ function setupDrawingEvents() {
         isDrawing = true;
         portraitStrokeColor = selectedColor;
         g.suppressStroke = false;
+        const maskL = activeLayer();
+        if (maskL && maskL.refSpace && currentTool !== 'eyedrop') {
+            const owner = refMaskOwner(maskL);
+            g.stroke = owner && REF_MASK_PAINT_TOOLS.includes(currentTool) ? newRefStroke(maskL, owner) : null;
+            if (!g.stroke) { if (!owner) showAppToast('This mask isn\u2019t attached. Put it directly above the layer it should affect.', 4000); isDrawing = false; return; }
+            g.currentEditSnapshot = beginEdit();
+            const at = g.startClient || g.lastClient;
+            refStrokeTo(g.stroke, ...getFloatPosFromClient(at.x, at.y));
+            return;
+        }
         if (currentTool === 'select') {
             startSelectionDrag(x, y); return;
         }
@@ -13798,7 +14088,7 @@ function setupDrawingEvents() {
         const layer = activeLayer();
         if (!layer) return;
         if (touches && performance.now() - lastGestureEndAt < gestureDrawDelay * 1000) return; // settle time after a pinch / pan
-        g.lastClient = { x: cx, y: cy };
+        g.lastClient = { x: cx, y: cy }; g.startClient = { x: cx, y: cy };
         const [x, y] = getPosFromClient(cx, cy);
         syncPortraitPaletteForPoint(x,y);
         updateCursor(e);
@@ -13868,6 +14158,7 @@ function setupDrawingEvents() {
         updateCursor(e);
         if (touches ? touches.length === 1 : true) g.lastClient = { x: touches ? touches[0].clientX : e.clientX, y: touches ? touches[0].clientY : e.clientY };
         if (g.pendingTouch && touches && touches.length === 1) commitPendingTouch();
+        if (isDrawing && g.stroke && g.stroke.ref) { refStrokeTo(g.stroke, ...getFloatPosFromClient(g.lastClient.x, g.lastClient.y)); if (!stageOwnsPixels()) scheduleHookedCompositeRefresh(); return; }
         if (isDrawing && g.text) { const [x, y] = getEventPos(e); txMove(g.text, x, y); return; }
         if (isDrawing && (!g.suppressStroke || currentTool === 'lasso')) {
             const [x, y] = getEventPos(e);
@@ -14111,6 +14402,7 @@ function compositeMaskOrClip(base, effect) {
 // with no hooked effect (or whose effect layer is hidden) just get their
 // own normal content redrawn, undoing any previous composite.
 function refreshHookedComposites() {
+    refreshReferenceMasks();
     if (stageOwnsPixels()) return;
     for (let i = 0; i < layers.length; i++) {
         const l = layers[i];
@@ -14147,7 +14439,7 @@ let hookedCompositeRefreshPending = false;
 function scheduleHookedCompositeRefresh() {
     if (hookedCompositeRefreshPending) return;
     hookedCompositeRefreshPending = true;
-    requestAnimationFrame(() => { hookedCompositeRefreshPending = false; refreshHookedComposites(); });
+    requestAnimationFrame(() => { hookedCompositeRefreshPending = false; if (!stageOwnsPixels()) refreshHookedComposites(); });
 }
 // True only when the active layer is itself a mask/clip, or is a pixel
 // layer with one hooked directly above it -- i.e. only when there's
@@ -14547,7 +14839,7 @@ function serializeLayer(l) {
 function serializeLayerCore(l) {
     const px = l => needsBigPath(l.gridW, l.gridH) ? { tiles: serializePixelTiles(l) } : { dataURL: l.toCanvas().toDataURL() };
     if (l.type === 'pixel') return { type: 'pixel', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', ...(l.textSpec ? { text: txCloneSpec(l.textSpec) } : {}), ...px(l) };
-    if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), hookedTo: l.hookedTo };
+    if (l.type === 'mask' || l.type === 'clip') return { type: l.type, name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, ...px(l), ...(l.refSpace ? { refSpace: { w: l.gridW, h: l.gridH, geom: l.refGeom } } : {}), hookedTo: l.hookedTo };
     if (l.type === 'vector') return { type: 'vector', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', splines: l.splines, gradientHostFor: l.gradientHostFor || null };
     const ref = { type: 'reference', name: l.name, color: l.color || null, visible: l.visible, opacity: l.opacity, blendMode: l.blendMode || 'source-over', gx: l.gx, gy: l.gy, gw: l.gw, gh: l.gh, rotation: l.rotation || 0, flipH: !!l.flipH, flipV: !!l.flipV, sampling: l.sampling || 'auto', mapartMatch: !!l.mapartMatch, mapartScaling: l.mapartScaling || 'pixel', mapartMethod: l.mapartMethod || null, dataURL: l.image.src };
     if (l.is3D) { const m = m3Serialize(l); ref.dataURL = m.snap; ref.model3d = m.model3d; }
@@ -14665,9 +14957,15 @@ function buildFramesFromSaveData(data, onDone) {
         if (ld.mirror && typeof ld.mirror === 'object') l.mirror = { axis: ['v','h','both'].includes(ld.mirror.axis) ? ld.mirror.axis : 'off', onPixel: !!ld.mirror.onPixel, vx: +ld.mirror.vx || 0, hy: +ld.mirror.hy || 0 };
         l.applyVisualState();
     };
+    const maskOf = ld => {
+        const q = ld.refSpace, ok = q && q.w >= 1 && q.h >= 1 && q.w <= REFERENCE_MAX_DIM && q.h <= REFERENCE_MAX_DIM, m = new MaskLayer(ld.name, ok ? Math.round(q.w) : w, ok ? Math.round(q.h) : h);
+        const g = ok && q.geom && ['gx', 'gy', 'gw', 'gh'].every(n => Number.isFinite(q.geom[n])) ? q.geom : null;
+        if (ok) m.makeRefSpace(m.gridW, m.gridH, g);
+        return m;
+    };
     const blankOf = ld => {
         if (ld.type === 'reference') { if (!ld.model3d) return null; const l = m3FromSave(ld, null); common(l, ld); return l; }
-        const l = ld.type === 'mask' ? new MaskLayer(ld.name, w, h) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
+        const l = ld.type === 'mask' ? maskOf(ld) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
         common(l, ld); return l;
     };
     frameDefs.forEach((fd, fi) => (fd.layers || []).forEach((ld, li) => {
@@ -14679,7 +14977,7 @@ function buildFramesFromSaveData(data, onDone) {
         }
         const fail = why => { failures++; console.warn('Layer "' + ld.name + '" could not be read: ' + why); slots[fi][li] = blankOf(ld); done(); };
         if (Array.isArray(ld.tiles) && ld.type !== 'reference') {
-            const l = ld.type === 'mask' ? new MaskLayer(ld.name, w, h) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
+            const l = ld.type === 'mask' ? maskOf(ld) : ld.type === 'clip' ? new ClipLayer(ld.name, w, h) : new PixelLayer(ld.name, w, h);
             loadPixelTiles(l, ld.tiles, () => { common(l, ld); slots[fi][li] = l; done(); });
             return;
         }
@@ -14689,7 +14987,7 @@ function buildFramesFromSaveData(data, onDone) {
             let l;
             try {
                 if (ld.type === 'pixel' || ld.type === 'image') { l = new PixelLayer(ld.name, w, h); l.loadFromImage(img); }
-                else if (ld.type === 'mask') { l = new MaskLayer(ld.name, w, h); l.loadFromImage(img); }
+                else if (ld.type === 'mask') { l = maskOf(ld); l.loadFromImage(img); }
                 else if (ld.type === 'clip') { l = new ClipLayer(ld.name, w, h); l.loadFromImage(img); }
                 else if (ld.model3d) l = m3FromSave(ld, img);
                 else { l = new ReferenceLayer(ld.name, img); l.gx = ld.gx; l.gy = ld.gy; l.gw = ld.gw; l.gh = ld.gh; l.rotation = ld.rotation || 0; l.flipH = !!ld.flipH; l.flipV = !!ld.flipV; l.sampling = ['auto', 'pixel', 'smooth'].includes(ld.sampling) ? ld.sampling : 'auto'; l.mapartMatch = !!ld.mapartMatch; l.mapartScaling = MAPART_REF_SCALINGS.includes(ld.mapartScaling) ? ld.mapartScaling : 'pixel'; l.mapartMethod = MAPART_COLOUR_METHODS.some(m => m.id === ld.mapartMethod) ? ld.mapartMethod : null; }
@@ -14953,14 +15251,20 @@ function enforceRefFolders(tree) {
     const folders = [], evicted = [];
     const pull = nodes => { for (let i = nodes.length - 1; i >= 0; i--) { const n = nodes[i]; if (n.kind !== 'group') continue; if (n.refFolder) { nodes.splice(i, 1); folders.unshift(n); } else pull(n.children || (n.children = [])); } };
     pull(tree);
-    for (let i = 0; i < folders.length; i++) { const fd = folders[i]; fd.children = (fd.children || []).filter(ch => { if (ch.kind === 'layer' && ch.layer && ch.layer.type === 'reference') return true; if (isRefFolderNode(ch)) folders.push(ch); else evicted.push(ch); return false; }); }
+    for (let i = 0; i < folders.length; i++) { const fd = folders[i]; let kept = null; fd.children = (fd.children || []).filter(ch => { if (ch.kind === 'layer' && ch.layer && ch.layer.type === 'reference') { kept = ch.layer; return true; } if (kept && isMaskNode(ch) && ch.layer.hookedTo === kept.id) { kept = null; return true; } if (isRefFolderNode(ch)) folders.push(ch); else evicted.push(ch); return false; }); }
     tree.splice(0, 0, ...folders, ...evicted);
 }
 function buildReferenceCopyAsRow(layer) {
+    const wrap = document.createElement('div'); wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+    const addRow = document.createElement('div'); addRow.className = 'row';
+    [['mask', 'ADD MASK', addMaskLayer], ['clip', 'ADD CLIP', addClipLayer]].forEach(([t, label, fn]) => { const b = document.createElement('button'); b.className = 'btn'; b.dataset.addHook = t; b.style.cssText = 'flex:1;min-height:44px;font-size:12px;'; b.textContent = label; b.onclick = e => { e.stopPropagation(); fn(); }; addRow.append(b); });
+    wrap.append(addRow);
+    if (layer.is3D) return wrap;
     const row = document.createElement('div'); row.className = 'row'; row.style.flexWrap = 'wrap';
     const cap = document.createElement('span'); cap.className = 'layer-opacity-caption'; cap.innerText = 'copy as'; row.append(cap);
     [['pixel', 'PIXEL'], ['mask', 'IMAGE AS MASK'], ['clip', 'CLIP']].forEach(([t, label]) => { const b = document.createElement('button'); b.className = 'btn'; b.style.fontSize = '10px'; b.innerText = label; b.onclick = e => { e.stopPropagation(); copyReferencesAs([layer], t); }; row.append(b); });
-    return row;
+    wrap.append(row);
+    return wrap;
 }
 function copySelectedReferencesAs(type) {
     const refs = layers.filter(l => l.type === 'reference' && !l.is3D && selectedNodeIds.has('layer-' + l.id));
@@ -15030,7 +15334,7 @@ function copyReferencesAs(refs, type) {
     if (made.length) setActiveLayer(layers.indexOf(made[made.length - 1]));
     pushTreeOperation('Copy reference as ' + type + ' layer', before);
     renderLayersPanel();
-    if (made.some(l => (l.type === 'mask' || l.type === 'clip') && l.hookedTo == null)) showAppToast((type === 'mask' ? 'Masks' : 'Clips') + ' can\u2019t attach to reference layers yet. Drag it directly above a pixel or vector layer to use it.', 6000);
+    if (made.some(l => (l.type === 'mask' || l.type === 'clip') && l.hookedTo == null)) showAppToast('Not attached yet. Drag it directly above the layer you want it to affect.', 6000);
     else if (made.length > 1) showAppToast('Copied ' + made.length + ' reference layers as ' + type + ' layers.', 3000);
 }
 
@@ -16249,7 +16553,7 @@ function xfOpen() {
     XF.layer = layer; XF.hadSelection = false; XF.selBefore = null; XF.srcMask = null; XF.srcRead = null; XF.isSel = null; XF.cutCanvas = null;
     if (layer.type === 'reference') {
         XF.kind = 'reference';
-        XF.src = layer.mapartMatchActive() ? layer.image : layer.el; XF.srcData = null;
+        layer.syncMask(true); XF.src = layer.mapartMatchActive() ? layer.maskedSource() : layer.el; XF.srcData = null;
         XF.st0 = { cx: layer.gx + layer.gw / 2, cy: layer.gy + layer.gh / 2, w: layer.gw, h: layer.gh, rot: layer.rotation || 0, fh: !!layer.flipH, fv: !!layer.flipV };
     } else if (XF.paste) {
         xfSetupPaste(layer);
@@ -19184,6 +19488,7 @@ function pnToolEnabled(t) {
     if (t.id === 'colorToAlpha' && (selectedProfile === 'portrait' || selectedProfile === 'mapart')) return false;
     if (t.id === 'text' && selectedProfile === 'portrait') return false;
     if (type === 'reference') return ['select', 'move', 'lasso', 'wand', 'eyedrop', 'pan'].includes(t.id);
+    if (l && l.refSpace) return t.id === 'eraser' || REF_MASK_TOOLS.includes(t.id);
     return isPixelLike(l) || t.id === 'pan' || t.id === 'eyedrop';
 }
 function pnPickTool(t) {
@@ -20089,14 +20394,14 @@ function tbSync() {
         pnEl('skPuck').innerHTML = pnEl('skBig').innerHTML = '<b>' + num + '</b>' + tbSprite(currentTool);
         pnEl('skMark').querySelectorAll('[data-mk]').forEach(b => {
             const k = b.dataset.mk, l = activeLayer();
-            if (k === 'undo') b.disabled = !undoStack.length; if (k === 'redo') b.disabled = !redoStack.length; if (k === 'clear') { b.disabled = !isPixelLike(l); if (!tbMarkArm) { b.classList.remove('arm'); b.querySelector('span').textContent = 'Clear layer'; } }
+            if (k === 'undo') b.disabled = !undoStack.length; if (k === 'redo') b.disabled = !redoStack.length; if (k === 'clear') { b.disabled = !isTileLayer(l); if (!tbMarkArm) { b.classList.remove('arm'); b.querySelector('span').textContent = 'Clear layer'; } }
             if (k === 'flip') b.disabled = !(isPixelLike(l) || l && l.type === 'reference');
         });
     } else {
         if (tbPop === 'mbTools') tbCards(pnEl('mbTools'), pnToolset().map(t => ({ icon: t.id, name: TB_SHORT[t.id] || t.name, tool: t.id })));
         if (tbPop && tbPop.startsWith('mbPop:')) tbRenderPop();
         tbRenderLib(); tbDock(); document.body.classList.toggle('mb-brush', tbIsBrush()); pnEl('mbName').textContent = tbToolName();
-        pnEl('mbUndo').disabled = !undoStack.length; pnEl('mbRedo').disabled = !redoStack.length; pnEl('mbClear').disabled = !isPixelLike(activeLayer()); pnEl('mbNoRot').disabled = !viewCam.rot;
+        pnEl('mbUndo').disabled = !undoStack.length; pnEl('mbRedo').disabled = !redoStack.length; pnEl('mbClear').disabled = !isTileLayer(activeLayer()); pnEl('mbNoRot').disabled = !viewCam.rot;
         press('mbErase', /Eraser$/.test(currentTool)); press('mbPick', currentTool === 'eyedrop'); press('mbColour', openPanelName === 'colors'); press('mbLayers', openPanelName === 'layers');
         Object.keys(TB_POPS).forEach(k => press('mb-' + k, tbPop === 'mbPop:' + k));
         pnPaintChip(pnEl('mbChip'), c);

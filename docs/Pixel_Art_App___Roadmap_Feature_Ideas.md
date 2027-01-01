@@ -31,7 +31,7 @@ New capability only (defects go in the Fix List). Nothing here is scheduled unti
 | 21 | Vector tracing of extracted lines into VectorLayer splines | Idea only; prototype in `experiments/` first |
 | 22 | App-wide onboarding (tutorials for the whole app, like #20's) | Idea only; after the app is polished |
 | 23 | Mirror mode (symmetry drawing) with a freely adjustable mirror line | First pass shipped V2_8_14 (vertical / horizontal / 4-way, per layer); free angle still to do |
-| 24 | Reference layers: masks, clipping, blend modes, export sizes | Step 1 of 5 done (pixel_beta V2_12_4); steps 2-5 planned |
+| 24 | Reference layers: masks, clipping, blend modes, export sizes | Done in pixel_beta (V2_12_4 to V2_14_0); fill, shapes and selections on reference masks still open |
 
 ## Open items
 
@@ -187,7 +187,7 @@ Pull line art out of a flattened, coloured image (an anime frame, a coloured ske
 - Tests: a new `mirror` group -- mirrored pixel positions for on-centre vs between-pixel lines, a stroke at an odd angle has no gaps, one undo removes both halves, line moves with real drags, a second finger doesn't move it.
 
 ### 24. Masks, clipping, blending and export for reference layers
-Agreed 1 Jan 2027. For `pixel_beta.html`. Step 1 done in V2_12_4.
+Agreed and built 1 Jan 2027 in `pixel_beta.html`. Still open: fill, shapes and selections on a reference mask; a mask and a clip on the same layer (only the one directly above a layer works, as for pixel layers).
 
 **What a reference is:** an original-quality copy that ignores the canvas grid (a 500 px picture stays 500 px sharp on a 32 px canvas). It can't go in a canvas-size PNG without losing detail; that is a size problem, not a rule that references are only guides.
 
@@ -208,14 +208,14 @@ Agreed 1 Jan 2027. For `pixel_beta.html`. Step 1 done in V2_12_4.
 - Using a picture as a mask stays, renamed "Image as mask".
 - Type label always visible (under the name when narrow), with a small down arrow on masks and clips.
 
-**Step 2 -- blend modes**
+**Step 2 -- blend modes (done in V2_13_0)**
 - Blend menu on references, saved and loaded. `stageLayerItem()` already passes a reference's `blendMode` to the renderer.
 
-**Step 3 -- export sizes**
+**Step 3 -- export sizes (done in V2_13_0; capped at 8192 a side and 33.5 million pixels)**
 - With visible references, PNG export offers: without references (as today), canvas size (references shrink), full detail (whole-number scale, pixels stay even blocks). Copy to clipboard gets the same choice.
 - `flattenTreeRegion()` already takes a scale `k` and `includeRefs`; masks, clips and groups at `k` above 1 need checking. Cap the size for iPhone memory and use the strip PNG path for big ones.
 
-**Step 4 -- masks on references**
+**Step 4 -- masks on references (done in V2_14_0)**
 - The mask is a `MaskLayer` whose own grid is the reference's canvas size (`el.width` x `el.height`, at most 4096 a side), so tiles, undo and saving are reused.
 - `ReferenceLayer.el` becomes original x mask, remade only inside the painted rectangle. The stage, export, eyedropper and wand already read `el`, so they need no separate mask code.
 - Painting: turn the finger position into mask pixels by undoing move / rotation / flip / scale (the maths in `sampleAt()`, kept fractional), and scale the brush so it looks the same size on screen. Pencil, brushes and erasers first; fill, shapes and selections after.
@@ -224,7 +224,7 @@ Agreed 1 Jan 2027. For `pixel_beta.html`. Step 1 done in V2_12_4.
 - Canvas resize must not resize or crop this mask.
 - 3D layers redraw `el` every frame, so the mask is applied after each render; animated models need their own speed check.
 
-**Step 5 -- clipping to references**
+**Step 5 -- clipping to references (done in V2_14_0)**
 - The clip layer keeps canvas-size pixels and is cut to the reference's sharp, masked outline. Needs its own renderer path: the two layers have different grids, so `drawHook()` (same tile on both) can't be used.
 
 **Tests:** a `reference-mask` group: blank mask changes nothing; black hides; the mask follows move / rotate / flip / scale; the original is unchanged after clearing the mask; undo; save and reload; canvas resize; export at each size; WebGL2, WebGL1 and Canvas2D match.

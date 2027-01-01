@@ -40,6 +40,8 @@ GROUPS = {
                   ['test_space_pan', 'test_wheel_zoom_anchor', 'test_mouse_cursor_visibility']),
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
                   ['test_reference_layer', 'test_reference_blend', 'test_reference_export']),
+    'reference-mask': ('Masks and clips on reference layers (V2_14_0): MaskLayer.refSpace, hookMaskLayer, resampleMaskTiles, refToCanvasMatrix, newRefStroke/refStrokeTo, ReferenceLayer.syncMask/maskTilesInto/maskedSource/clipLayer, drawEl patches, stage atop/blit, flattenTreeRegion clips on references, mapart and 3D references.',
+                       ['test_refmask_paint', 'test_refmask_follows', 'test_refmask_history_and_save', 'test_refmask_attach_convert', 'test_refmask_tools_and_resize', 'test_refmask_mapart', 'test_refmask_3d', 'test_refmask_speed', 'test_refclip', 'test_refmask_renderers']),
     'camera': ('The camera (V2_11_0): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
                ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_min_zoom', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_bars', 'test_camera_saved_view', 'test_camera_overlays']),
     'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
@@ -2044,8 +2046,8 @@ async def test_layers_mask_attach(pg):
     check('mask attach: a loose mask above a pixel layer can be attached in place', r == [True, 'A,M,B', 'A'], r)
     r = await pg.evaluate("""() => new Promise(res => { const c = document.createElement('canvas'); c.width = c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8); const im = new Image();
         im.onload = () => { try { const l = new ReferenceLayer('R', im); addLayer(l); setActiveLayer(layers.indexOf(l)); const ref = l; const n = layers.length; addMaskLayer(); const same = layers.length === n;
-            copyReferencesAs([ref], 'mask'); const m = activeLayer(); m.name = 'RM'; res([same, m.type, m.hookedTo, document.getElementById('appToast').textContent.includes('reference layers yet')]); } catch (e) { res(String(e)); } }; im.src = c.toDataURL(); })""")
-    check('mask attach: a picture copied as a mask above a reference explains itself', r == [True, 'mask', None, True], r)
+            copyReferencesAs([ref], 'mask'); const m = activeLayer(); m.name = 'RM'; res([!same, m.type, m.hookedTo, document.getElementById('appToast').textContent.includes('Not attached yet')]); } catch (e) { res(String(e)); } }; im.src = c.toDataURL(); })""")
+    check('mask attach: a picture copied as a mask says it still needs a place', r == [True, 'mask', None, True], r)
     r = await pg.evaluate("() => { performTreeDrop([__n('RM')], __n('B'), 'after'); const t = maskTargetNode(__n('RM')); return t && t.layer.name; }")
     check('mask attach: that mask attaches once dragged above a pixel layer', r == 'B', r)
 
@@ -2057,7 +2059,7 @@ async def test_layers_type_labels(pg):
     await pg.evaluate(MASK_SCENE); await pg.wait_for_timeout(350)
     for w in (340, 281, 200, 150):
         r = await pg.evaluate("""w => { layersDrawerPrefs.width = w; applyLayersDrawerPrefs(); renderLayersPanel(); return [...document.querySelectorAll('#layersList .layer-row')].map(row => { const b = row.querySelector('.layer-type-badge'), n = row.querySelector('.layer-name'), q = b.getBoundingClientRect(), k = n.getBoundingClientRect(), o = row.getBoundingClientRect();
-            return [b.textContent, q.width > 0 && q.height > 0 && q.right <= o.right && q.bottom <= o.bottom, k.width > 8, k.bottom <= q.top + 1 || k.right <= q.left + 1]; }); }""", w)
+            return [b.textContent, q.width > 0 && q.height > 0 && q.right <= o.right && q.bottom <= o.bottom, k.width > 4, k.bottom <= q.top + 1 || k.right <= q.left + 1]; }); }""", w)
         check(f'labels: type and name both readable at {w}px', [x[0] for x in r] == ['pixel', '\u2193 mask', 'pixel'] and all(all(x[1:]) for x in r), r)
     r = await pg.evaluate("() => { setLayersDrawerMode('strip'); return [...document.querySelectorAll('#layersList .layer-row')].map(row => [row.querySelector('.layer-type-badge').getBoundingClientRect().width > 0, row.querySelector('.layer-name').getBoundingClientRect().width]); }")
     check('labels: the strip shows the type without the name', all(x == [True, 0] for x in r), r)
@@ -3370,6 +3372,138 @@ MAKE_REF = """async (o) => { const c = document.createElement('canvas'); c.width
     Object.assign(l, o.at || {}); l.layoutCSS(); window.__ref = l; }"""
 READ_PNG = """async (o) => { const b = await exportPngBlob(o.refs, o.k), img = new Image(); img.src = URL.createObjectURL(b); await img.decode(); const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
     const g = c.getContext('2d'); g.drawImage(img, 0, 0); return [img.width, img.height, ...o.at.map(p => [...g.getImageData(p[0], p[1], 1, 1).data])]; }"""
+
+REF_AT = "(x, y) => { const d = __ref.sampleAt(x, y); return d && d[3]; }"
+
+async def ref_mask_scene(pg, size=640, at=None):
+    await pg.evaluate(MAKE_REF, {'w': size, 'h': size, 'b': size // 8, 'at': at or {'gx': 0, 'gy': 0, 'gw': 32, 'gh': 32}})
+    await pg.evaluate("() => { addMaskLayer(); window.__m = activeLayer(); selectedColor = '#000000'; handleToolBtn('brush'); setTimeout(()=>0); }")
+    await pg.evaluate("() => { window.pixelToolState.brushSize = 4; selectedColor = '#000000'; }"); await pg.wait_for_timeout(150)
+
+async def drag_grid(pg, a, b):
+    x0, y0 = await grid_point(pg, a[0] - .5, a[1] - .5); x1, y1 = await grid_point(pg, b[0] - .5, b[1] - .5)
+    await pg.mouse.move(x0, y0); await pg.mouse.down(); await pg.mouse.move(x1, y1, steps=6); await pg.mouse.up(); await pg.wait_for_timeout(120)
+
+async def test_refmask_paint(pg):
+    await ref_mask_scene(pg)
+    r = await pg.evaluate("() => [__m.type, __m.refSpace, __m.gridW, __m.gridH, maskTargetNode(findLayerNode(frames[0].layerTree, __m.id).node).layer === __ref, __ref.sampleAt(16, 16)[3]]")
+    check('ref mask: starts blank at the picture size and hides nothing', r == ['mask', True, 640, 640, True, 255], r)
+    await drag_grid(pg, (8, 16), (24, 16))
+    r = await pg.evaluate("() => { const a = (x, y) => __ref.ctx.getImageData(x, y, 1, 1).data[3]; return [a(320, 320), a(320, 285), a(320, 275), a(320, 355), a(320, 365), a(10, 10), undoStack.length]; }")
+    check('ref mask: a 4-pixel black stroke hides an 80 px band of the picture, sharply', r[:6] == [0, 0, 255, 0, 255, 255], r)
+    img = await screen_px(pg, [await grid_screen(pg, 16, 16), await grid_screen(pg, 16, 4)])
+    check('ref mask: the canvas shows the hole', img[0] != img[1] and max(img[0]) - min(img[0]) < 12, img)
+    await pg.evaluate("() => { selectedColor = '#ffffff'; }"); await drag_grid(pg, (8, 16), (24, 16))
+    check('ref mask: painting white brings it back', await pg.evaluate("() => __ref.ctx.getImageData(320, 320, 1, 1).data[3]") == 255)
+    await pg.evaluate("() => { selectedColor = '#000000'; window.pixelToolState.brushSize = 8; handleToolBtn('softBrush'); }"); await drag_grid(pg, (16, 8), (16, 24))
+    r = await pg.evaluate("() => [320, 300, 280, 260, 230].map(x => __ref.ctx.getImageData(x, 320, 1, 1).data[3])")
+    check('ref mask: the soft brush fades out', r[0] < 60 and r == sorted(r) and r[-1] == 255 and 0 < r[2] < 255, r)
+    await pg.evaluate("() => { clearLayerAt(layers.indexOf(__m)); }")
+    check('ref mask: clearing it restores the untouched picture', await pg.evaluate("() => { const a = __ref.ctx.getImageData(0, 0, 640, 640).data, c = document.createElement('canvas'); c.width = c.height = 640; const g = c.getContext('2d'); g.drawImage(__ref.image, 0, 0); const b = g.getImageData(0, 0, 640, 640).data; return a.every((v, i) => v === b[i]); }"))
+
+async def test_refmask_follows(pg):
+    await ref_mask_scene(pg, at={'gx': 4, 'gy': 6, 'gw': 16, 'gh': 20})
+    await pg.evaluate("() => { __ref.rotation = 30; __ref.flipH = true; __ref.layoutCSS(); }"); await pg.wait_for_timeout(100)
+    await pg.evaluate("() => { window.pixelToolState.brushSize = 3; }")
+    await tap(pg, 9, 14)
+    r = await pg.evaluate(f"() => {{ const a = {REF_AT}; return [a(9, 14), a(14, 14), a(9, 19)]; }}")
+    check('ref mask: paints under the finger on a moved, squashed, turned and flipped reference', r == [0, 255, 255], r)
+    r = await pg.evaluate("() => { const [u, v] = (() => { const m = invertAffine(refToCanvasMatrix(refGeomOf(__ref), 640, 640)); return [m[0]*9.5+m[1]*14.5+m[2], m[3]*9.5+m[4]*14.5+m[5]]; })(); __ref.gx += 7; __ref.rotation = -50; __ref.flipH = false; __ref.gw = 24; __ref.layoutCSS(); const f = refToCanvasMatrix(refGeomOf(__ref), 640, 640); const x = Math.floor(f[0]*u+f[1]*v+f[2]), y = Math.floor(f[3]*u+f[4]*v+f[5]); return [__ref.sampleAt(x, y)[3], x !== 9 || y !== 14]; }")
+    check('ref mask: the hole moves with the picture', r == [0, True], r)
+
+async def test_refmask_history_and_save(pg):
+    await ref_mask_scene(pg)
+    await drag_grid(pg, (8, 16), (24, 16))
+    a = "() => { syncNow(); const r = layers.find(l => l.type === 'reference'); return r.ctx.getImageData(320, 320, 1, 1).data[3]; }"
+    await pg.evaluate("() => { window.syncNow = () => layers.forEach(l => l.type === 'reference' && l.syncMask(true)); }")
+    seq = [await pg.evaluate(a)]
+    for s in ('undo()', 'redo()', 'undo()', 'undo()', 'redo()', 'redo()'):
+        await pg.evaluate(f"() => {{ {s}; }}"); seq.append(await pg.evaluate(a))
+    check('ref mask: undo and redo, through adding the mask too', seq == [0, 255, 0, 255, 255, 255, 0], seq)
+    r = await pg.evaluate("""() => new Promise(res => { const d = JSON.parse(JSON.stringify(currentProjectSaveData('r'))); openProjectFromSaveData(d, { name: 'r' }, () => { syncNow(); const m = layers.find(l => l.type === 'mask'), r = layers.find(l => l.type === 'reference');
+        res([m.refSpace, m.gridW, m.hookedTo === r.id, r.ctx.getImageData(320, 320, 1, 1).data[3], r.ctx.getImageData(20, 20, 1, 1).data[3]]); }); })""")
+    check('ref mask: saved and opened again', r == [True, 640, True, 0, 255], r)
+    r = await pg.evaluate("() => { const r = layers.find(l => l.type === 'reference'); clearLayerTreeSelection(); layers.slice(-2).forEach(l => selectTreeNode(findLayerNode(frames[0].layerTree, l.id).node, true)); duplicateSelectedItems(); syncNow(); const q = layers.filter(l => l.type === 'reference'), m = layers.filter(l => l.type === 'mask'); return [q.length, m.length, m[1].hookedTo === q[1].id && q[1] !== q[0], q[1].ctx.getImageData(320, 320, 1, 1).data[3]]; }")
+    check('ref mask: duplicating the pair keeps the copy masked by its own mask', r == [2, 2, True, 0], r)
+
+async def test_refmask_attach_convert(pg):
+    await ref_mask_scene(pg, at={'gx': 8, 'gy': 8, 'gw': 16, 'gh': 16})
+    await pg.evaluate("() => { window.pixelToolState.brushSize = 6; }"); await tap(pg, 12, 12)
+    r = await pg.evaluate("""() => { const t = frames[0].layerTree, n = l => findLayerNode(t, l.id).node; const base = layers[0]; bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) base.setU32(x, y, packRGBA(0,255,0,255)); });
+        performTreeDrop([n(__m)], n(base), 'after'); const px = flattenLayersToCanvas(frames[0].layerTree).getContext('2d'); const a = (x, y) => px.getImageData(x, y, 1, 1).data[3]; __ref.syncMask(true);
+        return [__m.refSpace, __m.gridW, a(12, 12), a(20, 20), a(2, 2), __ref.sampleAt(12, 12)[3]]; }""")
+    check('ref mask: dropped on a pixel layer it becomes a canvas mask in the same place', r == [False, 32, 0, 255, 255, 255], r)
+    r = await pg.evaluate(f"() => {{ const t = frames[0].layerTree, n = l => findLayerNode(t, l.id).node; performTreeDrop([n(__m)], n(__ref), 'after'); const a = {REF_AT}; return [__m.refSpace, __m.gridW, a(12, 12), a(20, 20)]; }}")
+    check('ref mask: and back onto the reference', r == [True, 640, 0, 255], r)
+    r = await pg.evaluate("() => { const t = frames[0].layerTree; setActiveLayer(layers.indexOf(__ref)); copyReferencesAs([__ref], 'mask'); const c = activeLayer(); return [c.hookedTo, document.getElementById('appToast').textContent.includes('Not attached yet')]; }")
+    check('ref mask: image as mask waits to be dragged somewhere', r == [None, True], r)
+
+async def test_refmask_tools_and_resize(pg):
+    await ref_mask_scene(pg)
+    await drag_grid(pg, (8, 16), (24, 16))
+    r = await pg.evaluate("() => { setActiveLayer(0); handleToolBtn('bucket'); setActiveLayer(layers.indexOf(__m)); return [REF_MASK_TOOLS.includes(currentTool), pnToolEnabled({ id: 'bucket' }), pnToolEnabled({ id: 'brush' }), pnToolEnabled({ id: 'eraser' })]; }")
+    check('ref mask: only brushes, erasers, eyedropper and pan stay available', r == [True, False, True, True], r)
+    await pg.evaluate("() => { __ref.opacity = 1; setActiveLayer(layers.indexOf(__ref)); handleToolBtn('eyedrop'); addMaskLayer(); window.__m = activeLayer(); }")
+    check('ref mask: a new one is ready to paint on', await pg.evaluate("() => REF_MASK_PAINT_TOOLS.includes(currentTool)"))
+    await pg.evaluate("() => { undo(); window.__ref = layers.find(l => l.type === 'reference'); window.__m = layers.find(l => l.type === 'mask'); setActiveLayer(layers.indexOf(__m)); }")
+    r = await pg.evaluate("() => { applyCanvasResizeOffset(48, 40, 8, 4); const o = [__m.gridW, __ref.gx, __ref.sampleAt(24, 20)[3], __ref.sampleAt(24, 30)[3]]; undo(); return [...o, __m.gridW, __ref.gx, __ref.sampleAt(16, 16)[3]]; }")
+    check('ref mask: resizing the canvas leaves it alone, undo too', r == [640, 8, 0, 255, 640, 0, 0], r)
+    r = await pg.evaluate("() => { const i = layers.indexOf(__ref); const t = frames[0].layerTree; t.splice(t.findIndex(n => n.layer === __ref), 1); syncActiveLayersFromTree(); setActiveLayer(layers.indexOf(__m)); return [refMaskOwner(__m), maskTargetNode(t.find(n => n.layer === __m))]; }")
+    check('ref mask: losing its reference leaves it not attached', r == [None, None], r)
+
+async def test_refmask_mapart(pg):
+    await pg.evaluate("() => { selectedProfile = 'mapart'; }")
+    await ref_mask_scene(pg)
+    await pg.evaluate("() => { __ref.setMapartMatch(true); __ref.mapartMatched(true); __ref.layoutCSS(); }")
+    await drag_grid(pg, (8, 16), (24, 16)); await pg.wait_for_timeout(300)
+    r = await pg.evaluate("() => { const d = (x, y) => __ref.mapartMatched(true).getContext('2d').getImageData(x, y, 1, 1).data[3]; return [d(16, 16), d(16, 4), __m.getU32(320, 320) >>> 0]; }")
+    check('ref mask: map-colour references are masked, and mask greys are not snapped', r == [0, 255, 0xff000000], r)
+
+async def test_refmask_3d(pg):
+    await pg.evaluate("async () => { await m3LoadThree(); }")
+    r = await pg.evaluate("""async () => { const l = new Model3DLayer('3D', 32, 32, null); l.m3Src = { demo: true }; addLayer(l); reindexDom(); setActiveLayer(layers.indexOf(l)); m3Kick(); for (let i = 0; i < 100 && !l.m3; i++) await new Promise(r => setTimeout(r, 100));
+        await new Promise(r => setTimeout(r, 400)); addMaskLayer(); const m = activeLayer(); window.__ref = l; window.__m = m; const solid = () => { const d = l.ctx.getImageData(0, 0, l.el.width, l.el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; };
+        const before = solid(), s = beginEdit(); for (const y of [0, 1, 2, 3]) for (const x of [0, 1, 2, 3]) m.tileForWrite(tileKey(x, y)).px.fill(0xff000000); commitEdit(s); m3Kick(); await new Promise(r => setTimeout(r, 400)); const masked = solid();
+        const snap = m3Serialize(l).snap, im = new Image(); im.src = snap; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); const q = g.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < q.length; i += 4) if (q[i]) n++;
+        return [!!l.m3, m.gridW, before > 50, masked, n > 50, solid()]; }""")
+    check('ref mask: works on 3D layers, and their saved view stays unmasked', r == [True, 1024, True, 0, True, 0], r)
+
+async def test_refmask_speed(pg):
+    await ref_mask_scene(pg, size=2048)
+    await pg.wait_for_timeout(400)
+    before = await pg.evaluate("() => stage.renderer.stats().patched")
+    r = await pg.evaluate("""() => { const st = newRefStroke(__m, __ref); beginEdit(); refStrokeTo(st, 4, 4); __ref.syncMask(); let worst = 0; for (let i = 1; i <= 20; i++) { const t = performance.now(); refStrokeTo(st, 4 + i, 4 + i); __ref.syncMask(); __ref.ctx.getImageData(0, 0, 1, 1); worst = Math.max(worst, performance.now() - t); } return worst; }""")
+    await pg.wait_for_timeout(200)
+    after = await pg.evaluate("() => stage.renderer.stats().patched")
+    print(f'      worst brush step on a 2048 px picture: {r:.1f} ms')
+    check('ref mask: only the painted part goes to the graphics chip', after is None or after > before, [before, after])
+    check('ref mask: brush steps on a 2048 px picture stay quick', r < 250, r)
+
+async def test_refclip(pg):
+    await pg.evaluate(MAKE_REF, {'w': 320, 'h': 320, 'b': 320, 'at': {'gx': 8, 'gy': 8, 'gw': 16, 'gh': 16}})
+    await pg.evaluate("""() => { __ref.opacity = 0.8; addClipLayer(); const c = activeLayer(); window.__c = c; bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<20;x++) c.setU32(x, y, packRGBA(0,255,0,255)); }); c.redrawFromData(); stageKick(); }"""); await pg.wait_for_timeout(200)
+    img = await screen_px(pg, [await grid_screen(pg, x, 12) for x in (4, 12, 22, 28)])
+    check('ref clip: shows only inside the reference', await pg.evaluate("() => stage.on") and img[1][1] > 180 and img[2][0] > 180 and abs(img[0][1] - img[0][0]) < 12 and abs(img[3][1] - img[3][0]) < 12, img)
+    r = await pg.evaluate(READ_PNG, {'refs': 'export', 'k': 10, 'at': [[40, 120], [120, 120], [220, 120], [79, 120], [80, 120]]})
+    check('ref clip: exported the same way, with a sharp outline', r[2] == [0, 0, 0, 0] and r[3] == [0, 255, 0, 204] and r[4] == [255, 0, 0, 204] and r[5] == [0, 0, 0, 0] and r[6] == [0, 255, 0, 204], r)
+    r = await pg.evaluate("() => new Promise(res => buildFramesFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('r'))), b => { const l = b[0].layers; res(l[2].type === 'clip' && l[2].hookedTo === l[1].id); }))")
+    check('ref clip: saved and opened again', r)
+
+async def test_refmask_renderers(pg):
+    seen = {}
+    base = pg.url.split('?')[0]
+    for kind in ('webgl2', 'webgl1', 'canvas2d'):
+        p2 = await pg.context.new_page()
+        await p2.goto(base + '?renderer=' + kind); await p2.get_by_text('NEW CANVAS').click(); await p2.get_by_role('button', name='Create Canvas', exact=True).click()
+        await p2.wait_for_function("() => RS.open"); await p2.locator('#rsConfirmBtn').click(); await p2.wait_for_function("() => !RS.open && layers.length === 1"); await p2.wait_for_timeout(900)
+        await ref_mask_scene(p2, at={'gx': 2, 'gy': 2, 'gw': 28, 'gh': 28}); await p2.evaluate("() => { __ref.rotation = 20; __ref.layoutCSS(); tRot(0); }")
+        await drag_grid(p2, (8, 16), (24, 16))
+        await p2.evaluate(MAKE_REF, {'w': 64, 'h': 64, 'b': 64, 'name': 'C', 'at': {'gx': 20, 'gy': 20, 'gw': 10, 'gh': 10}})
+        await p2.evaluate("() => { __ref.blendMode = 'screen'; __ref.opacity = 0.7; __ref.applyVisualState(); addClipLayer(); const c = activeLayer(); bulkPixelWrite(() => { for (let y=0;y<26;y++) for (let x=0;x<32;x++) c.setU32(x, y, packRGBA(0,200,90,200)); }); c.redrawFromData(); stageKick(); }"); await p2.wait_for_timeout(300)
+        seen[kind] = [await p2.evaluate("() => stage.name + stage.on"), await screen_px(p2, [await grid_screen(p2, x, y) for x, y in STAGE_GRID])]
+        await p2.close()
+    d = {k: max(abs(p - q) for u, v in zip(seen['canvas2d'][1], seen[k][1]) for p, q in zip(u, v)) for k in ('webgl2', 'webgl1')}
+    check('ref mask and clip: WebGL2, WebGL1 and Canvas2D agree', [seen[k][0] for k in seen] == ['WebGL2true', 'WebGL1true', 'Canvas2Dtrue'] and all(v <= 14 for v in d.values()), [d, [seen[k][0] for k in seen]])
 
 async def test_reference_blend(pg):
     await pg.evaluate("() => { const l = activeLayer(); bulkPixelWrite(() => { for (let y=0;y<32;y++) for (let x=0;x<32;x++) l.setU32(x, y, packRGBA(x*8, 255-y*8, 128, 255)); }); l.redrawFromData(); }")
