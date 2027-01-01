@@ -31,6 +31,7 @@ New capability only (defects go in the Fix List). Nothing here is scheduled unti
 | 21 | Vector tracing of extracted lines into VectorLayer splines | Idea only; prototype in `experiments/` first |
 | 22 | App-wide onboarding (tutorials for the whole app, like #20's) | Idea only; after the app is polished |
 | 23 | Mirror mode (symmetry drawing) with a freely adjustable mirror line | First pass shipped V2_8_14 (vertical / horizontal / 4-way, per layer); free angle still to do |
+| 24 | Reference layers: masks, clipping, blend modes, export sizes | Planned 1 Jan 2027, 5 steps; not built |
 
 ## Open items
 
@@ -184,6 +185,49 @@ Pull line art out of a flattened, coloured image (an anime frame, a coloured ske
 - Tools to mirror: pencil, brush, soft brush, both erasers, line, rect/ellipse, fill (the mirrored tap point fills too). Undecided: gradient, selection tools, vector layers (mirror the spline points?), Portrait (isolation already blocks writes outside the active tile).
 - Undecided: where the toggle lives (Tools panel? View panel? a button on the canvas?); a lock so the line can't be moved by mistake; more than one line later (horizontal + vertical = 4-way, radial / kaleidoscope with N copies).
 - Tests: a new `mirror` group -- mirrored pixel positions for on-centre vs between-pixel lines, a stroke at an odd angle has no gaps, one undo removes both halves, line moves with real drags, a second finger doesn't move it.
+
+### 24. Masks, clipping, blending and export for reference layers
+Agreed 1 Jan 2027; nothing built yet. For `pixel_beta.html`.
+
+**What a reference is:** an original-quality copy that ignores the canvas grid (a 500 px picture stays 500 px sharp on a 32 px canvas). It can't go in a canvas-size PNG without losing detail; that is a size problem, not a rule that references are only guides.
+
+**Bugs this replaces (V2_12_3, found by reading the code):**
+- Copy as MASK on a reference puts the mask above the reference, but `copyReferencesAs()` only hooks to pixel / image / vector layers, so `hookedTo` is null. The mask can be painted, does nothing, and there is no message.
+- The same copy fills the mask with the picture, so its dark parts would hide the layer once attached.
+- Dragging a mask in the list never sets `hookedTo` (only the Move up / Move down buttons do).
+- The MASK / REFERENCE labels disappear when the Layers panel is 300 px wide or less.
+
+**Decided:**
+- A new mask on a reference starts blank. Black hides, white shows, as on other layers.
+- The mask uses the reference's own resolution (sharp edges), not the canvas grid, and moves, scales, rotates and flips with the reference.
+- The original picture is never changed.
+
+**Step 1 -- attachment and labels**
+- Dropping a mask or clip re-hooks it to the layer below, or marks it "Not attached" in its row.
+- Until step 4, Copy as MASK / CLIP on a reference explains why it can't attach.
+- Using a picture as a mask stays, renamed "Use image as mask".
+- Type label always visible (under the name when narrow), with a small down arrow on masks and clips.
+
+**Step 2 -- blend modes**
+- Blend menu on references, saved and loaded. `stageLayerItem()` already passes a reference's `blendMode` to the renderer.
+
+**Step 3 -- export sizes**
+- With visible references, PNG export offers: without references (as today), canvas size (references shrink), full detail (whole-number scale, pixels stay even blocks). Copy to clipboard gets the same choice.
+- `flattenTreeRegion()` already takes a scale `k` and `includeRefs`; masks, clips and groups at `k` above 1 need checking. Cap the size for iPhone memory and use the strip PNG path for big ones.
+
+**Step 4 -- masks on references**
+- The mask is a `MaskLayer` whose own grid is the reference's canvas size (`el.width` x `el.height`, at most 4096 a side), so tiles, undo and saving are reused.
+- `ReferenceLayer.el` becomes original x mask, remade only inside the painted rectangle. The stage, export, eyedropper and wand already read `el`, so they need no separate mask code.
+- Painting: turn the finger position into mask pixels by undoing move / rotation / flip / scale (the maths in `sampleAt()`, kept fractional), and scale the brush so it looks the same size on screen. Pencil, brushes and erasers first; fill, shapes and selections after.
+- Speed: `drawEl()` re-uploads the whole picture when it changes. Upload only the changed rectangle, or large references will lag while painting.
+- Mapart colours: match from the masked picture and add the mask's version to the match key; rematch when the stroke ends, not during it.
+- Canvas resize must not resize or crop this mask.
+- 3D layers redraw `el` every frame, so the mask is applied after each render; animated models need their own speed check.
+
+**Step 5 -- clipping to references**
+- The clip layer keeps canvas-size pixels and is cut to the reference's sharp, masked outline. Needs its own renderer path: the two layers have different grids, so `drawHook()` (same tile on both) can't be used.
+
+**Tests:** a `reference-mask` group: blank mask changes nothing; black hides; the mask follows move / rotate / flip / scale; the original is unchanged after clearing the mask; undo; save and reload; canvas resize; export at each size; WebGL2, WebGL1 and Canvas2D match.
 
 ## Item 7 (IndexedDB) -- what shipped, what didn't
 - Shipped: `meta`/`data` split (boot reads metadata only; 300 projects / ~120 MB boots in ~0.4s headless); boot and project-open crash guards with sticky safe mode; every open/read/write error-checked with in-memory fallback; Reset Storage (gallery + Debug); quota-aware write errors; `storage.persist()`; two-tab warning + list sync; time-based ids; autosave on page hide; backup reminder in the gallery.

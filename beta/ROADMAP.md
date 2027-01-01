@@ -41,6 +41,7 @@ Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open a
 - Undo per spline point
 - 3D: decide whether to keep OrbitControls on iPhone or replace it
 - Vector layers (decided Dec 19): keep the pixel-snapped look, drawn into 256 px tiles from the stored splines. Possible later: draw gradient fills from their formula on the GPU instead of storing full tiles (a gradient layer fills every tile, ~480 MB at 11000×11000)
+- Reference layers: masks at the picture's own resolution, clipping, blend modes and export sizes. Plan: item 24 in `docs/Pixel_Art_App___Roadmap_Feature_Ideas.md`
 
 ## Open questions
 None.
