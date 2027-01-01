@@ -31,7 +31,7 @@ New capability only (defects go in the Fix List). Nothing here is scheduled unti
 | 21 | Vector tracing of extracted lines into VectorLayer splines | Idea only; prototype in `experiments/` first |
 | 22 | App-wide onboarding (tutorials for the whole app, like #20's) | Idea only; after the app is polished |
 | 23 | Mirror mode (symmetry drawing) with a freely adjustable mirror line | First pass shipped V2_8_14 (vertical / horizontal / 4-way, per layer); free angle still to do |
-| 24 | Reference layers: masks, clipping, blend modes, export sizes | Planned 1 Jan 2027, 5 steps; not built |
+| 24 | Reference layers: masks, clipping, blend modes, export sizes | Step 1 of 5 done (pixel_beta V2_12_4); steps 2-5 planned |
 
 ## Open items
 
@@ -187,7 +187,7 @@ Pull line art out of a flattened, coloured image (an anime frame, a coloured ske
 - Tests: a new `mirror` group -- mirrored pixel positions for on-centre vs between-pixel lines, a stroke at an odd angle has no gaps, one undo removes both halves, line moves with real drags, a second finger doesn't move it.
 
 ### 24. Masks, clipping, blending and export for reference layers
-Agreed 1 Jan 2027; nothing built yet. For `pixel_beta.html`.
+Agreed 1 Jan 2027. For `pixel_beta.html`. Step 1 done in V2_12_4.
 
 **What a reference is:** an original-quality copy that ignores the canvas grid (a 500 px picture stays 500 px sharp on a 32 px canvas). It can't go in a canvas-size PNG without losing detail; that is a size problem, not a rule that references are only guides.
 
@@ -202,10 +202,10 @@ Agreed 1 Jan 2027; nothing built yet. For `pixel_beta.html`.
 - The mask uses the reference's own resolution (sharp edges), not the canvas grid, and moves, scales, rotates and flips with the reference.
 - The original picture is never changed.
 
-**Step 1 -- attachment and labels**
+**Step 1 -- attachment and labels (done in V2_12_4)**
 - Dropping a mask or clip re-hooks it to the layer below, or marks it "Not attached" in its row.
 - Until step 4, Copy as MASK / CLIP on a reference explains why it can't attach.
-- Using a picture as a mask stays, renamed "Use image as mask".
+- Using a picture as a mask stays, renamed "Image as mask".
 - Type label always visible (under the name when narrow), with a small down arrow on masks and clips.
 
 **Step 2 -- blend modes**

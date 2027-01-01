@@ -27,7 +27,7 @@ GROUPS = {
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
-                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_drawers_share_glass_and_motion']),
+                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
     'colour-triangle': ('Colour triangle in the Colours panel (V2_9): krt state, krtHsvToRgb/krtRgbToHsv, krtBuildRing/krtBuildTriangle/krtDraw, krtPointerDown/Move/End, krtEmit, krtSyncFromSelected, krtRefreshUI, krtAddSwatch, krtMapPoints/krtDrawMapPoints/krtDrawSnapMarker (map dots, hue ticks, snap marker, DOTS toggle), krtNearest/krtRenderSuggest/krtPickSuggestion (6 suggested map colours), #krtCanvas, #krtReadout, #krtAddBtn; snaps to the map colours in Mapart via mapartSnapColor.',
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
@@ -2021,6 +2021,42 @@ async def test_layers_drag_reorder(pg):
     b0 = await pg.locator('#layersList .layer-row').nth(0).bounding_box()
     await pg.mouse.move(b0['x'] + b0['width'] * 0.75, b0['y'] + 10); await pg.mouse.down(); await pg.mouse.move(b0['x'] + b0['width'] * 0.75, b0['y'] + 60, steps=4); await pg.mouse.up(); await pg.wait_for_timeout(300)
     check('drag: a quick swipe without holding does not reorder', await pg.evaluate(LAYER_ORDER) == after3)
+
+MASK_SCENE = """() => { const f = frames[activeFrameIndex]; const a = activeLayer(); a.name = 'A'; addPixelLayer(); const b = activeLayer(); b.name = 'B';
+    window.__n = n => f.layerTree.find(x => x.layer && x.layer.name === n); window.__o = () => frames[activeFrameIndex].layerTree.map(x => x.layer.name).join(',');
+    setActiveLayer(layers.indexOf(a)); addMaskLayer(); activeLayer().name = 'M'; window.__n = n => frames[activeFrameIndex].layerTree.find(x => x.layer && x.layer.name === n);
+    window.__t = () => { const t = maskTargetNode(__n('M')); return t ? t.layer.name : null; }; openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); return [__o(), __t()]; }"""
+
+async def test_layers_mask_attach(pg):
+    r = await pg.evaluate(MASK_SCENE)
+    check('mask attach: a new mask attaches to its layer', r == ['A,M,B', 'A'], r)
+    r = await pg.evaluate("() => { performTreeDrop([__n('M')], __n('B'), 'after'); const o = [__o(), __t()]; undo(); return [...o, __o(), __t()]; }")
+    check('mask attach: dragging a mask onto another layer attaches it there, undo puts it back', r == ['A,B,M', 'B', 'A,M,B', 'A'], r)
+    r = await pg.evaluate("() => { performTreeDrop([__n('A')], __n('B'), 'after'); const o = [__o(), __t()]; undo(); return o; }")
+    check('mask attach: dragging a masked layer takes its mask along', r == ['B,A,M', 'A'], r)
+    r = await pg.evaluate("() => { performTreeDrop([__n('B')], __n('A'), 'after'); const o = [__o(), __t()]; performTreeDrop([__n('A')], __n('M'), 'after'); return [...o, __o(), __t()]; }")
+    check('mask attach: nothing can be dropped between a layer and its mask', r == ['A,M,B', 'A', 'A,M,B', 'A'], r)
+    r = await pg.evaluate("() => { setActiveLayer(layers.indexOf(__n('A').layer)); addPixelLayer(); const o = [__o().replace(/Layer \\d+/, 'new'), __t()]; undo(); return o; }")
+    check('mask attach: a new layer goes above the mask, not under it', r == ['A,M,new,B', 'A'], r)
+    r = await pg.evaluate("() => { performTreeDrop([__n('M')], __n('A'), 'before'); setActiveLayer(layers.indexOf(__n('M').layer)); renderLayersPanel(); const o = [__o(), __t(), document.querySelector('.layer-row.active-layer .layer-type-badge').textContent, !!document.querySelector('.layer-loose-note')]; reorderLayerTreeNode(__n('M'), 1); return [...o, __o(), __t(), !!document.querySelector('.layer-loose-note')]; }")
+    check('mask attach: a mask with nothing under it says so, and Move up attaches it', r == ['M,A,B', None, 'mask: not attached', True, 'A,M,B', 'A', False], r)
+    r = await pg.evaluate("() => { __n('M').layer.hookedTo = null; renderLayersPanel(); const has = [...document.querySelectorAll('#layerSettingsPane .layer-act')].some(b => b.dataset.label === 'Attach below'); reorderLayerTreeNode(__n('M'), -1); return [has, __o(), __t()]; }")
+    check('mask attach: a loose mask above a pixel layer can be attached in place', r == [True, 'A,M,B', 'A'], r)
+    r = await pg.evaluate("""() => new Promise(res => { const c = document.createElement('canvas'); c.width = c.height = 8; c.getContext('2d').fillRect(0, 0, 8, 8); const im = new Image();
+        im.onload = () => { try { const l = new ReferenceLayer('R', im); addLayer(l); setActiveLayer(layers.indexOf(l)); const ref = l; const n = layers.length; addMaskLayer(); const same = layers.length === n;
+            copyReferencesAs([ref], 'mask'); const m = activeLayer(); m.name = 'RM'; res([same, m.type, m.hookedTo, document.getElementById('appToast').textContent.includes('reference layers yet')]); } catch (e) { res(String(e)); } }; im.src = c.toDataURL(); })""")
+    check('mask attach: a picture copied as a mask above a reference explains itself', r == [True, 'mask', None, True], r)
+    r = await pg.evaluate("() => { performTreeDrop([__n('RM')], __n('B'), 'after'); const t = maskTargetNode(__n('RM')); return t && t.layer.name; }")
+    check('mask attach: that mask attaches once dragged above a pixel layer', r == 'B', r)
+
+async def test_layers_type_labels(pg):
+    await pg.evaluate(MASK_SCENE); await pg.wait_for_timeout(350)
+    for w in (340, 281, 200, 150):
+        r = await pg.evaluate("""w => { layersDrawerPrefs.width = w; applyLayersDrawerPrefs(); renderLayersPanel(); return [...document.querySelectorAll('#layersList .layer-row')].map(row => { const b = row.querySelector('.layer-type-badge'), n = row.querySelector('.layer-name'), q = b.getBoundingClientRect(), k = n.getBoundingClientRect(), o = row.getBoundingClientRect();
+            return [b.textContent, q.width > 0 && q.height > 0 && q.right <= o.right && q.bottom <= o.bottom, k.width > 8, k.bottom <= q.top + 1 || k.right <= q.left + 1]; }); }""", w)
+        check(f'labels: type and name both readable at {w}px', [x[0] for x in r] == ['pixel', '\u2193 mask', 'pixel'] and all(all(x[1:]) for x in r), r)
+    r = await pg.evaluate("() => { setLayersDrawerMode('strip'); return [...document.querySelectorAll('#layersList .layer-row')].map(row => [row.querySelector('.layer-type-badge').getBoundingClientRect().width > 0, row.querySelector('.layer-name').getBoundingClientRect().width]); }")
+    check('labels: the strip shows the type without the name', all(x == [True, 0] for x in r), r)
 
 async def test_layers_duplicate_reachable(pg):
     await new_canvas(pg)

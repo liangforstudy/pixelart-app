@@ -905,10 +905,14 @@
         }
         /* Free-width drawer: hide what doesn't fit as it narrows (strip mode has its own rules). */
         @container (max-width: 300px) {
-            #panel-layers:not(.strip) .layer-type-badge, #panel-layers:not(.strip) .layer-settings-title small, #panel-layers:not(.strip) .layer-opacity-caption, #panel-layers:not(.strip) .layer-opacity-row > span { display: none; }
+            #panel-layers:not(.strip) .layer-opacity-caption, #panel-layers:not(.strip) .layer-opacity-row > span { display: none; }
             #panel-layers:not(.strip) :is(.layers-icon-grid, .layers-select-grid) { grid-template-columns: repeat(3, 1fr); }
             #panel-layers:not(.strip) .layers-tool-btn { font-size: 0; gap: 0; }
             #panel-layers:not(.strip) .layers-tool-btn span { font-size: 18px; }
+            #panel-layers:not(.strip) .layer-label { flex-direction: column; align-items: flex-start; gap: 3px; }
+            #panel-layers:not(.strip) .layer-label .layer-name { flex: none; max-width: 100%; }
+            #panel-layers:not(.strip) .layer-label .layer-type-badge { border: none; padding: 0; }
+            #panel-layers:not(.strip) .layer-label .layer-name-input { flex: none; width: 100%; box-sizing: border-box; }
         }
         @container (max-width: 240px) {
             #panel-layers:not(.strip) .layers-drawer-title { display: none; }
@@ -1014,7 +1018,8 @@
         #panel-layers .layer-row.active-layer { border-color: #2f8cff; background: rgba(47,140,255,0.18); }
         #panel-layers .layer-row img { border-radius: 8px !important; }
         #panel-layers.strip .layer-row { flex-direction: column; padding: 4px !important; gap: 2px; min-height: 0; justify-content: center; }
-        #panel-layers.strip .layer-row > :not(img):not(.layer-vis):not(.layer-type-badge) { display: none; }
+        #panel-layers.strip .layer-row > :not(img):not(.layer-vis):not(.layer-label), #panel-layers.strip .layer-label > :not(.layer-type-badge) { display: none; }
+        #panel-layers.strip .layer-label { display: contents; }
         #panel-layers.strip .layer-row img { width: 72px !important; height: 72px !important; }
         #panel-layers.strip .layer-row .layer-vis { position: absolute; top: 4px; left: 4px; width: 26px; height: 26px; background: rgba(0,0,0,0.45); border-radius: 8px; font-size: 12px; }
         #panel-layers.strip .layer-row .layer-type-badge { position: absolute; bottom: 6px; right: 6px; background: rgba(0,0,0,0.55); color: #ccc; border: none; }
@@ -1051,6 +1056,11 @@
         .layer-name-input { flex: 1; font-size: 16px; background: #1c1c1c; border: 1px solid #0078d4; border-radius: 4px; color: #fff; padding: 2px 4px; min-width: 0; transform-origin: left center; }
 
         .layer-type-badge { flex: none; font-size: 8px; color: #888; text-transform: uppercase; border: 1px solid #444; border-radius: 4px; padding: 2px 4px; }
+        .layer-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+        .layer-type-badge { max-width: 100%; box-sizing: border-box; }
+        #panel-layers .layer-type-badge.loose { color: #ffb340; border-color: rgba(255,179,64,0.5); }
+        #panel-layers.strip .layer-row .layer-type-badge.loose { left: 6px; text-align: center; color: #ffb340; }
+        .layer-loose-note { font-size: 12px; line-height: 1.35; color: #ffb340; margin: 4px 0 8px; }
         .layer-vis.off { opacity: 0.3; }
         .layer-opacity-row { display: flex; align-items: center; gap: 6px; padding: 6px; background: #1e2c3f; border: 1px solid #0078d4; border-top: 1px solid rgba(255,255,255,.12); border-radius: 0 0 6px 6px; margin-top: -4px; }
         .layer-opacity-row span { font-size: 10px; color: #888; width: 30px; text-align: right; }
@@ -2069,7 +2079,7 @@
                         <button class="layers-icon-btn" onclick="uiAction(mergeSelectedGroups)"><span>🗂️</span>Merge groups</button>
                         <button class="layers-icon-btn layer-act danger" id="deleteSelectedItemsBtn" data-label="Delete" onclick="uiAction(confirmDeleteSelectedItems)">🗑️</button>
                     </div>
-                    <select class="num-input" id="copyRefsAsSelect" aria-label="Copy selected reference layers as" onchange="const v=this.value; this.value=''; if(v) uiAction(() => copySelectedReferencesAs(v));"><option value="">Copy references as…</option><option value="pixel">Pixel layers</option><option value="mask">Mask layers</option><option value="clip">Clip layers</option></select>
+                    <select class="num-input" id="copyRefsAsSelect" aria-label="Copy selected reference layers as" onchange="const v=this.value; this.value=''; if(v) uiAction(() => copySelectedReferencesAs(v));"><option value="">Copy references as…</option><option value="pixel">Pixel layers</option><option value="mask">Images as masks</option><option value="clip">Clip layers</option></select>
                 </div>
                 <input type="file" id="refInput" accept="image/*" style="display:none">
                 <input type="file" id="model3dInput" style="display:none">
@@ -2392,7 +2402,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_12_3';
+const BUILD_VERSION = 'V2_12_4';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -3698,12 +3708,28 @@ function getActiveParentGroup(){
     if(activeLayerId){ const l=findLayerNode(f.layerTree,activeLayerId); return l ? l.parent : null; }
     return null;
 }
+function isMaskNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip')); }
+function isMaskableNode(n){ return !!(n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector')); }
+function siblingsOfNode(node){ const f=frames[activeFrameIndex]; const found=f && findNode(f.layerTree,nodeId(node)); return found ? (found.parent ? found.parent.children : f.layerTree) : []; }
+function maskTargetNode(node){
+    if(!isMaskNode(node)) return null;
+    const arr=siblingsOfNode(node), below=arr[arr.indexOf(node)-1];
+    return isMaskableNode(below) && node.layer.hookedTo===below.layer.id ? below : null;
+}
+function attachedMaskNode(node){
+    const arr=siblingsOfNode(node), above=arr[arr.indexOf(node)+1];
+    return isMaskNode(above) && maskTargetNode(above)===node ? above : null;
+}
+function rehookMaskNodes(nodes){
+    nodes.filter(isMaskNode).forEach(n=>{ const arr=siblingsOfNode(n), below=arr[arr.indexOf(n)-1]; n.layer.hookedTo=isMaskableNode(below) ? below.layer.id : null; });
+}
+function skipAttachedMask(arr,at){ return isMaskNode(arr[at]) && maskTargetNode(arr[at]) ? at+1 : at; }
 function insertNodeForActive(node){
     const f=frames[activeFrameIndex]; if(!f)return;
     const parent=getActiveParentGroup();
     const arr=parent ? parent.children : f.layerTree;
     let at=arr.length;
-    if(activeLayerId){ const found=findLayerNode(f.layerTree,activeLayerId); if(found && found.parent===parent) at=found.index+1; }
+    if(activeLayerId){ const found=findLayerNode(f.layerTree,activeLayerId); if(found && found.parent===parent) at=skipAttachedMask(arr,found.index+1); }
     arr.splice(at,0,node); syncActiveLayersFromTree();
 }
 function getNodeStack(nodes, targetId, path){
@@ -3823,6 +3849,18 @@ function reorderLayerTreeNode(node, direction){
     const isMaskable = n => n && n.kind==='layer' && n.layer && (n.layer.type==='pixel' || n.layer.type==='vector');
     const isMaskType = n => n && n.kind==='layer' && n.layer && (n.layer.type==='mask' || n.layer.type==='clip');
 
+    if (isMaskOrClip && !maskTargetNode(node)) {
+        const inPlace = direction < 0 && isMaskable(arr[from - 1]);
+        const to = inPlace ? from : from + direction;
+        if (to < 0 || to >= arr.length || isRefFolderNode(arr[to])) return;
+        const before = captureTreeState();
+        if (!inPlace) { arr.splice(from, 1); arr.splice(direction > 0 ? skipAttachedMask(arr, to) : to, 0, node); }
+        rehookMaskNodes([node]);
+        syncActiveLayersFromTree(); reindexDom(); refreshHookedComposites();
+        pushTreeOperation('Move layer', before);
+        renderLayersPanel();
+        return;
+    }
     if (isMaskOrClip) {
         // Case 1: moving the mask/clip itself.
         const candidate = direction > 0 ? arr[from + 1] : arr[from - 2];
@@ -9282,7 +9320,7 @@ function addHookedLayer(kind) {
     const before=captureTreeState();
     const target = activeLayer();
     if (!target || (target.type !== 'pixel' && target.type !== 'vector')) {
-        alert((kind === 'mask' ? 'Mask' : 'Clipping') + ' layers attach to a pixel, image, or vector layer -- select one first.');
+        showAppToast(target && target.type === 'reference' ? (kind === 'mask' ? 'Masks' : 'Clips') + ' can\u2019t attach to reference layers yet. Use copy as PIXEL on it first.' : 'Select a pixel or vector layer first, then add the ' + kind + '.', 5000);
         return;
     }
     try {
@@ -9621,14 +9659,17 @@ function isNodeInside(node,possibleAncestor){return node!==possibleAncestor && p
 function canDropNodes(nodes,target,mode){if(!target)return false;return !nodes.some(n=>n===target||isNodeInside(target,n));}
 function performTreeDrop(nodes,target,mode){
     const f=frames[activeFrameIndex];if(!f||!nodes.length||!target||!canDropNodes(nodes,target,mode))return;
+    nodes=nodes.flatMap(n=>{const m=isMaskableNode(n)?attachedMaskNode(n):null;return m&&!nodes.includes(m)?[n,m]:[n];});
+    if(nodes.includes(target))return;
     const before=captureTreeState();
     // Remove selected roots from their current parents first.
     nodes.forEach(n=>{const found=findNode(f.layerTree,nodeId(n));if(found){const arr=found.parent?found.parent.children:f.layerTree;arr.splice(found.index,1);}});
     if(mode==='inside' && target.kind==='group'){
         target.collapsed=false;target.children.push(...nodes);
     }else{
-        const found=findNode(f.layerTree,nodeId(target));if(!found)return;const arr=found.parent?found.parent.children:f.layerTree;let idx=arr.indexOf(target)+(mode==='after'?1:0);arr.splice(idx,0,...nodes);
+        const found=findNode(f.layerTree,nodeId(target));if(!found)return;const arr=found.parent?found.parent.children:f.layerTree;let idx=arr.indexOf(target)+(mode==='after'?1:0);if(!isMaskNode(nodes[0]))idx=skipAttachedMask(arr,idx);arr.splice(idx,0,...nodes);
     }
+    rehookMaskNodes(nodes);
     syncActiveLayersFromTree();reindexDom();refreshHookedComposites();pushTreeOperation('Drag and drop',before);renderLayersPanel();
 }
 const TREE_DRAG_HOLD_MS = 280;
@@ -9763,6 +9804,10 @@ function renderLayersPanel() {
         const name=document.createElement('div'); name.className='layer-name'; name.innerText=layer.name;
         name.onclick=e=>{e.stopPropagation(); if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();return;} if(i!==activeLayerIndex){setActiveLayer(i);return;} const commit=v=>{v=(v||'').trim();if(v)layer.name=v;renderLayersPanel();}; {const input=document.createElement('input');input.type='text';input.className='layer-name-input';input.value=layer.name;input.onclick=ev=>ev.stopPropagation();input.onkeydown=ev=>{if(ev.key==='Enter')input.blur();if(ev.key==='Escape'){input.value=layer.name;input.blur();}};input.onblur=()=>commit(input.value);name.replaceWith(input);input.focus();input.select();}};
         const badge=document.createElement('div'); badge.className='layer-type-badge'; badge.innerText=layer.is3D?'3d':layer.textSpec?'text':layer.type;
+        const maskTarget=maskTargetNode(node), loose=isMaskNode(node)&&!maskTarget;
+        if(maskTarget){badge.innerText='\u2193 '+layer.type;badge.title='Attached to '+maskTarget.layer.name;}
+        if(loose){badge.innerText=layer.type+': not attached';badge.classList.add('loose');}
+        const label=document.createElement('div'); label.className='layer-label'; label.append(name,badge);
         const foundNode=findNode(f.layerTree,nodeId(node));
         const parent=foundNode?foundNode.parent:null;
         const arr=parent?parent.children:f.layerTree;
@@ -9774,6 +9819,7 @@ function renderLayersPanel() {
         const upTargetIsMaskable = isMaskable(upTarget);
         if (isMaskOrClip) { up.classList.toggle('soft-disabled', !upTargetIsMaskable); const upTip = upTargetIsMaskable ? ('Move up onto ' + upTarget.layer.name) : 'A mask/clip layer can only move up onto a pixel, image, or vector layer'; attachLongPressTooltip(up, upTip); }
         else up.disabled=pos>=arr.length-1;
+        if (loose) { up.classList.toggle('soft-disabled', pos>=arr.length-1); up.title='Move up'; }
         const down=mkLayerIconBtn('\u2B07\uFE0F',e=>{e.stopPropagation();if(!(isMaskOrClip && down.classList.contains('soft-disabled')))reorderLayerTreeNode(node,-1);});
         // Mask/clip Move Down needs a valid pixel/image/vector layer two
         // positions below it -- one slot down is its own CURRENT target,
@@ -9783,11 +9829,12 @@ function renderLayersPanel() {
         const downTargetIsMaskable = isMaskable(downSkipTarget);
         if (isMaskOrClip) { down.classList.toggle('soft-disabled', !downTargetIsMaskable); const downTip = downTargetIsMaskable ? ('Move down onto ' + downSkipTarget.layer.name) : 'Nothing valid below to move onto'; attachLongPressTooltip(down, downTip); }
         else down.disabled=pos<=0||(layer.type!=='reference'&&isRefFolderNode(arr[pos-1]));
+        if (loose) { const canAttach=isMaskable(arr[pos-1]); down.classList.toggle('soft-disabled', !canAttach&&(pos<=0||isRefFolderNode(arr[pos-1]))); down.title=canAttach?'Attach to '+arr[pos-1].layer.name:'Move down'; }
         const clr=mkLayerIconBtn('\u{1F9F9}',e=>{e.stopPropagation();clearLayerAt(i);}); clr.style.display=layer.type!=='reference'?'flex':'none';
         const del=mkLayerIconBtn('\u{1F5D1}\uFE0F',e=>{e.stopPropagation();deleteLayer(i,e.currentTarget);});
         row.onpointerdown=e=>{if(e.target.closest('button,input'))return;beginTreeDrag(node,row,e);}; row.onclick=()=>{if(suppressNextTreeClick){suppressNextTreeClick=false;return;}if(treeDragState)return;if(isLayersStrip() && i===activeLayerIndex){setLayersDrawerMode('full');return;}if(layerSelectionMode){selectTreeNode(node,!isNodeSelected(node));renderLayersPanel();}else setActiveLayer(i);};
-        row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(name,badge); list.appendChild(row);
-        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
+        row.append(colorTag,sel,thumb); if(layers.length>1)row.append(vis); row.append(label); list.appendChild(row);
+        if(!layerSelectionMode && i===activeLayerIndex){const settings=document.getElementById('layerSettingsPane');const title=document.createElement('div');title.className='layer-settings-title';title.textContent=layer.name;const tsm=document.createElement('small');tsm.textContent=layer.is3D?'3D':layer.textSpec?'text':layer.type;title.append(tsm);settings.append(title);if(loose){const note=document.createElement('div');note.className='layer-loose-note';note.textContent='Not attached, so it has no effect. Put it directly above a pixel or vector layer.';settings.append(note);}const acts=document.createElement('div');acts.className='layer-settings-actions';if(isMaskOrClip){acts.append(layerAct(up,'Move up'),layerAct(down,loose&&isMaskable(arr[pos-1])?'Attach below':'Move down'));}const dup=mkLayerIconBtn('\u{1F4CB}',e=>{e.stopPropagation();duplicateActiveLayer();});dup.id='layerDuplicateBtn';if(isPixelLike(layer)||layer.type==='reference')acts.append(buildTransformOpenBtn());acts.append(layerAct(dup,'Duplicate'));if(layer.type!=='reference')acts.append(layerAct(clr,'Clear'));del.disabled=layers.length===1;acts.append(layerAct(del,'Delete','danger'));acts.classList.toggle('three',acts.children.length%4===3||acts.children.length===6);const opRow=document.createElement('div');opRow.className='layer-opacity-row layer-main-row';const opCaption=document.createElement('span');opCaption.className='layer-opacity-caption';opCaption.innerText='opacity';opRow.append(opCaption);const sliderCtl=mkIosSlider(Math.round(layer.opacity*100),v=>{layer.opacity=v/100;layer.applyVisualState();refreshHookedComposites();});opRow.append(sliderCtl.el);
             // Session 7d: per-layer blend mode, only for layer types that
             // are real visible artwork painted into the normal stack --
             // mask/clip are control data (already display:none, see
@@ -9943,6 +9990,7 @@ function moveSelectedBlock(direction){
         const insertion=direction>0 ? Math.min(remaining.length,targetIndex) : Math.max(0,targetIndex);
         remaining.splice(insertion,0,...ordered); arr.splice(0,arr.length,...remaining);
     });
+    rehookMaskNodes(entries.map(e=>e.node));
     syncActiveLayersFromTree();reindexDom();refreshHookedComposites();pushTreeOperation('Move selected block',before);renderLayersPanel();
 }
 
@@ -14841,7 +14889,7 @@ function enforceRefFolders(tree) {
 function buildReferenceCopyAsRow(layer) {
     const row = document.createElement('div'); row.className = 'row'; row.style.flexWrap = 'wrap';
     const cap = document.createElement('span'); cap.className = 'layer-opacity-caption'; cap.innerText = 'copy as'; row.append(cap);
-    [['pixel', 'PIXEL'], ['mask', 'MASK'], ['clip', 'CLIP']].forEach(([t, label]) => { const b = document.createElement('button'); b.className = 'btn'; b.style.fontSize = '10px'; b.innerText = label; b.onclick = e => { e.stopPropagation(); copyReferencesAs([layer], t); }; row.append(b); });
+    [['pixel', 'PIXEL'], ['mask', 'IMAGE AS MASK'], ['clip', 'CLIP']].forEach(([t, label]) => { const b = document.createElement('button'); b.className = 'btn'; b.style.fontSize = '10px'; b.innerText = label; b.onclick = e => { e.stopPropagation(); copyReferencesAs([layer], t); }; row.append(b); });
     return row;
 }
 function copySelectedReferencesAs(type) {
@@ -14912,7 +14960,8 @@ function copyReferencesAs(refs, type) {
     if (made.length) setActiveLayer(layers.indexOf(made[made.length - 1]));
     pushTreeOperation('Copy reference as ' + type + ' layer', before);
     renderLayersPanel();
-    if (made.length > 1) showAppToast('Copied ' + made.length + ' reference layers as ' + type + ' layers.', 3000);
+    if (made.some(l => (l.type === 'mask' || l.type === 'clip') && l.hookedTo == null)) showAppToast((type === 'mask' ? 'Masks' : 'Clips') + ' can\u2019t attach to reference layers yet. Drag it directly above a pixel or vector layer to use it.', 6000);
+    else if (made.length > 1) showAppToast('Copied ' + made.length + ' reference layers as ' + type + ' layers.', 3000);
 }
 
 /* ============================================================
