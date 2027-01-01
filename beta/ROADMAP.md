@@ -32,7 +32,7 @@ Done in V2_9_0: one tiled layer type (256 px tiles, old photo-layer saves open a
 ## 2. Moving over (decided)
 - The beta is a separate rewritten file, so a plain `git rebase` won't merge it into `Pixel_Art_App.html`; the engine has to be ported into the main file, feature by feature
 - The old app is discarded once ported — it can be rebuilt from its commits
-- Run both test suites (`run_tests.py` for the main app's features, `run_beta_tests.py` for the engine); bump `BUILD_VERSION`
+- Run both test suites (`run_main_tests.py` for the main app's features, `run_beta_tests.py` for the engine); bump `BUILD_VERSION`
 
 ## 3. After the move (from the main roadmap)
 - Layer groups / folders
