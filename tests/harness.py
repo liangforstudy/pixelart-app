@@ -33,7 +33,7 @@ def check(name, ok, detail=''):
 KNOWN_MISSING_IDS_MAX = 9
 # Engine move: every place that builds a canvas or array the size of the whole
 # picture fails on iPhone above 4096 px (the canvas can now be 11000). The budget only goes down.
-FULL_SIZE_BUDGET = 21
+FULL_SIZE_BUDGET = 15
 FULL_SIZE_PATTERN = re.compile(r"(\.width\s*=\s*(gridW|gW|W|this\.gridW|w)\s*[;,]\s*[\w.]*\.?height\s*=\s*(gridH|gH|H|this\.gridH|h)\b)|(new (Uint8Array|Uint8ClampedArray|Uint32Array|Float32Array|Int32Array)\(\s*(N|W\s*\*\s*H|gridW\s*\*\s*gridH|W\*H|gW\s*\*\s*gH)\s*(\*\s*4)?\s*\))|createImageData\(\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\s*\)|getImageData\(0,\s*0,\s*(gridW|W|gW)\s*,\s*(gridH|H|gH)\)|\.toU32\(\)|\.toRGBA\(\)")
 
 def static_checks():

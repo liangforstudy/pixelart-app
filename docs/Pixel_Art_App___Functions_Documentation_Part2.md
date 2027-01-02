@@ -5,7 +5,7 @@
 
 ## Mask/Clip Layer
 
-- `compositeMaskOrClip(base, effect)` The actual pixel-level compositing math for a hooked mask or clip layer over its base layer.
+- `compositeMaskOrClip(base, effect)` The actual pixel-level compositing math for a hooked mask or clip layer over its base layer. In pixel_beta V2_15_1 the maths is in `hookTilePixels()` and `applyHookPixels()`.
 
 ## New Canvas Flow
 

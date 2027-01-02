@@ -27,7 +27,7 @@ GROUPS = {
     'zoom-indicator': ('On-screen zoom readout: #zoomIndicator, formatZoom, updateZoomIndicator, live during pinch (applyCameraTransform).',
                        ['test_zoom_indicator']),
     'layers-drawer': ('Right-side glass layers drawer (#panel-layers.layers-drawer): strip/full mode, layersDrawerPrefs, hide while drawing, #layerSettingsPane, #layersToolbar (Add / Select / Search / More, toggleLayersMenu), layerAct tiles, blendModeLabel, #layersSplitHandle, beginTreeDrag drag-to-reorder, #debugFab.',
-                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_new_layer_selected', 'test_hook_stack_layers', 'test_hook_stack_draws', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
+                      ['test_layers_drawer_modes', 'test_layers_toolbar_menus', 'test_layers_settings_card', 'test_layers_drawer_hides_while_drawing', 'test_layers_drawer_closes_after_three_strokes', 'test_layers_drag_reorder', 'test_layers_drag_into_group_and_cancel', 'test_layers_debug_on_top', 'test_layers_back_to_strip_and_done', 'test_drawer_splits_collapse_on_phone', 'test_layers_duplicate_reachable', 'test_layers_mask_attach', 'test_layers_new_layer_selected', 'test_hook_stack_layers', 'test_hook_stack_draws', 'test_hook_nested_pixels', 'test_hook_nested_tree', 'test_hook_nested_menu', 'test_layers_type_labels', 'test_drawers_share_glass_and_motion']),
     'colour-triangle': ('Colour triangle in the Colours panel (V2_9): krt state, krtHsvToRgb/krtRgbToHsv, krtBuildRing/krtBuildTriangle/krtDraw, krtPointerDown/Move/End, krtEmit, krtSyncFromSelected, krtRefreshUI, krtAddSwatch, krtMapPoints/krtDrawMapPoints/krtDrawSnapMarker (map dots, hue ticks, snap marker, DOTS toggle), krtNearest/krtRenderSuggest/krtPickSuggestion (6 suggested map colours), #krtCanvas, #krtReadout, #krtAddBtn; snaps to the map colours in Mapart via mapartSnapColor.',
                         ['test_colour_triangle_layout', 'test_colour_triangle_free_colour', 'test_colour_triangle_mapart_snaps', 'test_colour_triangle_syncs_from_drawing_colour', 'test_colour_triangle_one_pointer_and_background_pick', 'test_colour_triangle_suggestions', 'test_colour_triangle_map_dots']),
     'palette': ('Colour swatches: createSwatch, handleManageClick edit mode, setupPaletteDragEvents drag-to-swap, delete badges.',
@@ -41,7 +41,7 @@ GROUPS = {
     'reference': ('Reference layers: ReferenceLayer (drawSource, isPixelated, layoutCSS, setActualSize, drawInto, sampleAt), sampling modes, buildReferenceTransformUI, eyedropper (doToolAt eyedrop), flattenTreeToCanvas includeRefs, generateThumbnailDataURL, reference save/load. Mapart colours on references: see the mapart group.',
                   ['test_reference_layer', 'test_reference_blend', 'test_reference_export']),
     'reference-mask': ('Masks and clips on reference layers (V2_14_0): MaskLayer.refSpace, hookMaskLayer, resampleMaskTiles, refToCanvasMatrix, newRefStroke/refStrokeTo, ReferenceLayer.syncMask/maskTilesInto/maskedSource/clipLayer, drawEl patches, stage atop/blit, flattenTreeRegion clips on references, mapart and 3D references.',
-                       ['test_refmask_paint', 'test_refmask_follows', 'test_refmask_history_and_save', 'test_refmask_attach_convert', 'test_refmask_tools_and_resize', 'test_refmask_mapart', 'test_refmask_3d', 'test_refmask_speed', 'test_refclip', 'test_refmask_stack', 'test_refmask_renderers']),
+                       ['test_refmask_paint', 'test_refmask_follows', 'test_refmask_history_and_save', 'test_refmask_attach_convert', 'test_refmask_tools_and_resize', 'test_refmask_mapart', 'test_refmask_3d', 'test_refmask_speed', 'test_refclip', 'test_refmask_stack', 'test_refmask_nested', 'test_refmask_renderers']),
     'camera': ('The camera (V2_11_0): viewCam, setCamera, camGeom, canvasToScreen/screenToCanvas, camAnchored, clampedCamera, fitCamera, glideCamera, restoreSavedView; every way to move the view, and what must not move it.',
                ['test_camera_kept', 'test_camera_pan', 'test_camera_pinch', 'test_camera_zoom_steps', 'test_camera_min_zoom', 'test_camera_reset_rotation', 'test_camera_limits', 'test_camera_bars', 'test_camera_saved_view', 'test_camera_overlays']),
     'pinch': ('Two-finger camera gesture: startTwoFingerGesture (ends an in-progress stroke as an undo step), updateCanvasPanZoomRotate, setCamera live (re-lays out when the zoom drifts, so the transformed container never stays huge). Main app: rebaseLivePinchScale, reanchorCameraPanAfterZoomSnap.',
@@ -2087,6 +2087,71 @@ async def test_hook_stack_draws(pg):
     check('stack: editing one of them updates the picture', on and d <= 12, [on, d])
     await pg.evaluate("() => { tZoom(0.25); __c.visible = false; stageKick(); }"); await pg.wait_for_timeout(200)
     check('stack: hiding one and zooming out still draws', await pg.evaluate("() => stage.on && stage.drawn > 0"))
+
+NEST_HELP = """() => { window.fill = (l, f) => { l.clear(); bulkPixelWrite(() => { for (let y=0;y<l.gridH;y++) for (let x=0;x<l.gridW;x++) { const v = f(x, y); if (v) l.setU32(x, y, v); } }); l.redrawFromData(); stageKick(); };
+    window.K = packRGBA(0,0,0,255); window.W = packRGBA(255,255,255,255); window.addOn = (kind, target, name) => { setActiveLayer(layers.indexOf(n(target).layer)); addHookedLayer(kind); const l = activeLayer(); l.name = name; if (!isMaskableNode(n(target))) setHookTarget(n(name), n(target)); return l; };
+    window.px = (x, y) => [...flattenLayersToCanvas(frames[0].layerTree).getContext('2d').getImageData(x, y, 1, 1).data]; }"""
+
+async def nest_scene(pg):
+    await pg.evaluate(STACK_HELP); await pg.evaluate(NEST_HELP)
+    await pg.evaluate("() => { const a = activeLayer(); a.name = 'A'; fill(a, () => packRGBA(255,0,0,255)); }")
+
+async def test_hook_nested_pixels(pg):
+    await nest_scene(pg)
+    r = await pg.evaluate("() => { fill(addOn('clip', 'A', 'C'), (x) => x < 20 ? packRGBA(0,255,0,255) : 0); fill(addOn('mask', 'C', 'CM'), (x, y) => y < 10 ? K : 0); const o = [t('CM'), px(5, 5), px(5, 20), px(25, 5)]; n('CM').layer.visible = false; o.push(px(5, 5)); n('CM').layer.visible = true; n('C').layer.visible = false; o.push(px(5, 20), px(5, 5)); n('C').layer.visible = true; return o; }")
+    red, green, blue = [255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]
+    check('nested: a mask on a clip hides the clip only, not the artwork', r == ['C', red, green, red, green, red, red], r)
+    r = await pg.evaluate("() => { fill(addOn('clip', 'C', 'CC'), () => packRGBA(0,0,255,255)); return [px(5, 20), px(25, 20), px(5, 5)]; }")
+    check('nested: a clip on a clip paints only where that clip has paint', r[0] == blue and r[1] == red, r)
+    on, d = await stage_vs_dom(pg); check('nested: clip chain on the stage matches the DOM layers', on and d <= 12, [on, d])
+    await pg.evaluate("() => { deleteLayer(layers.indexOf(n('CC').layer)); deleteLayer(layers.indexOf(n('CM').layer)); deleteLayer(layers.indexOf(n('C').layer)); }")
+    r = await pg.evaluate("() => { fill(addOn('mask', 'A', 'M'), (x) => x < 16 ? K : 0); fill(addOn('mask', 'M', 'MM'), (x, y) => y < 10 ? K : 0); const o = [px(5, 5)[3], px(5, 20)[3], px(25, 20)[3]]; n('M').layer.opacity = 0.5; o.push(px(5, 5)[3], px(25, 20)[3]); n('M').layer.opacity = 1; return o; }")
+    check('nested: black on a mask of a mask brings the artwork back there', r[:3] == [255, 0, 255] and r[3] == 255 and abs(r[4] - 128) < 3, r)
+    r = await pg.evaluate("() => { n('MM').layer.clear(); fill(addOn('clip', 'M', 'MC'), (x, y) => y > 24 ? (x < 16 ? W : K) : 0); return [px(5, 28)[3], px(25, 28)[3], px(5, 5)[3], n('M').layer.getU32(25, 28)]; }")
+    check('nested: a clip on a mask paints over it, unpainted parts too, and leaves its pixels alone', r == [255, 0, 0, 0], r)
+    r = await pg.evaluate("() => { fill(addOn('mask', 'MC', 'D'), (x) => x < 8 ? K : 0); return [px(5, 28)[3], px(12, 28)[3]]; }")
+    check('nested: a third level works', r == [0, 255], r)
+    on, d = await stage_vs_dom(pg); check('nested: mask chain on the stage matches the DOM layers', on and d <= 12, [on, d])
+    await pg.evaluate("() => { const s = beginEdit(); n('D').layer.clear(); commitEdit(s); }"); on, d = await stage_vs_dom(pg)
+    check('nested: editing the deepest one updates the picture', on and d <= 12, [on, d])
+
+async def test_hook_nested_tree(pg):
+    await nest_scene(pg)
+    r = await pg.evaluate("() => { addPixelLayer(); activeLayer().name = 'B'; addOn('clip', 'A', 'C'); addOn('mask', 'C', 'K'); addOn('mask', 'K', 'J'); addOn('mask', 'A', 'M'); return [o(), ts()]; }")
+    check('nested tree: links', r == ['A,C,K,J,M,B', 'C>A,K>C,J>K,M>A'], r)
+    r = await pg.evaluate("() => { const out = []; reorderLayerTreeNode(n('C'), 1); out.push(o(), ts()); undo(); performTreeDrop([n('C')], n('B'), 'after'); out.push(o(), ts()); undo(); out.push(o(), ts()); return out; }")
+    check('nested tree: moving one carries everything attached to it, undo too', r == ['A,M,C,K,J,B', 'M>A,C>A,K>C,J>K', 'A,M,B,C,K,J', 'M>A,C>B,K>C,J>K', 'A,C,K,J,M,B', 'C>A,K>C,J>K,M>A'], r)
+    r = await pg.evaluate("() => { const out = []; reorderLayerTreeNode(n('K'), -1); out.push(o(), ts()); undo(); deleteLayer(layers.indexOf(n('K').layer)); out.push(ts()); undo(); deleteLayer(layers.indexOf(n('C').layer)); out.push(ts()); undo(); out.push(ts()); return out; }")
+    check('nested tree: below its target it takes the next one down; deleting hands attachments on', r == ['A,K,J,C,M,B', 'K>A,J>K,C>A,M>A', 'C>A,J>C,M>A', 'K>A,J>K,M>A', 'C>A,K>C,J>K,M>A'], r)
+    r = await pg.evaluate("() => new Promise(res => buildFramesFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('r'))), b => { const l = b[0].layers; hookStack(l, 0); res(hookFlat(hookStack(l, 0)).map(x => x.name + '>' + l.find(q => q.id === x.hookedTo).name).join()); }))")
+    check('nested tree: saved and opened again', r == 'C>A,K>C,J>K,M>A', r)
+    r = await pg.evaluate("() => { clearLayerTreeSelection(); ['A','C','K','J','M'].forEach(s => selectTreeNode(n(s), true)); duplicateSelectedItems(); const a = frames[0].layerTree, at = a.findIndex(x => x.layer.name === 'A copy'); const q = attachedMaskNodes(a[at]).map(x => x.layer.name + '>' + maskTargetNode(x).layer.name).join(); undo(); addFrame(true); const l = frames[1].layers; const s = hookFlat(hookStack(l, 0)).length; return [q, s]; }")
+    check('nested tree: duplicating layers or a frame keeps the links', r == ['C copy>A copy,K copy>C copy,J copy>K copy,M copy>A copy', 4], r)
+
+async def test_hook_nested_menu(pg):
+    await nest_scene(pg)
+    await pg.evaluate("() => { addOn('clip', 'A', 'C'); setActiveLayer(0); addMaskLayer(); activeLayer().name = 'M'; openPanel('layers'); setLayersDrawerMode('full'); renderLayersPanel(); }"); await pg.wait_for_timeout(300)
+    sel = pg.locator('#layerHookTarget')
+    check('nested menu: new masks go on the base layer, and the menu lists everything below', await sel.evaluate("e => [e.selectedOptions[0].textContent, [...e.options].map(o => o.textContent).join()]") == ['A', 'A,C (clip)'])
+    n0 = await pg.evaluate("() => undoStack.length"); await sel.select_option(label='C (clip)')
+    r = await pg.evaluate("() => { const q = s => parseFloat([...document.querySelectorAll('.layer-row')].find(x => x.querySelector('.layer-name').textContent === s).style.paddingLeft); const b = document.getElementById('layerHookTarget').getBoundingClientRect(), p = document.getElementById('panel-layers').getBoundingClientRect(); return [t('M'), undoStack.length, q('M') > q('C'), b.height >= 44 && b.right <= p.right && b.left >= p.left]; }")
+    check('nested menu: picking a clip attaches to it in one undo step, indents the row and fits', r == ['C', n0 + 1, True, True], r)
+    await pg.evaluate("() => undo()"); check('nested menu: undo', await pg.evaluate("() => t('M')") == 'A')
+
+async def test_refmask_nested(pg):
+    await ref_mask_scene(pg); await drag_grid(pg, (8, 16), (24, 16))
+    await pg.evaluate(STACK_HELP); await pg.evaluate(NEST_HELP)
+    r = await pg.evaluate("""() => { __ref.name = 'R'; __m.name = 'M'; const a = (x, y) => { __ref.syncMask(true); return __ref.ctx.getImageData(x, y, 1, 1).data[3]; }; const at = a(320, 320); const k = addOn('mask', 'M', 'K'); const o = [at, k.refSpace, k.gridW, refMaskOwner(k) === __ref]; fill(k, x => x < 400 ? K : 0); o.push(a(320, 320), a(440, 320));
+        const c = addOn('clip', 'M', 'C'); o.push(c.refSpace); fill(c, (x, y) => y < 100 ? K : 0); o.push(a(440, 50), a(440, 200), a(320, 50)); return o; }""")
+    check('ref nested: a mask and a clip on a reference mask use the picture pixels and work', r == [0, True, 640, True, 255, 0, True, 0, 255, 255], r)
+    r = await pg.evaluate("() => { setHookTarget(n('C'), n('R')); const o = [n('C').layer.refSpace, n('C').layer.gridW]; undo(); o.push(n('C').layer.refSpace); return o; }")
+    check('ref nested: a clip moved from the mask to the picture goes back to the canvas grid, undo too', r == [False, 32, True], r)
+    r = await pg.evaluate("() => new Promise(res => buildFramesFromSaveData(JSON.parse(JSON.stringify(currentProjectSaveData('r'))), b => { const l = b[0].layers, i = l.findIndex(x => x.type === 'reference'); res(hookFlat(hookStack(l, i)).map(x => x.name + x.refSpace + x.gridW).join()); }))")
+    check('ref nested: saved and opened again', r == 'Mtrue640,Ctrue640,Ktrue640', r)
+    await pg.evaluate("() => { ['M','K','C'].forEach(s => deleteLayer(layers.indexOf(n(s).layer))); fill(addOn('clip', 'R', 'P'), () => packRGBA(0,255,0,255)); fill(addOn('mask', 'P', 'Q'), (x, y) => y < 16 ? K : 0); }"); await pg.wait_for_timeout(300)
+    r = await pg.evaluate(READ_PNG, {'refs': 'export', 'k': 1, 'at': [[15, 10], [15, 22]]})
+    img = await screen_px(pg, [await grid_screen(pg, 15, 10), await grid_screen(pg, 15, 22)])
+    check('ref nested: a mask on a clip on a reference, on screen and exported', r[-1][:3] == [0, 255, 0] and r[-2][:3] != [0, 255, 0] and img[1][1] > 240 and img[1][0] < 20 and not (img[0][1] > 240 and img[0][0] < 20), [r, img])
 
 async def test_layers_type_labels(pg):
     await pg.evaluate(MASK_SCENE); await pg.wait_for_timeout(350)

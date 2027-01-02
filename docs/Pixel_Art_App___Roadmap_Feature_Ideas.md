@@ -187,7 +187,7 @@ Pull line art out of a flattened, coloured image (an anime frame, a coloured ske
 - Tests: a new `mirror` group -- mirrored pixel positions for on-centre vs between-pixel lines, a stroke at an odd angle has no gaps, one undo removes both halves, line moves with real drags, a second finger doesn't move it.
 
 ### 24. Masks, clipping, blending and export for reference layers
-Agreed and built 1 Jan 2027 in `pixel_beta.html`. Still open: fill, shapes and selections on a reference mask. Any number of masks and clips per layer since V2_15_0.
+Agreed and built 1 Jan 2027 in `pixel_beta.html`. Still open: fill, shapes and selections on a reference mask. Any number of masks and clips per layer since V2_15_0, and on each other since V2_15_1.
 
 **What a reference is:** an original-quality copy that ignores the canvas grid (a 500 px picture stays 500 px sharp on a 32 px canvas). It can't go in a canvas-size PNG without losing detail; that is a size problem, not a rule that references are only guides.
 
