@@ -199,7 +199,18 @@
         .history-entry.redo { color:#777; background:#1d1d1d; border-color:#2a2a2a; }
         .history-entry:disabled { opacity:1; cursor:default; }
         .history-empty { color:#777; font-size:10px; text-align:center; padding:12px; }
-        .history-divider { height:1px; background:#555; margin:3px 0; }
+        #historyList > * { flex-shrink:0; }
+        .history-status { font-size:10px; color:#aaa; margin-bottom:5px; }
+        .history-more { text-align:center; color:#aaa; }
+        .history-fork { align-self:flex-start; min-height:32px; margin-left:12px; padding:4px 12px; border:1px solid #0078d4; border-radius:16px; background:#12303f; color:#9fd4ff; font-size:10px; font-weight:700; }
+        .history-branches { display:flex; flex-direction:column; gap:3px; margin-left:12px; padding-left:8px; border-left:2px solid #0078d4; }
+        .history-branch { display:flex; gap:4px; }
+        .history-branch-go { flex:1; min-width:0; min-height:40px; padding:5px 9px; border:1px solid #3b3b3b; border-radius:7px; background:#292929; color:#fff; text-align:left; font-size:10px; font-weight:700; }
+        .history-branch-go small { display:block; margin-top:2px; color:#aaa; font-size:9px; font-weight:400; }
+        .history-branch-name { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .history-branch.on .history-branch-go { border-color:#0078d4; opacity:1; }
+        .history-branch-del { min-width:40px; border:1px solid #3b3b3b; border-radius:7px; background:#292929; color:#bbb; font-size:10px; font-weight:700; }
+        .history-branch-del.arm { background:#b3261e; border-color:#b3261e; color:#fff; }
 
         /* ── Gallery Screen ── */
         #gallery-screen {
@@ -2197,7 +2208,7 @@
 
         <div class="floating-panel" id="panel-history">
             <div class="panel-title">Undo History</div>
-            <div style="font-size:10px;color:#777;text-align:center;">Tap an earlier step to undo back to it. Grey steps can be restored with redo.</div>
+            <div style="font-size:10px;color:#777;text-align:center;">Tap any step to go to it. Grey steps can be restored with redo. Drawing after an undo starts a new branch, and the old steps are kept.</div>
             <div id="historyList"></div>
         </div>
 
@@ -2421,7 +2432,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_15_2';
+const BUILD_VERSION = 'V2_16_0';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -4132,8 +4143,9 @@ let pixelSelectionMode = 'replace'; // replace | add | subtract, shared by Wand 
 let pendingImportKind = 'pixel';
 
 
+// The history is a tree (historyRoot, historyCurrent). These two are the line
+// through it that undo and redo walk: root to current, then the last used branch.
 let undoStack = [], redoStack = [];
-let MAX_UNDO = 500;
 // Single unified budget for all history, regardless of layer/profile type.
 // A separate PHOTO_HISTORY_MEMORY_BUDGET (128 MiB) used to exist here for
 // Photo/large-canvas history specifically, but pruneHistoryLimit() never
@@ -4177,6 +4189,13 @@ let historyEntryBytes = 0;
 const historyTileRefs = new Map(), historyLayerRefs = new Map();
 let historyRoot = null;
 let historyCurrent = null;
+let historyVisits = 0;        // counts up; node.visited says which branch was used last
+let historyTrimmed = false;   // the oldest steps were dropped to fit the budget
+function newHistoryNode(entry, parent) { return { entry, parent, children: [], lastVisitedChild: null, visited: ++historyVisits, time: Date.now() }; }
+
+// History panel: forks that are unfolded, and how many rows show on each side of the current step.
+const HISTORY_ROWS = 60, historyOpenForks = new Set();
+let historyRowsShown = HISTORY_ROWS;
 
 function resetHistory() {
     checkerAt = { x: 0, y: 0 };
@@ -4184,8 +4203,8 @@ function resetHistory() {
     redoStack = [];
     historyMemoryBytes = historyEntryBytes = 0;
     historyTileRefs.clear(); historyLayerRefs.clear();
-    historyRoot = { id: 0, entry: null, parent: null, children: [] };
-    historyCurrent = historyRoot;
+    historyRoot = historyCurrent = newHistoryNode(null, null);
+    historyTrimmed = false; historyOpenForks.clear(); historyRowsShown = HISTORY_ROWS;
     updateUndoRedoFabs();
     if (typeof renderUndoHistory === 'function' && openPanelName === 'history') renderUndoHistory();
 }
@@ -4244,40 +4263,50 @@ function estimateHistoryEntryBytes(entry) {
     try { return Math.max(256, JSON.stringify(entry,(k,v)=>k==='__historyNode'?undefined:v).length*2); }
     catch(e) { return 1024; }
 }
-function detachHistoryNode(node) {
-    if (!node) return;
-    if (node.parent) node.parent.children=(node.parent.children||[]).filter(ch=>ch!==node);
-    node.parent=null; node.children=[]; node.lastVisitedChild=null;
-    if (node.entry) node.entry.__historyNode=null;
-}
-function discardRedoHistory() {
-    for (const old of redoStack) {
-        countHistoryEntry(old,-1);
-        if (old.__historyNode) detachHistoryNode(old.__historyNode);
+// Removes a step that has no steps after it. Its parent falls back to the branch used before it.
+function dropHistoryNode(node) {
+    const p = node.parent, snaps = node.entry.type === 'tree' || node.entry.type === 'canvasResize';
+    countHistoryEntry(node.entry, -1);
+    historyOpenForks.delete(node);
+    if (p) {
+        p.children = p.children.filter(c => c !== node);
+        if (p.lastVisitedChild === node) p.lastVisitedChild = p.children.reduce((a, c) => !a || c.visited > a.visited ? c : a, null);
     }
-    redoStack=[];
-    if (historyCurrent) historyCurrent.children=[];
+    node.entry.__historyNode = null; node.parent = null;
+    if (snaps) recountHistoryMemory(); else historyMemoryBytes -= node.entry.__historyBytes || 0;
 }
+function syncRedoStack() {
+    redoStack = [];
+    for (let n = historyCurrent.lastVisitedChild; n; n = n.lastVisitedChild) redoStack.push(n.entry);
+    redoStack.reverse();
+}
+// Over budget: the side branches used longest ago go first, tip by tip, then
+// the oldest steps of the current line, then the far end of redo. Leaving a
+// step always marks its parent as visited later, so sorting by `visited`
+// puts every tip before the step it grew from.
 function pruneHistoryLimit() {
     if (!historyCurrent || !historyRoot) return;
     recountHistoryMemory();
-    while (undoStack.length>MAX_UNDO || historyMemoryBytes>HISTORY_MEMORY_BUDGET) {
+    const over = () => historyMemoryBytes > HISTORY_MEMORY_BUDGET;
+    if (!over()) return;
+    const line = new Set(), side = [], walk = [historyRoot];
+    for (let n = historyCurrent; n; n = n.parent) line.add(n);
+    for (let n = historyCurrent.lastVisitedChild; n; n = n.lastVisitedChild) line.add(n);
+    while (walk.length) { const n = walk.pop(); if (!line.has(n)) side.push(n); for (const c of n.children) walk.push(c); }
+    side.sort((a, b) => a.visited - b.visited);
+    for (const n of side) { if (!over()) break; if (!n.children.length) dropHistoryNode(n); }
+    while (over() && undoStack.length) {
         // The newest layer operation stays even when it is over the budget by
         // itself: it only holds pixels that were already in memory before it.
-        if (undoStack.length===1 && undoStack[0].type==='tree') break;
-        const old=undoStack.shift();
-        if (!old) break;
-        countHistoryEntry(old,-1);
+        if (undoStack.length === 1 && undoStack[0].type === 'tree') break;
+        const old = undoStack.shift(), node = old.__historyNode;
+        countHistoryEntry(old, -1);
+        old.__historyNode = null; node.entry = null; node.parent = null;
+        historyOpenForks.delete(historyRoot);
+        historyRoot = node; historyTrimmed = true;
         recountHistoryMemory();
-        const node=old.__historyNode;
-        if (node) {
-            const next=node.children && node.children[0];
-            if (historyRoot===node) historyRoot=next||historyCurrent;
-            detachHistoryNode(node);
-            if (next) next.parent=historyRoot;
-        }
     }
-    if (historyRoot) historyRoot.parent=null;
+    while (over() && redoStack.length) dropHistoryNode(redoStack.shift().__historyNode);
 }
 
 let eventsInitialized = false;
@@ -4828,47 +4857,52 @@ function historyEntryLabel(entry, index) {
 }
 function renderUndoHistory() {
     const list=document.getElementById('historyList'); if(!list) return;
-    list.innerHTML='';
-    const controls=document.createElement('div');
-    controls.style.cssText='display:flex;gap:5px;align-items:center;margin-bottom:5px;';
-    const status=document.createElement('span'); status.style.cssText='font-size:10px;color:#aaa;';
-    status.textContent='Linear history • '+(Math.round(historyMemoryBytes/1024/1024*10)/10)+' / '+Math.round(HISTORY_MEMORY_BUDGET/1024/1024)+' MiB';
-    controls.append(status); list.appendChild(controls);
-
     if (!historyRoot) resetHistory();
-    const applied=undoStack.slice();
-    const future=redoStack.slice().reverse();
-    if (!applied.length && !future.length) { const e=document.createElement('div'); e.className='history-empty'; e.textContent='No undo history'; list.appendChild(e); return; }
-    const initial=document.createElement('button'); initial.className='history-entry' + (!applied.length ? ' current' : '');
-    initial.textContent=(!applied.length ? '✓ ' : '') + 'Initial state';
-    initial.onclick=()=>jumpToHistoryNode(historyRoot); list.appendChild(initial);
-    applied.forEach((entry,i)=>{
-        const b=document.createElement('button'); b.className='history-entry' + (i===applied.length-1?' current':'');
-        b.textContent=(i===applied.length-1?'✓ ':'')+historyEntryLabel(entry,i);
-        b.onclick=()=>jumpToHistoryNode(entry.__historyNode); list.appendChild(b);
-    });
-    if (future.length) {
-        const d=document.createElement('div'); d.className='history-divider'; list.appendChild(d);
-        future.forEach(entry=>{
-            const b=document.createElement('button'); b.className='history-entry redo';
-            b.textContent='↪ '+historyEntryLabel(entry,0); b.onclick=()=>jumpToHistoryNode(entry.__historyNode); list.appendChild(b);
-        });
+    const top=list.scrollTop; list.innerHTML='';
+    const mk=(tag,cls,text)=>{ const e=document.createElement(tag); e.className=cls; if(text!=null) e.textContent=text; return e; };
+    let steps=-1, tips=0; const walk=[historyRoot];
+    while(walk.length){ const n=walk.pop(); steps++; if(!n.children.length) tips++; for(const c of n.children) walk.push(c); }
+    list.appendChild(mk('div','history-status',steps+(steps===1?' step':' steps')+(tips>1?' \u2022 '+tips+' branches':'')+' \u2022 '+(Math.round(historyMemoryBytes/1024/1024*10)/10)+' / '+Math.round(HISTORY_MEMORY_BUDGET/1024/1024)+' MiB'));
+    if (!steps) { list.appendChild(mk('div','history-empty','No undo history')); return; }
+    // The current line: every step up to now, then what redo would bring back.
+    const line=[historyRoot, ...undoStack.map(e=>e.__historyNode), ...redoStack.slice().reverse().map(e=>e.__historyNode)], at=undoStack.length;
+    const from=Math.max(0,at-historyRowsShown), to=Math.min(line.length,at+historyRowsShown+1);
+    const more=(n,what)=>{ const b=mk('button','history-entry history-more','Show '+n+' '+what); b.onclick=()=>{ historyRowsShown+=300; renderUndoHistory(); }; list.appendChild(b); };
+    if (from>0) more(from,'older');
+    let currentRow=null;
+    for (let i=from;i<to;i++) {
+        const node=line[i], name=node.entry?historyEntryLabel(node.entry,i-1):(historyTrimmed?'Oldest step kept':'Initial state');
+        const b=mk('button','history-entry'+(i===at?' current':i>at?' redo':''),(i===at?'\u2713 ':i>at?'\u21AA ':'')+name);
+        b.onclick=()=>jumpToHistoryNode(node); list.appendChild(b);
+        if (i===at) currentRow=b;
+        if (node.children.length>1) appendHistoryFork(list,node,line[i+1],mk,i);
     }
+    if (to<line.length) more(line.length-to,'newer');
+    list.scrollTop=top;
+    if (currentRow) currentRow.scrollIntoView({block:'nearest'});
 }
-function jumpToHistoryNode(target) {
-    if (!target || !historyRoot) return;
-    if (target === historyCurrent) return;
-    const ancestors=new Set(); let n=target;
-    while(n){ ancestors.add(n); n=n.parent; }
-    let guard=0;
-    while(historyCurrent && !ancestors.has(historyCurrent) && undoStack.length && guard++<MAX_UNDO+2) undo();
-    // Current is now the target's nearest common ancestor. Follow the exact
-    // branch to the target rather than assuming the old redo path is correct.
-    const path=[]; n=target;
-    while(n && n!==historyCurrent){ path.push(n); n=n.parent; }
-    path.reverse();
-    for(const child of path){ redo(child); }
-    if(openPanelName==='history') renderUndoHistory();
+function appendHistoryFork(list,node,onLine,mk,depth) {
+    const open=historyOpenForks.has(node), chip=mk('button','history-fork',(open?'\u25BE ':'\u25B8 ')+node.children.length+' branches from here');
+    chip.setAttribute('aria-expanded',open);
+    chip.onclick=()=>{ if(open) historyOpenForks.delete(node); else historyOpenForks.add(node); renderUndoHistory(); };
+    list.appendChild(chip);
+    if (!open) return;
+    const box=mk('div','history-branches'); list.appendChild(box);
+    node.children.forEach((child,ci)=>{
+        let n=child, len=1, forks=0; while(n.lastVisitedChild){ if(n.children.length>1) forks++; n=n.lastVisitedChild; len++; }
+        const row=mk('div','history-branch'+(child===onLine?' on':'')), go=mk('button','history-branch-go');
+        go.append(mk('span','history-branch-name',(ci+1)+'. '+historyEntryLabel(child.entry,depth)),
+            mk('small','',(child===onLine?'This branch \u2022 ':'')+len+(len===1?' step':' steps')+(forks?' \u2022 branches again':'')+' \u2022 '+new Date(n.time).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})));
+        go.disabled=child===onLine;
+        go.onclick=()=>jumpToHistoryNode(historyBranchTip(child));
+        row.appendChild(go);
+        if (!historyNodeIsBehind(child)) {
+            const del=mk('button','history-branch-del','\u2715'); del.setAttribute('aria-label','Delete branch '+(ci+1));
+            del.onclick=()=>{ if(del.classList.contains('arm')) { deleteHistoryBranch(child); return; } del.classList.add('arm'); del.textContent='Delete?'; setTimeout(()=>{ del.classList.remove('arm'); del.textContent='\u2715'; },2500); };
+            row.appendChild(del);
+        }
+        box.appendChild(row);
+    });
 }
 function togglePanel(name) {
     traceLog('togglePanel(' + name + ') called, currently open: ' + openPanelName);
@@ -6180,6 +6214,7 @@ class PixelLayer extends Layer {
         return c;
     }
     redrawFromData() {
+        if (historyBatch) { historyBatch.add(this); return; }
         if (bulkPixelWriteDepth > 0) { bulkPixelWriteDirty.add(this); return; }
         invalidateRenderer(this, 'pixel-document-state', true);
     }
@@ -10243,6 +10278,7 @@ function beginTreeDrag(node,row,event){
 }
 
 function renderLayersPanel() {
+    if (historyBatch) return;
     if (m3Edit && !m3IsLive(m3Edit.l)) m3ExitEdit();
     const list = document.getElementById('layersList');
     list.innerHTML = '';
@@ -10802,15 +10838,15 @@ function exportSpritesheet() {
    ============================================================ */
 function pushUndo(entry) {
     if (!historyRoot) resetHistory();
-    discardRedoHistory();
     txNoteRasterized(entry);
-    const node={id:Date.now()+Math.random(),entry,parent:historyCurrent,children:[],lastVisitedChild:null};
-    historyCurrent.children.push(node);
+    // Steps that were undone stay where they are: this one starts a branch beside them.
+    const node=newHistoryNode(entry,historyCurrent);
+    historyCurrent.children.push(node); historyCurrent.lastVisitedChild=node;
     entry.__historyNode=node;
     entry.__historyBytes=estimateHistoryEntryBytes(entry);
     countHistoryEntry(entry,1);
     historyCurrent=node;
-    undoStack.push(entry);
+    undoStack.push(entry); redoStack=[];
     pruneHistoryLimit();
     updateUndoRedoFabs();
     if(openPanelName==='history') renderUndoHistory();
@@ -10851,8 +10887,10 @@ function refreshHistoryBytes(entry) {
         historyEntryBytes=Math.max(0,historyEntryBytes+bytes-entry.__historyBytes);
         entry.__historyBytes=bytes;
     }
-    recountHistoryMemory();
+    if(!historyBatch) recountHistoryMemory();
 }
+// While a long jump runs: the layers to redraw when it ends (see jumpToHistoryNode).
+var historyBatch = null;
 function applyHistoryEntry(entry, forward) {
     if(!entry) return;
     if(entry.frameIndex!=null && entry.frameIndex!==activeFrameIndex) switchFrame(entry.frameIndex,true);
@@ -10886,23 +10924,62 @@ function applyHistoryEntry(entry, forward) {
     else if(entry.type==='clearVectorLayer') { const layer=findLayerById(entry.frameIndex,entry.layerId); if(layer){layer.splines=forward?[]:entry.before.map(cloneSpline);layer.layoutCSS();} }
     else if(entry.type==='replaceSplines') { const layer=findLayerById(entry.frameIndex,entry.layerId); if(layer){layer.splines=(forward?entry.after:entry.before).map(cloneSpline);layer.layoutCSS();} }
     refreshHistoryBytes(entry);
+    if(historyBatch) return;
     if(openPanelName==='layers') renderLayersPanel(); updateVectorHandles(); refreshHookedComposites();
 }
 function undo() {
     const entry=undoStack.pop(); if(!entry) return;
     applyHistoryEntry(entry,false);
-    const node=entry.__historyNode;
-    if(node && historyCurrent===node) historyCurrent=node.parent||historyRoot;
+    const node=historyCurrent;
+    historyCurrent=node.parent; historyCurrent.lastVisitedChild=node; historyCurrent.visited=++historyVisits;
     redoStack.push(entry);
+    if(historyBatch) return;
     updateUndoRedoFabs(); if(openPanelName==='history') renderUndoHistory();
 }
-function redo(nodeOverride) {
-    let entry=nodeOverride?nodeOverride.entry:redoStack.pop(); if(!entry) return;
+function redo() {
+    const entry=redoStack.pop(); if(!entry) return;
     applyHistoryEntry(entry,true);
-    const node=entry.__historyNode; if(node) historyCurrent=node;
-    if(nodeOverride){const i=redoStack.indexOf(entry);if(i!==-1)redoStack.splice(i,1);}
+    historyCurrent=entry.__historyNode; historyCurrent.visited=++historyVisits;
     undoStack.push(entry);
+    if(historyBatch) return;
     updateUndoRedoFabs(); if(openPanelName==='history') renderUndoHistory();
+}
+// Goes to any step, on any branch: back to where the two lines meet, then
+// forward along the target's branch. Layers and panels redraw once, at the end.
+function jumpToHistoryNode(target) {
+    if (!target || !historyRoot || target === historyCurrent) return;
+    const above = new Set(), path = [];
+    for (let n = target; n; n = n.parent) above.add(n);
+    if (!above.has(historyRoot)) return;
+    historyBatch = new Set();
+    try {
+        while (!above.has(historyCurrent)) undo();
+        for (let n = target; n !== historyCurrent; n = n.parent) path.push(n);
+        for (const n of path) n.parent.lastVisitedChild = n;
+        syncRedoStack();
+        for (let i = path.length; i > 0; i--) redo();
+    } finally {
+        const dirty = historyBatch; historyBatch = null;
+        dirty.forEach(l => l.redrawFromData());
+        recountHistoryMemory();
+        refreshHookedComposites(); updateVectorHandles(); updateUndoRedoFabs();
+        if (openPanelName === 'layers') renderLayersPanel();
+        if (openPanelName === 'history') renderUndoHistory();
+    }
+}
+function historyBranchTip(node) { while (node.lastVisitedChild) node = node.lastVisitedChild; return node; }
+function historyNodeIsBehind(node) { for (let n = historyCurrent; n; n = n.parent) if (n === node) return true; return false; }
+// Deletes a step and everything after it. Never the branch the picture is on.
+function deleteHistoryBranch(node) {
+    if (!node || !node.parent || historyNodeIsBehind(node)) return false;
+    const all = [node];
+    for (let i = 0; i < all.length; i++) for (const c of all[i].children) all.push(c);
+    for (let i = all.length - 1; i > 0; i--) { countHistoryEntry(all[i].entry, -1); all[i].entry.__historyNode = null; historyOpenForks.delete(all[i]); }
+    node.children = []; node.lastVisitedChild = null;
+    dropHistoryNode(node);
+    recountHistoryMemory(); syncRedoStack(); updateUndoRedoFabs();
+    if (openPanelName === 'history') renderUndoHistory();
+    return true;
 }
 
 // Deep-copies one spline (including its point list) for undo snapshots.
@@ -14539,6 +14616,7 @@ function compositeMaskOrClip(base, effs) {
 // with no hooked effect (or whose effect layer is hidden) just get their
 // own normal content redrawn, undoing any previous composite.
 function refreshHookedComposites() {
+    if (historyBatch) return;
     refreshReferenceMasks();
     if (stageOwnsPixels()) return;
     for (let i = 0; i < layers.length; i++) {

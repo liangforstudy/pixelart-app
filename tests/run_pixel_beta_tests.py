@@ -48,6 +48,8 @@ GROUPS = {
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
+    'branches': ('Branching history (V2_16_0): pushUndo, undo, redo, newHistoryNode, jumpToHistoryNode, historyBatch, deleteHistoryBranch, pruneHistoryLimit, renderUndoHistory, appendHistoryFork.',
+                 ['test_branch_basics', 'test_branch_random_jumps', 'test_branch_prune_order', 'test_branch_no_step_cap', 'test_branch_panel']),
     'history': ('Undo snapshots and memory (V2_15_2): captureTreeState/restoreTreeState, captureLayerState, restoreLayerState, copy-on-write tiles (tile.shared, snapshotTiles), splineHistoryId, recountHistoryMemory, pruneHistoryLimit.',
                 ['test_history_tree_then_pixels', 'test_history_splines_keep_identity', 'test_history_random_walk', 'test_history_memory_is_real', 'test_history_shared_tiles']),
     'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
@@ -1537,6 +1539,87 @@ async def test_history_shared_tiles(pg):
         const d = layers.find(x => x !== l && x.type === 'pixel'); hxPick(d); hxDot(1, 1, 0xff00ff00); hxPick(l); hxDot(2, 2, 0xffff0000);
         return [l.getU32(1, 1), d.getU32(1, 1), d.getU32(2, 2), l.pixelData[1][1]]; }""")
     check('history: painting a duplicate never shows on the original', r == [0xff0000ff, 0xff00ff00, 0, '#FF0000'], r)
+
+# Checks the tree and the two stacks against each other, and the byte count against a fresh one.
+BRANCH_JS = """() => { window.hxAll = () => { const a = [historyRoot]; for (let i = 0; i < a.length; i++) a.push(...a[i].children); return a; };
+    window.hxOK = () => { const up = []; for (let n = historyCurrent; n.parent; n = n.parent) up.unshift(n.entry); const down = []; for (let n = historyCurrent.lastVisitedChild; n; n = n.lastVisitedChild) down.unshift(n.entry);
+        if (up.length !== undoStack.length || up.some((e, i) => e !== undoStack[i])) return 'undo line'; if (down.length !== redoStack.length || down.some((e, i) => e !== redoStack[i])) return 'redo line';
+        for (const n of hxAll()) { if (n.children.some(c => c.parent !== n) || (n.children.length ? !n.children.includes(n.lastVisitedChild) : n.lastVisitedChild)) return 'links'; if (n.entry && n.entry.__historyNode !== n) return 'entry link'; }
+        const sum = hxAll().reduce((a, n) => a + (n.entry ? n.entry.__historyBytes : 0), 0); return sum === historyEntryBytes ? 'ok' : 'bytes ' + sum + ' vs ' + historyEntryBytes; }; }"""
+
+async def test_branch_basics(pg):
+    await pg.evaluate(HIST_JS); await pg.evaluate(BRANCH_JS)
+    r = await pg.evaluate("""() => { const at = (x, y) => layers[0].getU32(x, y), R = 0xff0000ff, G = 0xff00ff00, B = 0xffff0000, out = [];
+        hxDot(1, 1, R); hxDot(2, 2, R); hxDot(3, 3, R); const a = historyCurrent; undo(); undo(); hxDot(2, 2, G); const b = historyCurrent; hxDot(4, 4, G); undo(); undo(); hxDot(2, 2, B);
+        out.push(historyCurrent.parent.children.length, redoStack.length, hxOK());
+        jumpToHistoryNode(a); out.push(at(2, 2) === R && at(3, 3) === R && at(4, 4) === 0);
+        undo(); undo(); redo(); out.push(at(2, 2) === R);
+        jumpToHistoryNode(b); out.push(at(2, 2) === G && at(4, 4) === 0 && redoStack.length === 1); redo(); out.push(at(4, 4) === G);
+        out.push(deleteHistoryBranch(b), deleteHistoryBranch(a.parent), hxAll().length, hxOK()); return out; }""")
+    check('branches: drawing after undo keeps the old steps; redo follows the last used branch', r[:7] == [3, 0, 'ok', True, True, True, True], r)
+    check('branches: the branch in use cannot be deleted, another one can', r[7:] == [False, True, 5, 'ok'], r)
+
+async def test_branch_random_jumps(pg):
+    await pg.evaluate(HIST_JS); await pg.evaluate(BRANCH_JS)
+    r = await pg.evaluate("""() => { let seed = 777; const rnd = n => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+        addVectorLayer(); addPixelLayer(); resetHistory(); const tl = () => layers.filter(isTileLayer), sig = new Map([[historyRoot, hxSig()]]);
+        const ops = [() => { const t = tl(); if (!t.length) return addPixelLayer(); hxPick(t[rnd(t.length)]); hxDot(rnd(gridW), rnd(gridH), 0xff000000 + rnd(16777215)); }, addEmptyGroup, addPixelLayer,
+            () => { const v = layers.find(l => l.type === 'vector'); if (v) hxShape(v, rnd(30)); else addVectorLayer(); }, () => applyCanvasResizeOffset(280 + rnd(40), 270 + rnd(40), rnd(9) - 4, rnd(9) - 4),
+            () => { const t = tl(); if (!t.length) return addPixelLayer(); hxPick(t[rnd(t.length)]); duplicateActiveLayer(); },
+            () => { const all = frames[activeFrameIndex].layerTree.filter(n => n.kind === 'layer'); if (all.length < 3) return addPixelLayer(); clearLayerTreeSelection(); selectTreeNode(all[rnd(all.length)], true); performDeleteSelectedItems(); }];
+        let forks = 0, dels = 0;
+        for (let step = 0; step < 320; step++) {
+            const c = rnd(10), was = historyCurrent;
+            if (c < 4) { ops[rnd(ops.length)](); if (historyCurrent !== was) sig.set(historyCurrent, hxSig()); }
+            else if (c < 6) for (let i = rnd(5); i >= 0; i--) undo();
+            else if (c === 6) redo();
+            else if (c < 9) { const a = hxAll(); jumpToHistoryNode(a[rnd(a.length)]); }
+            else if (rnd(4) === 0) { const a = hxAll(); if (deleteHistoryBranch(a[rnd(a.length)])) dels++; }
+            if (hxSig() !== sig.get(historyCurrent)) return ['picture', step, c]; const ok = hxOK(); if (ok !== 'ok') return [ok, step, c];
+        }
+        for (const n of hxAll()) { jumpToHistoryNode(n); if (historyCurrent !== n || hxSig() !== sig.get(n)) return ['final', n.entry && n.entry.type]; if (n.children.length > 1) forks++; }
+        return ['ok', forks, dels, hxAll().length]; }""")
+    check('branches: 320 random edits, undos, jumps and deletes give the exact picture at every step', r[0] == 'ok' and r[1] >= 10 and r[2] >= 2, r)
+    ok = await pg.evaluate("""() => { stageForceDom = true; stageKick(); return new Promise(res => setTimeout(() => { const bad = []; const all = hxAll(); for (let i = 0; i < all.length; i += 5) { jumpToHistoryNode(all[i]);
+        for (const l of layers) if (l.type === 'pixel') { const u = new Uint32Array(l.ctx.getImageData(0, 0, gridW, gridH).data.buffer), d = l.toU32(); for (let k = 0; k < d.length; k++) if (u[k] !== d[k]) { bad.push([i, l.name, k]); break; } } }
+        stageForceDom = false; stageKick(); res([stageOwnsPixels(), bad]); }, 300)); }""")
+    check('branches: after a long jump the drawn layers match their data (no WebGL)', ok == [False, []], ok)
+
+async def test_branch_prune_order(pg):
+    await pg.evaluate(HIST_JS); await pg.evaluate(BRANCH_JS)
+    r = await pg.evaluate("""() => { const l = layers[0], c = [0xff0000ff, 0xff00ff00, 0xffff0000, 0xff00ffff], fill = v => { const p = beginEdit(); for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) l.setU32(x, y, v); commitEdit(p); return historyCurrent; };
+        const base = fill(1e9), m1 = fill(c[0]), m2 = fill(c[1]); jumpToHistoryNode(base); const a1 = fill(c[2]), a2 = fill(c[3]); jumpToHistoryNode(base); const b1 = fill(c[3]); jumpToHistoryNode(a2); jumpToHistoryNode(m2); undo();
+        const has = n => hxAll().includes(n), now = l.getU32(3, 3), out = [], was = HISTORY_MEMORY_BUDGET;
+        const limit = b => { HISTORY_MEMORY_BUDGET = b; pruneHistoryLimit(); out.push([b1, a2, a1, base, m1, m2].map(has).map(Number).join('') + (historyMemoryBytes <= b ? '' : ' over') + ' ' + hxOK() + (l.getU32(3, 3) === now ? '' : ' picture')); };
+        const one = historyEntryBytes / 6; limit(one * 5.2); limit(one * 4.2); limit(one * 3.2); limit(one * 2.2); limit(one * .1);
+        undo(); redo(); out.push(undoStack.length + redoStack.length, historyTrimmed); HISTORY_MEMORY_BUDGET = was; hxDot(1, 1, c[0]); undo(); out.push(l.getU32(1, 1) === now, hxOK()); return out; }""")
+    check('branches: over budget, oldest side branch goes first, tip by tip, then the oldest steps', r[:3] == ['011111 ok', '001111 ok', '000111 ok'], r)
+    check('branches: a tiny budget empties the history but keeps the picture and keeps working', r[4].endswith('ok') and r[5:] == [0, True, True, 'ok'], r)
+
+async def test_branch_no_step_cap(pg):
+    await pg.evaluate(HIST_JS); await pg.evaluate(BRANCH_JS)
+    r = await pg.evaluate("""() => { const l = layers[0], t0 = performance.now(); for (let i = 0; i < 5000; i++) hxDot(i % 32, (i >> 5) % 32, 0xff000000 + i + 1); const tip = historyCurrent, mid = undoStack[2500].__historyNode, t1 = performance.now();
+        togglePanel('history'); const rows = document.querySelectorAll('#historyList .history-entry').length; jumpToHistoryNode(historyRoot); const empty = l.toU32().every(v => v === 0); jumpToHistoryNode(mid); hxDot(0, 0, 0xffffffff); jumpToHistoryNode(tip);
+        return [undoStack.length, rows < 200, empty, l.getU32(4999 % 32, (4999 >> 5) % 32) === 0xff000000 + 5000, hxOK(), Math.round(t1 - t0), Math.round(performance.now() - t1)]; }""")
+    check('branches: 5000 steps, no step limit, and the panel stays short', r[:5] == [5000, True, True, True, 'ok'], r)
+    check('branches: 5000 steps stay fast', r[5] < 8000 and r[6] < 8000, r)
+
+async def test_branch_panel(pg):
+    await pg.evaluate(HIST_JS); await pg.evaluate(BRANCH_JS)
+    await pg.evaluate("() => { hxDot(1, 1, 0xff0000ff); hxDot(2, 2, 0xff0000ff); undo(); hxDot(2, 2, 0xff00ff00); hxDot(3, 3, 0xff00ff00); undo(); undo(); hxDot(2, 2, 0xffff0000); togglePanel('history'); }")
+    await pg.wait_for_timeout(300)
+    chip = pg.locator('.history-fork')
+    check('branch panel: a fork shows how many branches it has', await chip.count() == 1 and '3 branches' in await chip.inner_text())
+    await chip.click(); rows = pg.locator('.history-branch')
+    check('branch panel: unfolding lists them, the current one cannot be deleted', await rows.count() == 3 and await pg.locator('.history-branch-del').count() == 2 and await pg.locator('.history-branch.on').count() == 1)
+    await rows.nth(1).locator('.history-branch-go').click()
+    check('branch panel: tapping a branch goes to its last step', await pg.evaluate("() => [layers[0].getU32(2, 2), layers[0].getU32(3, 3), hxOK()]") == [0xff00ff00, 0xff00ff00, 'ok'])
+    d = pg.locator('.history-branch').nth(0).locator('.history-branch-del'); await d.click()
+    check('branch panel: one tap on delete only asks', await pg.evaluate("() => hxAll().length") == 6 and await d.inner_text() == 'Delete?')
+    await d.click()
+    check('branch panel: the second tap deletes', await pg.evaluate("() => [hxAll().length, hxOK()]") == [5, 'ok'] and '2 branches' in await pg.locator('.history-fork').inner_text())
+    await pg.locator('#historyList .history-entry').first.click()
+    check('branch panel: Initial state goes back to the start', await pg.evaluate("() => layers[0].toU32().every(v => v === 0) && historyCurrent === historyRoot"))
 
 async def test_pencil_and_undo(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
