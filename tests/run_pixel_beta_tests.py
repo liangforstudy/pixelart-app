@@ -48,6 +48,8 @@ GROUPS = {
               ['test_pinch_after_stroke_is_undoable', 'test_pinch_rebases_live']),
     'core': ('Boot, New Canvas, pencil, plot(), undo/redo (history). Also run after editing SHARED_CODE.',
              ['test_boot_and_canvas', 'test_pencil_and_undo']),
+    'history': ('Undo snapshots and memory (V2_15_2): captureTreeState/restoreTreeState, captureLayerState, restoreLayerState, copy-on-write tiles (tile.shared, snapshotTiles), splineHistoryId, recountHistoryMemory, pruneHistoryLimit.',
+                ['test_history_tree_then_pixels', 'test_history_splines_keep_identity', 'test_history_random_walk', 'test_history_memory_is_real', 'test_history_shared_tiles']),
     'tiles': ('Tiled layer storage and undo (V2_9_0): PixelLayer tiles, pixelData view, packColor/unpackColor, tileCaptureDiff, swapTileDelta, resizeAnchored, old image-layer saves, partial alpha.',
               ['test_tiles_undo_across_edges', 'test_tiles_random_undo', 'test_tiles_alpha_survives_save', 'test_tiles_large_canvas_and_old_saves', 'test_tiles_masked_layer_saves_unmasked', 'test_tiles_wand', 'test_tiles_resize_undo']),
     'stage': ('Stage renderer (engine move phase 1): makeStage, stageRender, stageEligible, stageSetOn, stageMatrix, stageMipState/stageFlushMips, makeStageGL/makeStageC2D, stageKick, PixelLayer.stageTakeDirty, .stage-on, ?renderer=.',
@@ -1465,6 +1467,76 @@ async def test_stage_renderers(pg):
         out[mode] = await pg.evaluate("() => stage.name + ' ' + stage.on")
         check('stage: ' + mode + ' renderer draws the pixel', near_rgb(c[0], [255, 0, 0]), [out[mode], c[0]])
     check('stage: ?renderer= picks WebGL1 and Canvas2D', out['webgl1'] == 'WebGL1 true' and out['canvas2d'] == 'Canvas2D true', out)
+
+HIST_JS = """() => {
+    window.hxHash = a => { let h = 7; for (let i = 0; i < a.length; i++) if (a[i]) h = (h * 31 + a[i] % 65521 + i) % 1000000007; return h; };
+    window.hxSig = () => JSON.stringify([gridW, gridH, (function walk(ns) { return ns.map(n => n.kind === 'group' ? [n.name, n.opacity, walk(n.children)]
+        : [n.layer.id, n.layer.name, n.layer.type, n.layer.opacity, n.layer.visible, n.layer.hookedTo ?? null, isTileLayer(n.layer) ? hxHash(n.layer.toU32()) : n.layer.splines ? n.layer.splines.map(s => [s.color, s.points]) : 0]); })(frames[activeFrameIndex].layerTree)]);
+    window.hxPick = l => setActiveLayer(layers.indexOf(l));
+    window.hxDot = (x, y, c) => { const p = beginEdit(); activeLayer().setU32(x, y, c >>> 0); commitEdit(p); };
+    window.hxShape = (l, n) => { const sp = { closed: false, filled: false, color: '#ff0000', width: 1, points: [{ x: n, y: 1 }, { x: 5, y: n }], stops: null }; l.splines.push(sp);
+        pushUndo({ type: 'addSpline', frameIndex: activeFrameIndex, layerId: l.id, spline: sp, index: l.splines.length - 1 }); return sp; };
+    resetHistory();
+}"""
+
+async def test_history_tree_then_pixels(pg):
+    await pg.evaluate(HIST_JS)
+    r = await pg.evaluate("""() => { const l = layers[0], s = [hxSig()];
+        addEmptyGroup(); s.push(hxSig()); hxPick(l); hxDot(3, 3, 0xff0000ff); s.push(hxSig()); addEmptyGroup(); s.push(hxSig());
+        undo(); undo(); undo(); const a = hxSig() === s[0]; redo(); redo(); redo(); const b = hxSig() === s[3]; undo();
+        return [a, b, hxSig() === s[2], layers[0] === l]; }""")
+    check('history: pixels survive undo all, redo all, undo one', r == [True] * 4, r)
+
+async def test_history_splines_keep_identity(pg):
+    await pg.evaluate(HIST_JS)
+    r = await pg.evaluate("""() => { addVectorLayer(); const l = layers.find(x => x.type === 'vector'), s = [hxSig()]; const mark = () => s.push(hxSig());
+        const sp = hxShape(l, 2); mark();
+        const before = sp.points.map(p => ({ ...p })); sp.points[0].x = 9; pushUndo({ type: 'editSplinePoints', frameIndex: activeFrameIndex, layerId: l.id, spline: sp, before, after: sp.points.map(p => ({ ...p })) }); mark();
+        addEmptyGroup(); mark(); applyCanvasResize(40, 40); mark();
+        const out = []; for (let round = 0; round < 2; round++) { for (let i = 3; i >= 0; i--) { undo(); out.push(hxSig() === s[i]); } for (let i = 1; i <= 4; i++) { redo(); out.push(hxSig() === s[i]); } }
+        return out; }""")
+    check('history: shapes undo and redo across layer operations and a resize', all(r) and len(r) == 16, r)
+
+async def test_history_random_walk(pg):
+    await pg.evaluate(HIST_JS)
+    r = await pg.evaluate("""() => { let seed = 12345; const rnd = n => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+        addVectorLayer(); addPixelLayer(); resetHistory();
+        const tl = () => layers.filter(l => isTileLayer(l)), s = [hxSig()], kinds = {};
+        const ops = { dot: () => { const t = tl(); if (!t.length) return addPixelLayer(); hxPick(t[rnd(t.length)]); hxDot(rnd(gridW), rnd(gridH), 0xff000000 + rnd(16777215)); },
+            group: () => addEmptyGroup(), layer: () => addPixelLayer(), shape: () => { const v = layers.find(l => l.type === 'vector'); if (v) hxShape(v, rnd(30)); else addVectorLayer(); },
+            size: () => applyCanvasResizeOffset(300 + rnd(30), 290 + rnd(30), rnd(9) - 4, rnd(9) - 4),
+            dup: () => { const t = tl(); if (!t.length) return addPixelLayer(); hxPick(t[rnd(t.length)]); duplicateActiveLayer(); },
+            del: () => { const f = frames[activeFrameIndex], all = f.layerTree.filter(n => n.kind === 'layer'); if (all.length < 3) return addPixelLayer(); clearLayerTreeSelection(); selectTreeNode(all[rnd(all.length)], true); performDeleteSelectedItems(); } };
+        const names = Object.keys(ops); const bad = [];
+        for (let step = 0; step < 260; step++) {
+            const c = rnd(10), at = undoStack.length;
+            if (c < 5) { const k = names[rnd(names.length)]; ops[k](); if (undoStack.length > at) { kinds[k] = 1; s.length = at + 1; s.push(hxSig()); } else if (hxSig() !== s[at]) bad.push([step, k, 'changed without a step']); }
+            else for (let i = rnd(6); i >= 0; i--) { if (c < 8) undo(); else redo(); if (hxSig() !== s[undoStack.length]) { bad.push([step, c < 8 ? 'undo' : 'redo', undoStack.length]); break; } }
+            if (bad.length) break;
+        }
+        return [bad, Object.keys(kinds).length, undoStack.length]; }""")
+    check('history: 260 random edits, undos and redos always give the exact earlier picture', r[0] == [] and r[1] == 7, r)
+
+async def test_history_memory_is_real(pg):
+    await pg.evaluate(HIST_JS)
+    r = await pg.evaluate("""() => { const MB = 1048576, m = () => Math.round(historyMemoryBytes / MB * 10) / 10, out = {};
+        applyCanvasResize(2048, 2048); const l = layers.find(x => x.type === 'pixel'); for (let y = 0; y < 2048; y += 256) for (let x = 0; x < 2048; x += 256) l.setU32(x, y, 0xff0000ff);
+        resetHistory(); for (let i = 0; i < 20; i++) addEmptyGroup(); out.groups = m();
+        hxPick(l); hxDot(5, 5, 0xff00ff00); out.oneTile = m();
+        clearLayerTreeSelection(); selectTreeNode(findLayerNode(frames[activeFrameIndex].layerTree, l.id).node, true); performDeleteSelectedItems(); out.deleted = m();
+        undo(); out.undone = m(); redo();
+        const was = HISTORY_MEMORY_BUDGET; HISTORY_MEMORY_BUDGET = 4 * MB; pruneHistoryLimit(); out.kept = undoStack.length; undo(); out.back = layers.includes(l) && l.getU32(5, 5) === 0xff00ff00;
+        HISTORY_MEMORY_BUDGET = was; resetHistory(); out.reset = historyMemoryBytes; return out; }""")
+    check('history memory: unchanged tiles are free, one changed tile costs one tile', r['groups'] < .2 and .2 <= r['oneTile'] <= .6, r)
+    check('history memory: a deleted 2048 layer counts its 16 MB, and not while it is back', 16 <= r['deleted'] <= 17 and r['undone'] < 1, r)
+    check('history memory: over budget, the newest layer delete can still be undone', r['kept'] == 1 and r['back'] and r['reset'] == 0, r)
+
+async def test_history_shared_tiles(pg):
+    await pg.evaluate(HIST_JS)
+    r = await pg.evaluate("""() => { const l = layers.find(x => x.type === 'pixel'); hxPick(l); hxDot(1, 1, 0xff0000ff); duplicateActiveLayer();
+        const d = layers.find(x => x !== l && x.type === 'pixel'); hxPick(d); hxDot(1, 1, 0xff00ff00); hxPick(l); hxDot(2, 2, 0xffff0000);
+        return [l.getU32(1, 1), d.getU32(1, 1), d.getU32(2, 2), l.pixelData[1][1]]; }""")
+    check('history: painting a duplicate never shows on the original', r == [0xff0000ff, 0xff00ff00, 0, '#FF0000'], r)
 
 async def test_pencil_and_undo(pg):
     await pg.evaluate("() => { handleToolBtn('pencil'); selectedColor = '#112233'; }")
