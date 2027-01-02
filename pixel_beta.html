@@ -1203,6 +1203,10 @@
         #pnRoot .pn-mi.arm { background: #8f2424; }
         .pn-mi b { width: 14px; font-weight: 600; color: #7cc0ff; }
         .pn-ms { height: 1px; background: #3d3d43; margin: 4px 8px; }
+        .pn-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px 8px 8px; }
+        .pn-pick-h { grid-column: 1 / -1; padding: 4px 4px 0; font-size: 12px; color: #93939c; } body.sk .pn-pick-h { color: #66666a; }
+        #pnRoot .pn-pick button { min-height: 44px; padding: 0 8px; font-size: 14px; border: 1px solid var(--pn-line); border-radius: 8px; } body.sk #pnRoot .pn-pick button { color: #1c1c1e; border-color: #c9c9cc; }
+        #pnRoot .pn-pick button[aria-checked="true"], body.sk #pnRoot .pn-pick button[aria-checked="true"] { background: var(--pn-on); border-color: var(--pn-on); color: #fff; }
         body.pn #panel-layers.layers-drawer { top: calc(var(--pn-top) + var(--pn-sat) + 8px); bottom: calc(var(--pn-bottom) + var(--pn-sab) + 8px); }
         body.pn .floating-panel:not(.layers-drawer) { bottom: calc(var(--pn-bottom) + var(--pn-sab) + 8px); max-height: calc(100dvh - var(--pn-top) - var(--pn-bottom) - var(--pn-sat) - var(--pn-sab) - 20px); }
         body.pn #zoomIndicator, body.pn #portraitIsolationHint { top: calc(var(--pn-top) + var(--pn-sat) + 8px); }
@@ -2432,7 +2436,7 @@
 // actually open" cost real debugging time (a diagnostic build that looked
 // unchanged, and general risk of testing a stale/cached tab). Update this
 // string with every new build.
-const BUILD_VERSION = 'V2_16_0';
+const BUILD_VERSION = 'V2_16_1';
 document.addEventListener('gesturestart', e => e.preventDefault(), {passive: false});
 document.addEventListener('dblclick', e => e.preventDefault(), {passive: false});
 window.addEventListener('scroll', () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); });
@@ -19794,7 +19798,8 @@ function pnMenus() {
         { name: 'Settings', items: [
             { t: 'Customise…', f: () => openPanel('customisation') },
             { t: 'Search commands…', k: 'Ctrl+K', f: openGlobalCommandPalette },
-            { t: 'Use the classic toolbar', f: () => { setPaintnetToolbar(false); showAppToast('Classic toolbar on. Switch back in Customise.', 3500); } } ] }
+            { pick: 'Toolbar', now: pnPrefs.style, of: [['paintnet', 'Paint.NET'], ['sketchbook', 'SketchBook'], ['medibang', 'MediBang'], ['classic', 'Classic']],
+                f: v => { if (v === pnPrefs.style) return; setToolbarStyle(v); if (v === 'classic') showAppToast('Classic toolbar on. Switch back in Customise.', 3500); } } ] }
     ];
 }
 // A touch closes the open menu/popup on its shade (pointerdown), then the same tap's click lands on the button underneath.
@@ -19815,6 +19820,12 @@ function pnShowMenu(which, btn) {
         if (which === 'all') { const h = document.createElement('div'); h.className = 'pn-menu-h'; h.textContent = sec.name; m.appendChild(h); }
         sec.items.forEach(it => {
             if (!it) { const d = document.createElement('div'); d.className = 'pn-ms'; m.appendChild(d); return; }
+            if (it.pick) {
+                const g = document.createElement('div'), h = document.createElement('div'); g.className = 'pn-pick'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', it.pick);
+                h.className = 'pn-pick-h'; h.textContent = it.pick; g.appendChild(h);
+                it.of.forEach(([v, name]) => { const b = document.createElement('button'); b.textContent = name; b.setAttribute('role', 'menuitemradio'); b.setAttribute('aria-checked', v === it.now); b.onclick = () => { pnCloseMenu(); uiAction(() => it.f(v)); pnSync(); }; g.appendChild(b); });
+                m.appendChild(g); return;
+            }
             const b = document.createElement('button'); b.className = 'pn-mi'; b.setAttribute('role', 'menuitem'); b.disabled = !!it.off;
             const tick = document.createElement('b'), s = document.createElement('span'), k = document.createElement('kbd');
             tick.textContent = it.on ? '✓' : ''; s.textContent = it.t; k.textContent = !pnIsPhone() && it.k ? it.k : '';

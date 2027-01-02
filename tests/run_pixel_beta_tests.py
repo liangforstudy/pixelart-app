@@ -17,7 +17,7 @@ from harness import *
 # group -> (what it covers in Pixel_Art_App.html, [test names])
 GROUPS = {
     'paintnet': ('Paint.NET style toolbar (default): #pnRoot, pnPrefs, pnApply, pnToolset, pnOptionDefs, pnMenus, pnKeydown, pnRightDown, pnFitInsets, setPaintnetToolbar. Every other group runs on the classic toolbar.',
-                 ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
+                 ['test_pn_layout_and_tools', 'test_pn_options', 'test_pn_shortcuts', 'test_pn_colours_and_right_button', 'test_pn_menus_and_windows', 'test_pn_menu_toolbar_picker', 'test_pn_layer_kinds', 'test_pn_phone', 'test_pn_classic_switch']),
     'toolbars': ('SketchBook and MediBang style toolbars (body.sk / body.mb): setToolbarStyle, tbLayout, tbOpen, tbDrag, tbBrushDrag, tbColourDrag, tbPutColour, tbSync, #skBar, #skPal, #skLib, #skMark, #mbTools, #mbPop (TB_POPS), #mbSide, #mbBar, tbDock, selection helpers tbBuildMask / tbInvertSelection / tbSelectOpaque / tbGrowSelection.',
                  ['test_tb_switching', 'test_tb_sketchbook', 'test_tb_sketchbook_drags', 'test_tb_quick_menu', 'test_tb_medibang', 'test_tb_medibang_menus', 'test_tb_layer_kinds', 'test_tb_sizes', 'test_tb_touch_toggle', 'test_tb_handle_swipe']),
     'text': ('Text layers and the Text tool (V2_12_0): textSpec on PixelLayer, txRaster (pixel font, system fonts, outline), txRender, txStart/txMove/txEnd, the Text sheet (txOpenNew/txOpenEditor/txDone/txCancel), textEdit and textDrop undo, txNoteRasterized, save/load, canvas resize.',
@@ -463,6 +463,17 @@ async def test_tb_sizes(pg):
                     return { off: v.filter(([n, q]) => q.left < -.5 || q.top < -.5 || q.right > innerWidth + .5 || q.bottom > innerHeight + .5).map(x => x[0]), small: v.filter(([n, q]) => q.width < 41.5 || q.height < 41.5).map(x => x[0]), under: v.filter(([n, q]) => !/tb-pop/.test(n) && dbg.width && q.right > dbg.left + 1 && q.left < dbg.right && q.top < dbg.bottom && q.bottom > dbg.top && !document.body.classList.contains('tb-pop-open')).map(x => x[0]), hit, scroll: document.documentElement.scrollWidth - innerWidth }; }""")
                 check(f'tb sizes: {style} {w}x{h} {pop or "bars"}', not r['off'] and not r['small'] and not r['under'] and not r['hit'] and r['scroll'] <= 0, r)
                 await pg.evaluate("() => tbClose()")
+
+async def test_pn_menu_toolbar_picker(pg):
+    await pg.set_viewport_size({'width': 393, 'height': 750}); await pg.evaluate(PN_ON)
+    on = "() => [pnPrefs.on, pnPrefs.style, document.body.classList.contains('pn-menu-open')]"
+    for name, style in [('SketchBook', 'sketchbook'), ('MediBang', 'medibang'), ('Paint.NET', 'paintnet')]:
+        await pg.locator('[data-menu="all"]:visible').first.click(); b = pg.get_by_role('menuitemradio', name=name, exact=True); await b.scroll_into_view_if_needed()
+        check(f'pn toolbar picker: four choices that fit ({name})', await pg.evaluate("() => { const m = document.getElementById('pnMenu'), r = m.getBoundingClientRect(); return [...m.querySelectorAll('.pn-pick button')].every(b => { const q = b.getBoundingClientRect(); return q.height >= 43.5 && q.left >= r.left && q.right <= r.right && b.scrollWidth <= b.clientWidth; }) && m.querySelectorAll('.pn-pick button').length === 4 && m.querySelectorAll('[aria-checked=true]').length === 1; }"))
+        await b.click(); await pg.evaluate(PN_WAIT); r = await pg.evaluate(on)
+        check(f'pn toolbar picker: {name} switches and closes the menu', r == [True, style, False], r)
+    await pg.locator('[data-menu="all"]:visible').first.click(); await pg.get_by_role('menuitemradio', name='Classic').click(); await pg.wait_for_timeout(300)
+    check('pn toolbar picker: Classic switches back', await pg.locator('#floatingBar').is_visible() and not await pg.locator('#pnRoot').is_visible())
 
 async def test_pn_classic_switch(pg):
     await pg.evaluate(PN_ON)
